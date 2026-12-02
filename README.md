@@ -12,8 +12,6 @@
 [![Go 1.27+](https://img.shields.io/badge/Go-1.27+-00ADD8.svg)](go.mod)
 [![Platform: Windows](https://img.shields.io/badge/Platform-Windows-0066D6.svg)](#安装与使用)
 
-汐（xī），夜晚的潮。原名 526Hz，更早叫 Sisyphus；旧版本的数据会被自动沿用。
-
 </div>
 
 ---
