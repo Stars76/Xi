@@ -20,6 +20,8 @@
 
 ## 界面一览
 
+![汐 · 专注钟：清晨的字符海，水位就是剩余时间](docs/screenshots/showcase.png)
+
 | 今日事（纸白 × 海蓝） | 专注钟 · 蓝鲸浮出 |
 | :---: | :---: |
 | ![今日事](docs/screenshots/today-light.png) | ![专注钟 蓝鲸](docs/screenshots/focus-whale-light.png) |
