@@ -23,7 +23,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const AppVersion = "3.0.0"
+const AppVersion = "3.1.0"
 
 // App coordinates domain services, native windows, tray, audio, and UI state.
 type App struct {
@@ -164,6 +164,9 @@ type App struct {
 type AppConfig struct {
 	UserDataDir string
 	Now         func() time.Time
+	// Mono overrides the timer's monotonic clock; tests and screenshot generation use it to put a
+	// round at an exact point. Nil means the real clock.
+	Mono func() time.Duration
 }
 
 func NewApp(cfg AppConfig) *App {
@@ -220,6 +223,7 @@ func NewApp(cfg AppConfig) *App {
 		Store: st,
 		Log:   logger,
 		Now:   nowFn,
+		Mono:  cfg.Mono,
 		OnBroadcast: func(snap timer.Snapshot) {
 			a.onTimerBroadcast(snap)
 		},
