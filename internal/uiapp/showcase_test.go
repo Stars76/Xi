@@ -2,9 +2,9 @@ package uiapp
 
 // Regenerates the showcase image and the README screenshots from the real views.
 //
-//	XI_SHOTS=docs/screenshots go test -tags mygo_nowebview -run TestShowcaseShots ./internal/uiapp
+//	XI_SHOTS=$PWD/docs/screenshots go test -tags mygo_nowebview -run TestShowcaseShots ./internal/uiapp
 //
-// Skipped unless XI_SHOTS names an output directory.
+// Skipped unless XI_SHOTS names an output directory (an absolute path: the test runs in its package folder).
 
 import (
 	"image/png"

@@ -182,6 +182,118 @@ func encounterDuration(kind string) time.Duration {
 	}
 }
 
+// Silhouettes of the encounters, one character per cell. Each cell is written as a glyph when drawn:
+//
+//	. empty          # heavy: hull, body (drawn #)      + light: sails, stripes (drawn =)
+//	- faint: a belly (drawn -)      * warm: lamp, pennant      w bare paper: a window, an eye
+var (
+	artAngler = []string{
+		"......................#.",
+		".....................#..",
+		"....................#...",
+		".....####..........#....",
+		"....######........#.....",
+		".....++++........#......",
+		".....++++.......#.......",
+		"....++++++.....#........",
+		".*..++++++++++#.........",
+		".#..++++++..............",
+		"######################..",
+		".####################...",
+		"..##################....",
+		"...################.....",
+	}
+	artFish = []string{
+		"#..###..",
+		"########",
+		"#..###..",
+	}
+	artPirate = []string{
+		"..........**..............**........",
+		"..........#...............#.........",
+		".......+++#+++.........+++#+++......",
+		"......++++#++++.......++++#++++.....",
+		"......++++#++++.......++++#++++.....",
+		".......+++#+++........++++#++++.....",
+		"..........#............+++#+++......",
+		".....+++++#+++++..........#.........",
+		"....++++++#++++++....+++++#+++++....",
+		"....++++++#++++++...++++++#++++++...",
+		"....++++++#++++++...++++++#++++++...",
+		".....+++++#+++++.....+++++#+++++....",
+		"..........#...............#.......#.",
+		"###.......#...............#......##.",
+		"####......#...............#.....###.",
+		"####################################",
+		".###################################",
+		"..####w####w####w####w####w######...",
+		"...#############################....",
+		"....###########################.....",
+	}
+	artWhale = []string{
+		"......................................##..",
+		"..........###########...............####..",
+		".......#################...........####...",
+		".....#####################........###.....",
+		"...#########################....####......",
+		"..###########################.#####.......",
+		".####w#############################.......",
+		".#################################........",
+		".------##########################.........",
+		"..--------#####################...........",
+		"....------------------------..............",
+	}
+	artFluke = []string{
+		"##..........##",
+		"###........###",
+		".####....####.",
+		"..##########..",
+		"....######....",
+		".....####.....",
+		"......##......",
+		"......##......",
+		".....####.....",
+		".....####.....",
+	}
+	artDolphin = []string{
+		"..........#.........",
+		".........##.........",
+		"......#########.....",
+		"....#############...",
+		"..#####..#####w###..",
+		".####......#########",
+		"####.........--###..",
+		"##..................",
+		"#.#.................",
+	}
+	artLighthouse = []string{
+		"......##......",
+		".....####.....",
+		"....######....",
+		"....#*##*#....",
+		"....#****#....",
+		"...########...",
+		"....######....",
+		"....######....",
+		"....++++++....",
+		"....++++++....",
+		"....######....",
+		"...########...",
+		"...########...",
+		"...++++++++...",
+		"...++++++++...",
+		"...########...",
+		"..##########..",
+		"..##########..",
+		"..++++++++++..",
+		"..++++++++++..",
+		"..##########..",
+		".############.",
+		"##############",
+		"##############",
+	}
+)
+
 // encounterHabitat reports how likely kind is to turn up in the conditions of v at now; 0 means it
 // does not belong here at all. This is what makes an encounter a consequence of the weather, the
 // hour and the day's work rather than a roll of the dice.
@@ -686,99 +798,100 @@ func (s *SeaState) drawSceneEncounters(p *ui.Painter, r ui.Rect, v SeaView, wl f
 		return surfY, surgeX, slope
 	}
 
-	// Every encounter is written in characters only, in full-strength ink, and stands in the real
-	// water: it rides the waterline the sea drew, the sea is knocked out behind its body so it reads
-	// as solid, and whatever is below the surface is simply not drawn.
-	_, _, _, _, _ = whaleMid, whaleHigh, hullMid, compact, surfFrac
+	// The boats and creatures are silhouettes written in characters: every cell of the shape holds a
+	// glyph (# for what is heavy, = for what is light), so they have mass the way the sea does —
+	// from characters set close together — instead of a thin outline or a block of paint. Each
+	// stands in the real water: seated on the waterline the sea drew, with a paper margin cleared
+	// around it, and whatever is below the surface left unwritten.
+	_, _, _, _ = whaleMid, whaleHigh, compact, surfFrac
 	paper := LightPalette.Paper
 	if v.Dark {
 		paper = DarkPalette.Paper
 	}
 	noClip := r.Y + r.H + 1000
+	pix := float32(px) * 0.52 // one cell of a silhouette, square
+	if r.W >= 900 {
+		pix = float32(px) * 0.58
+	}
+	glyphPx := pix * 1.45 // the characters overlap their cells a little, so the shape reads as solid
+	tones := map[rune]ui.Color{'#': hullCol, '+': sailCol, '-': foamCol, '*': lanternCol, 'o': accentCol}
+	// What is written in each kind of cell. 'w' (a window, an eye) is left as bare paper.
+	fills := map[rune]rune{'#': '#', '+': '=', '-': '-', '*': '*', 'o': 'o'}
+	cellGlyph := func(ch rune, x, y float32, col ui.Color) {
+		gs, w, a := s.scene.shapeBig(ch, glyphPx)
+		p.Glyphs(gs, x+pix/2-w/2, y+pix/2+a*0.36, col)
+	}
 
-	type sline struct {
-		text string
-		col  ui.Color
-	}
-	lines := func(col ui.Color, rows ...string) []sline {
-		out := make([]sline, len(rows))
-		for k, t := range rows {
-			out[k] = sline{t, col}
-		}
-		return out
-	}
-	// mirror flips a sprite left-to-right, swapping the characters that have a handedness.
-	mirror := func(in []sline) []sline {
-		swap := map[rune]rune{'/': '\\', '\\': '/', '(': ')', ')': '(', '<': '>', '>': '<', '`': '\'', '\'': '`', '[': ']', ']': '['}
+	// flipArt mirrors a silhouette left to right.
+	flipArt := func(art []string) []string {
 		w := 0
-		for _, l := range in {
-			if n := len([]rune(l.text)); n > w {
+		for _, row := range art {
+			if n := len([]rune(row)); n > w {
 				w = n
 			}
 		}
-		out := make([]sline, len(in))
-		for k, l := range in {
-			rs := []rune(l.text)
+		out := make([]string, len(art))
+		for k, row := range art {
+			rs := []rune(row)
 			for len(rs) < w {
-				rs = append(rs, ' ')
+				rs = append(rs, '.')
 			}
 			for a, b := 0, len(rs)-1; a < b; a, b = a+1, b-1 {
 				rs[a], rs[b] = rs[b], rs[a]
 			}
-			for a, ch := range rs {
-				if m, ok := swap[ch]; ok {
-					rs[a] = m
-				}
-			}
-			out[k] = sline{string(rs), l.col}
+			out[k] = string(rs)
 		}
 		return out
 	}
-	// sprite draws rows so that the bottom of the last row sits at baseY, tilted by slope around cx.
-	// Cells that fall below clipY are under water and skipped.
-	sprite := func(rows []sline, cx, baseY float32, slope float64, alpha float64, clipY float32) ui.Rect {
+	// drawArt writes art (one character per cell, '.' empty) so that its bottom row ends at baseY,
+	// centred on cx. Rows whose middle lies below clipY are under water and skipped.
+	drawArt := func(art []string, cx, baseY float32, alpha float64, clipY float32) ui.Rect {
 		w := 0
-		for _, l := range rows {
-			if n := len([]rune(l.text)); n > w {
+		for _, row := range art {
+			if n := len([]rune(row)); n > w {
 				w = n
 			}
 		}
-		bw := float32(w) * adv
-		startX := cx - bw/2
-		topY := baseY - float32(len(rows))*lineH
 		a := float32(math.Min(1, alpha))
+		bw := float32(w) * pix
+		startX := cx - bw/2
+		topY := baseY - float32(len(art))*pix
 		if a <= 0.01 {
-			return ui.Rect{}
+			return ui.Rect{X: startX, Y: topY, W: bw, H: float32(len(art)) * pix}
 		}
-		// Two passes: first clear the sea behind every cell of the body, then write the characters,
-		// so a row's knock-out can never wipe the underscores of the row above it.
+		// Two passes: clear a one-cell paper margin around the shape (in horizontal runs), then
+		// write a glyph into every cell.
 		for pass := 0; pass < 2; pass++ {
-			for ri, l := range rows {
-				rs := []rune(l.text)
-				first, last := -1, -1
-				for k, ch := range rs {
-					if ch != ' ' {
-						if first < 0 {
-							first = k
-						}
-						last = k
-					}
+			for ri, row := range art {
+				y := topY + float32(ri)*pix
+				if y+pix*0.5 > clipY {
+					continue
 				}
-				for k := first; first >= 0 && k <= last; k++ {
-					x := startX + float32(k)*adv
-					y := topY + float32(ri)*lineH + float32(float64(x+adv/2-cx)*slope)
-					if y+lineH*0.5 > clipY {
+				rs := []rune(row)
+				for k := 0; k < len(rs); {
+					ch := rs[k]
+					if ch == '.' || ch == ' ' {
+						k++
 						continue
 					}
-					if pass == 0 {
-						p.Fill(ui.Rect{X: x - 0.5, Y: y, W: adv + 1, H: lineH + 0.5}, paper.Alpha(a), 0)
-					} else if rs[k] != ' ' {
-						p.Glyphs(s.scene.shapeRune(rs[k]), x, y+asc, l.col.Alpha(a))
+					e := k
+					for e < len(rs) && rs[e] == ch {
+						e++
 					}
+					x := startX + float32(k)*pix
+					rw := float32(e-k) * pix
+					if pass == 0 {
+						p.Fill(ui.Rect{X: x - pix, Y: y - pix, W: rw + 2*pix, H: 3 * pix}, paper.Alpha(a), 0)
+					} else if col, ok := tones[ch]; ok {
+						for c := k; c < e; c++ {
+							cellGlyph(fills[ch], startX+float32(c)*pix, y, col.Alpha(a))
+						}
+					}
+					k = e
 				}
 			}
 		}
-		return ui.Rect{X: startX, Y: topY, W: bw, H: float32(len(rows)) * lineH}
+		return ui.Rect{X: startX, Y: topY, W: bw, H: float32(len(art)) * pix}
 	}
 	mark := func(ch rune, x, y float32, col ui.Color, alpha float64) {
 		if alpha > 0.02 {
@@ -795,10 +908,16 @@ func (s *SeaState) drawSceneEncounters(p *ui.Painter, r ui.Rect, v SeaView, wl f
 			x += adv
 		}
 	}
+	// dot is one loose character at the silhouettes' size: spray, a float, a spark.
+	dot := func(ch rune, x, y float32, col ui.Color, alpha float64) {
+		if alpha > 0.02 {
+			cellGlyph(ch, x-pix/2, y-pix/2, col.Alpha(float32(math.Min(1, alpha))))
+		}
+	}
 	// wake leaves a short run of brighter water glyphs on the surface behind something that moves.
 	wake := func(xNorm float64, dir float64, alpha float64) {
-		for k := 1; k <= 5; k++ {
-			u := xNorm - dir*float64(k)*0.022
+		for k := 1; k <= 6; k++ {
+			u := xNorm - dir*float64(k)*0.020
 			if u < 0.01 || u > 0.99 {
 				continue
 			}
@@ -806,7 +925,7 @@ func (s *SeaState) drawSceneEncounters(p *ui.Painter, r ui.Rect, v SeaView, wl f
 			if k%2 == 0 {
 				ch = '≈'
 			}
-			mark(ch, r.X+float32(u)*r.W, frame.surfaceY(r, u)-lineH*0.2, foamCol, alpha*(1.0-float64(k)/6.5))
+			mark(ch, r.X+float32(u)*r.W, frame.surfaceY(r, u)-lineH*0.2, foamCol, alpha*(1.0-float64(k)/7.5))
 		}
 	}
 	ea := edgeAlpha
@@ -816,111 +935,88 @@ func (s *SeaState) drawSceneEncounters(p *ui.Painter, r ui.Rect, v SeaView, wl f
 
 	switch act.kind {
 	case EncounterAngler:
-		// A small boat at rest: one figure, a rod, a lantern at the stern, a line down to a float.
-		xNorm := 0.20 + 0.22*prog
-		wy, sx, sl := waveSample(xNorm)
+		// A fishing boat at rest: a figure in a hat with a long rod over the bow, a lantern at the
+		// stern, and a line falling from the rod tip to a float on the water.
+		// It drifts only a little, and stays in the left third so its line never crosses the countdown.
+		xNorm := 0.14 + 0.12*prog
+		wy, sx, _ := waveSample(xNorm)
 		cx := r.X + float32(xNorm)*r.W + sx
-		boat := lines(hullCol,
-			"     o    ,",
-			"    /|\\  /",
-			" ___/_\\_/___",
-			" \\_________/",
-		)
-		b := sprite(boat, cx, wy+lineH*0.9, sl, ea, noClip)
-		mark('*', b.X+adv*1.5, b.Y+lineH*1.6, lanternCol, ea*(0.75+0.25*math.Sin(tt*3.1)))
-		// The line hangs from the rod tip to a float bobbing on the surface a little way off.
-		tipX, tipY := b.X+adv*10.5, b.Y+lineH*0.3
-		floatU := xNorm + float64((b.W*0.5+adv*3.5)/r.W)
-		floatX := r.X + float32(floatU)*r.W
-		floatY := frame.surfaceY(r, floatU) - lineH*0.1
-		for k := 1; k <= 4; k++ {
-			f := float32(k) / 5
-			mark('\'', tipX+(floatX-tipX)*f, tipY+(floatY-tipY)*f*f, hullCol, ea*0.7)
+		b := drawArt(artAngler, cx, wy+pix*2.5, ea, noClip)
+		tipX, tipY := b.X+b.W-pix*0.5, b.Y+pix*0.5
+		floatU := float64((tipX + pix*0.8 - r.X) / r.W)
+		floatX := tipX + pix*0.8
+		floatY := frame.surfaceY(r, floatU) - pix*0.2
+		// the line: a thread of small strokes falling from the tip to the float
+		for y := tipY + pix; y < floatY-pix*1.2; y += pix {
+			dot('|', floatX, y, hullMid, ea*0.6)
 		}
 		bob := 0.0
 		if reacting {
 			bob = 5 * math.Sin(reactAge*14) * math.Exp(-reactAge*2)
 		}
-		mark('o', floatX, floatY+float32(bob), accentCol, ea)
+		dot('o', floatX, floatY+float32(bob), accentCol, ea)
 		if reacting && reactAge < 1.3 {
 			// A bite: a fish arcs out of the water by the float.
 			t := reactAge / 1.3
-			fish := "><>"
+			fish := artFish
 			if t > 0.5 {
-				fish = "<><"
+				fish = flipArt(artFish)
 			}
-			word(fish, floatX+float32(18*math.Sin(t*math.Pi)), floatY-float32(38*math.Sin(t*math.Pi)), accentCol, ea)
+			drawArt(fish, floatX+float32(26*math.Sin(t*math.Pi)), floatY-float32(46*math.Sin(t*math.Pi)), ea, noClip)
 		}
-		lastBounds = ui.Rect{X: b.X, Y: b.Y, W: b.W + adv*5, H: b.H}
+		lastBounds = ui.Rect{X: b.X, Y: b.Y, W: b.W + pix*4, H: b.H}
 
 	case EncounterPirate:
-		// A three-master crossing the whole sea, pennants streaming, leaving a wake.
-		xNorm := 0.5 - act.dir*0.68 + act.dir*1.36*prog
-		wy, sx, sl := waveSample(math.Max(0.01, math.Min(0.99, xNorm)))
+		// A two-master under full sail crossing the whole sea, pennants up, leaving a wake.
+		xNorm := 0.5 - act.dir*0.70 + act.dir*1.40*prog
+		wy, sx, _ := waveSample(math.Max(0.01, math.Min(0.99, xNorm)))
 		cx := r.X + float32(xNorm)*r.W + sx
-		flag := "~"
-		if int(tt*3)%2 == 0 {
-			flag = "≈"
-		}
-		sails := lines(sailCol,
-			"       |"+flag,
-			"      /|\\    |"+flag,
-			"     /_|_\\  /|\\",
-			"    /__|__\\/_|_\\",
-		)
-		hull := lines(hullCol,
-			" ___\\__|_____|__/__",
-			" \\   o    o    o  /",
-			"  \\______________/",
-		)
-		ship := append(sails, hull...)
+		ship := artPirate
 		if act.dir < 0 {
-			ship = mirror(ship)
+			ship = flipArt(ship)
 		}
-		b := sprite(ship, cx, wy+lineH*1.1, sl*0.8, ea, noClip)
+		// she pitches a little with the swell
+		b := drawArt(ship, cx, wy+pix*3+float32(math.Sin(tt*1.7))*pix*0.6, ea, noClip)
 		if xNorm > 0.03 && xNorm < 0.97 {
-			wake(xNorm-act.dir*0.085, act.dir, ea*0.9)
+			wake(xNorm-act.dir*float64(b.W*0.5/r.W), act.dir, ea)
 		}
 		if reacting && reactAge < 0.9 {
-			// A warning shot: a puff from the gun deck.
+			// A warning shot: a spark from the gun deck.
 			t := reactAge / 0.9
-			mark('*', cx+float32(act.dir)*(b.W*0.5+float32(t)*46), wy-lineH*0.6-float32(10*math.Sin(t*math.Pi)), lanternCol, ea*(1-t))
+			dot('*', cx+float32(act.dir)*(b.W*0.5+float32(t)*60), wy-pix*3-float32(14*math.Sin(t*math.Pi)), lanternCol, ea*(1-t))
 		}
 		lastBounds = b
 
 	case EncounterWhale:
-		// A blue whale surfaces, breathes, rolls under and shows its flukes. The water lifts over it.
+		// A blue whale surfaces, breathes, rolls under and shows its flukes. Only what is above the
+		// waterline is drawn, so it really comes up out of the sea; the water lifts over it.
 		xNorm := 0.5 + act.dir*(0.5-prog)*0.42
-		wy, sx, sl := waveSample(xNorm)
+		wy, sx, _ := waveSample(xNorm)
 		cx := r.X + float32(xNorm)*r.W + sx
-		clip := wy + lineH*1.3
+		clip := wy + pix*0.8
 		up := smoothstep01(prog/0.13) * smoothstep01((0.66-prog)/0.10) // body above water
+		tones['#'] = whaleBack // the whale is the sea's own deep blue, a shade off the boats' ink
 		if up > 0.01 {
-			body := lines(whaleBack,
-				"      .-\"\"\"\"\"\"-.",
-				"   .-'          `-.   __",
-				"  /  o             `-'  )",
-				"  `-.________________.-'",
-			)
+			body := artWhale
 			if act.dir > 0 {
-				body = mirror(body)
+				body = flipArt(body)
 			}
-			sink := float32(1-up) * lineH * 4.4
-			b := sprite(body, cx, wy+lineH*1.5+sink, sl*0.5, ea, clip)
+			sink := float32(1-up) * pix * 9
+			b := drawArt(body, cx, wy+pix*4.5+sink, ea, clip)
 			lastBounds = b
-			// The blow: a short fountain over the blowhole, every few seconds and whenever it is greeted.
-			puff := math.Mod(prog*float64(act.duration.Seconds()), 3.4) / 1.1
+			// The blow: a fan of spray over the blowhole, every few seconds and whenever it is greeted.
+			puff := math.Mod(prog*float64(act.duration.Seconds()), 3.4) / 1.2
 			if reacting {
-				puff = reactAge / 1.1
+				puff = reactAge / 1.2
 			}
 			if up > 0.85 && puff >= 0 && puff < 1 {
-				hx := cx - float32(act.dir)*adv*2.5
-				hy := b.Y - lineH*0.2
+				hx := cx - float32(act.dir)*b.W*0.20
+				hy := b.Y + pix*2
 				pa := ea * math.Sin(puff*math.Pi)
-				word("\\|/", hx, hy-float32(puff)*6, foamCol, pa)
-				word("' '", hx, hy-lineH-float32(puff)*12, foamCol, pa*0.8)
-				if reacting {
-					mark('♪', hx+adv*3.5, hy-lineH*1.6-float32(puff)*16, accentCol, pa)
+				for k := -2; k <= 2; k++ {
+					rise := float32(puff) * pix * (5.5 - float32(k*k)*0.7)
+					dot('\'', hx+float32(k)*pix*float32(0.6+puff*0.9), hy-pix-rise, foamCol, pa)
+					dot(':', hx+float32(k)*pix*float32(0.3+puff*0.5), hy-pix-rise*0.55, foamCol, pa*0.7)
 				}
 			}
 			bumpU, bumpAmt = xNorm, up
@@ -928,36 +1024,24 @@ func (s *SeaState) drawSceneEncounters(p *ui.Painter, r ui.Rect, v SeaView, wl f
 			// Flukes: up, held, and down again.
 			t := (prog - 0.70) / 0.30
 			rise := smoothstep01(t/0.25) * smoothstep01((1-t)/0.30)
-			tail := lines(whaleBack,
-				" __     __",
-				" \\ `-.-' /",
-				"  `.   .'",
-				"    | |",
-				"    | |",
-			)
-			b := sprite(tail, cx, wy+lineH*1.2+float32(1-rise)*lineH*5.2, 0, ea, clip)
+			b := drawArt(artFluke, cx, wy+pix*1.5+float32(1-rise)*pix*11, ea, clip)
 			lastBounds = b
 			bumpU, bumpAmt = xNorm, 0.5*rise
 			if t > 0.72 {
-				// the splash it leaves
 				ring := (t - 0.72) / 0.28
 				word("~ ≈ ~", cx, wy-lineH*0.2, foamCol, ea*(1-ring))
 			}
 		}
 
 	case EncounterDolphin:
-		// Three dolphins travel across, each leaping in its own time.
-		dolphin := lines(accentCol,
-			"    _.-._",
-			" ,-'   o `>",
-			" `~--.__.-'",
-		)
+		// Three dolphins travel across, each leaping in its own time and slipping back under.
+		dolphin := artDolphin
 		if act.dir < 0 {
-			dolphin = mirror(dolphin)
+			dolphin = flipArt(dolphin)
 		}
 		var hit ui.Rect
 		for k := 0; k < 3; k++ {
-			xNorm := 0.5 - act.dir*0.56 + act.dir*1.12*prog - act.dir*float64(k)*0.085
+			xNorm := 0.5 - act.dir*0.56 + act.dir*1.12*prog - act.dir*float64(k)*0.10
 			if xNorm < 0.02 || xNorm > 0.98 {
 				continue
 			}
@@ -969,54 +1053,44 @@ func (s *SeaState) drawSceneEncounters(p *ui.Painter, r ui.Rect, v SeaView, wl f
 			cx := r.X + float32(xNorm)*r.W
 			if cyc < 0.6 {
 				jt := cyc / 0.6
-				h := float32(math.Sin(jt*math.Pi)) * lineH * 3.4
-				tilt := -math.Cos(jt*math.Pi) * 0.16 * act.dir
-				b := sprite(dolphin, cx, wy+lineH*1.1-h, -tilt, ea, wy+lineH*0.5)
+				h := float32(math.Sin(jt*math.Pi)) * pix * 9
+				b := drawArt(dolphin, cx, wy+pix*6-h, ea, wy+pix*0.6)
 				if hit.W == 0 {
 					hit = b
 				}
-			} else if cyc < 0.78 {
-				// where it went in
-				mark('∘', cx+float32(act.dir)*adv*3, wy-lineH*0.2, foamCol, ea*(1-(cyc-0.6)/0.18))
+			} else if cyc < 0.80 {
+				// where it went in: a little spray
+				f := (cyc - 0.6) / 0.20
+				for d := -1; d <= 1; d++ {
+					dot('\'', cx+float32(act.dir)*pix*4+float32(d)*pix*float32(1+2*f), wy-pix*float32(1+3*math.Sin(f*math.Pi)), foamCol, ea*(1-f))
+				}
 			}
 		}
 		if hit.W == 0 {
 			wy, _, _ := waveSample(0.5)
-			hit = ui.Rect{X: r.X + r.W*0.25, Y: wy - lineH*4, W: r.W * 0.5, H: lineH * 5}
+			hit = ui.Rect{X: r.X + r.W*0.25, Y: wy - pix*10, W: r.W * 0.5, H: pix * 12}
 		}
 		lastBounds = hit
 
 	case EncounterLighthouse:
-		// A lighthouse on its rock, lamp turning: the beam is written in dashes that reach out,
-		// shorten and swing to the other side.
+		// A striped lighthouse on its rock. The lamp turns: its beam reaches out in dashes,
+		// shortens as it swings past us, and reaches out the other way.
 		xNorm := 0.14
 		wy, _, _ := waveSample(xNorm)
 		cx := r.X + float32(xNorm)*r.W
-		tower := append(lines(accentCol,
-			"    /^\\",
-			"   [   ]",
-		), lines(hullCol,
-			"    |=|",
-			"    | |",
-			"    |=|",
-			"   /| |\\",
-			" _/_|_|_\\_",
-			"/_________\\",
-		)...)
-		b := sprite(tower, cx, wy+lineH*1.6, 0, ea, noClip)
-		lampX, lampY := b.X+adv*5, b.Y+lineH*1.5
+		b := drawArt(artLighthouse, cx, wy+pix*2.5, ea, noClip)
+		lampX, lampY := cx, b.Y+pix*4.5
 		turn := tt * 0.9
 		if reacting {
 			turn = tt*0.9 + reactAge*5
 		}
 		swing := math.Cos(turn) // +1 beam to the right, -1 to the left, 0 pointing at or away from us
-		mark('*', lampX, lampY, lanternCol, ea*(0.6+0.4*math.Abs(swing)))
 		reach := int(math.Abs(swing) * float64(r.W) * 0.62 / float64(adv))
 		side := float32(1)
 		if swing < 0 {
 			side = -1
 		}
-		for k := 3; k < reach; k++ {
+		for k := 4; k < reach; k++ {
 			f := float64(k) / math.Max(1, float64(reach))
 			// the beam thins out with distance: = = - - -  -   -
 			if (f > 0.45 && k%2 == 1) || (f > 0.75 && k%4 != 0) {
