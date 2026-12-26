@@ -247,7 +247,7 @@ func (s *Service) DailyConfig() store.DailyConfig {
 			if id == "" {
 				id = store.RandID("d")
 			}
-			out = append(out, store.DailyTemplate{ID: id, Title: title, Weekdays: store.NormalizeWeekdays(t.Weekdays), Alarm: t.Alarm})
+			out = append(out, store.DailyTemplate{ID: id, Title: title, Repeat: t.Repeat.Tidy(), Alarm: t.Alarm})
 		}
 		return store.DailyConfig{Tasks: out}
 	}
@@ -270,7 +270,7 @@ func (s *Service) SyncDaily() bool {
 	}
 	added := false
 	for _, dt := range cfg.Tasks {
-		if had[dt.ID] || dd.DismissedDaily[dt.ID] || !dt.DueOn(today) {
+		if had[dt.ID] || dd.DismissedDaily[dt.ID] || !dt.On(today) {
 			continue
 		}
 		dd.Tasks = append(dd.Tasks, store.Task{
@@ -300,9 +300,15 @@ func (s *Service) findTask(id string) (*store.Task, int) {
 	return nil, -1
 }
 
+// AddTask adds a task to the day in view.
 func (s *Service) AddTask(title string) *store.Task {
+	return s.AddTaskOn(s.state.ViewDay, title, "")
+}
+
+// AddTaskOn adds a task on top of the list of day, with the time to remind of it or "".
+func (s *Service) AddTaskOn(day, title, alarm string) *store.Task {
 	v := strings.TrimSpace(title)
-	if v == "" {
+	if v == "" || !dateutil.IsValidKey(day) {
 		return nil
 	}
 	t := store.Task{
@@ -311,8 +317,9 @@ func (s *Service) AddTask(title string) *store.Task {
 		Subtasks:  []store.Subtask{},
 		Done:      false,
 		CreatedAt: s.now().UTC().Format(time.RFC3339Nano),
+		Alarm:     alarm,
 	}
-	dd := s.day(s.state.ViewDay)
+	dd := s.day(day)
 	dd.Tasks = append([]store.Task{t}, dd.Tasks...)
 	s.persist()
 	return &dd.Tasks[0]
@@ -329,23 +336,36 @@ func (s *Service) SetTaskTitle(id, title string) bool {
 	return true
 }
 
-// SetTaskAlarm sets the time to remind of a task, or none for "". One that repeats comes with it from now
-// on.
-func (s *Service) SetTaskAlarm(id, hhmm string) bool {
-	t, _ := s.findTask(id)
-	if t == nil {
+// changeTask changes the task id of day, and reports whether it is there.
+func (s *Service) changeTask(day, id string, change func(*store.Task)) bool {
+	dd := s.day(day)
+	i := slices.IndexFunc(dd.Tasks, func(t store.Task) bool { return t.ID == id })
+	if i < 0 {
 		return false
 	}
-	alarm, ok := normalizeAlarm(hhmm)
-	if !ok {
-		return false
-	}
-	t.Alarm = alarm
+	change(&dd.Tasks[i])
 	s.persist()
-	if t.DailyID != "" && s.state.ViewDay >= s.TodayKey() {
-		s.changeDaily(t.DailyID, func(dt *store.DailyTemplate) { dt.Alarm = alarm })
-	}
 	return true
+}
+
+// SetTaskAlarm sets the time to remind of a task of the day in view, or none for "". One that repeats comes
+// with it from now on. undo has both as they were.
+func (s *Service) SetTaskAlarm(id, hhmm string) (undo func(), ok bool) {
+	t, _ := s.findTask(id)
+	alarm, ok := normalizeAlarm(hhmm)
+	if t == nil || !ok {
+		return nil, false
+	}
+	day, daily, was, dailyWas := s.state.ViewDay, t.DailyID, t.Alarm, ""
+	follows := daily != "" && day >= s.TodayKey() &&
+		s.changeDaily(daily, func(dt *store.DailyTemplate) { dailyWas, dt.Alarm = dt.Alarm, alarm })
+	s.changeTask(day, id, func(t *store.Task) { t.Alarm = alarm })
+	return func() {
+		if follows {
+			s.changeDaily(daily, func(dt *store.DailyTemplate) { dt.Alarm = dailyWas })
+		}
+		s.changeTask(day, id, func(t *store.Task) { t.Alarm = was })
+	}, true
 }
 
 // normalizeAlarm is dateutil.NormalizeAlarm with "" for no alarm.
@@ -622,15 +642,16 @@ func (s *Service) DeleteSubtask(taskID, subID string) (undo func() bool, ok bool
 
 const unnamedTask = "未命名任务"
 
-// AddDaily adds a task that comes back on the given days of the week, 1 (Monday) to 7 (Sunday), or every
-// day without any.
-func (s *Service) AddDaily(title string, weekdays ...int) *store.DailyTemplate {
-	v := strings.TrimSpace(title)
-	if v == "" {
+// AddDaily adds a task that comes back.
+func (s *Service) AddDaily(title string, on dateutil.Repeat) *store.DailyTemplate {
+	return s.addDaily(store.DailyTemplate{ID: store.RandID("d"), Title: strings.TrimSpace(title), Repeat: on.Tidy()})
+}
+
+func (s *Service) addDaily(dt store.DailyTemplate) *store.DailyTemplate {
+	if dt.Title == "" {
 		return nil
 	}
 	cfg := s.DailyConfig()
-	dt := store.DailyTemplate{ID: store.RandID("d"), Title: v, Weekdays: store.NormalizeWeekdays(weekdays)}
 	cfg.Tasks = append(cfg.Tasks, dt)
 	if r := s.st.SetJSON(store.KeyDaily, cfg); !r.OK {
 		return nil
@@ -702,20 +723,20 @@ func (s *Service) RenameDaily(id, title string) bool {
 	return true
 }
 
-// SetDailyWeekdays changes the days a repeating task comes on. Today's list follows: the task comes, or
-// goes unless something has been done with it. busy is the task the timer is on, which stays as well.
-func (s *Service) SetDailyWeekdays(id string, weekdays []int, busy string) bool {
+// SetDailyRepeat changes the days a repeating task comes on. Today's list follows: the task comes, or goes
+// unless something has been done with it. busy is a task that stays as well, as the timer is on it.
+func (s *Service) SetDailyRepeat(id string, on dateutil.Repeat, busy string) bool {
 	cfg := s.DailyConfig()
 	i := slices.IndexFunc(cfg.Tasks, func(dt store.DailyTemplate) bool { return dt.ID == id })
 	if i < 0 {
 		return false
 	}
-	cfg.Tasks[i].Weekdays = store.NormalizeWeekdays(weekdays)
+	cfg.Tasks[i].Repeat = on.Tidy()
 	if r := s.st.SetJSON(store.KeyDaily, cfg); !r.OK {
 		return false
 	}
 	today := s.TodayKey()
-	if cfg.Tasks[i].DueOn(today) {
+	if cfg.Tasks[i].On(today) {
 		s.SyncDaily()
 		return true
 	}
@@ -731,6 +752,57 @@ func (s *Service) SetDailyWeekdays(id string, weekdays []int, busy string) bool 
 		s.persist()
 	}
 	return true
+}
+
+// RepeatTask has a task of the day in view come back on the days of on, or no more for nil. It begins with
+// from, the day the task is for by then. The task itself stays as it is. undo has all as it was.
+func (s *Service) RepeatTask(id string, on *dateutil.Repeat, from string) (undo func(), ok bool) {
+	t, _ := s.findTask(id)
+	if t == nil {
+		return nil, false
+	}
+	day, daily, title, alarm := s.state.ViewDay, t.DailyID, t.Title, t.Alarm
+	link := func(dailyID string) {
+		s.changeTask(day, id, func(t *store.Task) { t.DailyID = dailyID })
+	}
+	var next dateutil.Repeat
+	if on != nil {
+		if next = on.Tidy(); from > s.TodayKey() {
+			next.From = from
+		}
+	}
+	cfg := s.DailyConfig()
+	i := slices.IndexFunc(cfg.Tasks, func(dt store.DailyTemplate) bool { return dt.ID == daily })
+	switch {
+	case i < 0 && on == nil:
+		return nil, false
+	case i < 0:
+		dt := store.DailyTemplate{ID: store.RandID("d"), Title: title, Repeat: next, Alarm: alarm}
+		link(dt.ID) // first, or today gets another one
+		if s.addDaily(dt) == nil {
+			link(daily)
+			return nil, false
+		}
+		return func() {
+			s.RemoveDaily(dt.ID)
+			link(daily)
+		}, true
+	case on == nil:
+		back, ok := s.RemoveDaily(daily)
+		if !ok {
+			return nil, false
+		}
+		link("") // a task like the rest: it goes on to the next day until it is done
+		return func() {
+			link(daily)
+			back()
+		}, true
+	}
+	was := cfg.Tasks[i].Repeat
+	if !s.SetDailyRepeat(daily, next, id) {
+		return nil, false
+	}
+	return func() { s.SetDailyRepeat(daily, was, id) }, true
 }
 
 // RemoveDaily has a repeating task come no more. undo has it back, unless it is there again already.

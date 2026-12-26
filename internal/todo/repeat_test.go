@@ -104,7 +104,7 @@ func TestRescheduleTask(t *testing.T) {
 func TestRescheduleRepeatingTask(t *testing.T) {
 	const today, tomorrow = "2026-09-09", "2026-09-10"
 	svc, _, next := newListEnv(t)
-	svc.AddDaily("背单词")
+	svc.AddDaily("背单词", dateutil.Repeat{})
 	id := svc.Tasks()[0].ID
 
 	undo, _ := svc.RescheduleTask(id, tomorrow)
@@ -135,9 +135,9 @@ func TestRescheduleRepeatingTask(t *testing.T) {
 
 func TestTasksOfTheWeek(t *testing.T) {
 	svc, _, next := newListEnv(t)
-	svc.AddDaily("站会纪要", 5, 3, 1)
-	svc.AddDaily("写周报", 5)
-	svc.AddDaily("打卡", 1, 2, 3, 4, 5)
+	svc.AddDaily("站会纪要", dateutil.Repeat{Weekdays: []int{5, 3, 1}})
+	svc.AddDaily("写周报", dateutil.Repeat{Weekdays: []int{5}})
+	svc.AddDaily("打卡", dateutil.Repeat{Weekdays: []int{1, 2, 3, 4, 5}})
 	day := func(want ...string) {
 		t.Helper()
 		wantTitles(t, svc, svc.TodayKey(), want...)
@@ -179,7 +179,7 @@ func TestTasksOfTheWeek(t *testing.T) {
 func TestChangeWeekdays(t *testing.T) {
 	const wednesday, friday = "2026-09-09", "2026-09-11"
 	svc, st, next := newListEnv(t)
-	dt := svc.AddDaily("写周报")
+	dt := svc.AddDaily("写周报", dateutil.Repeat{})
 	id := func() string {
 		if ts := svc.TasksForDay(wednesday); len(ts) == 1 {
 			return ts[0].ID
@@ -187,9 +187,9 @@ func TestChangeWeekdays(t *testing.T) {
 		return ""
 	}
 
-	svc.SetDailyWeekdays(dt.ID, []int{5}, "")
+	svc.SetDailyRepeat(dt.ID, dateutil.Repeat{Weekdays: []int{5}}, "")
 	wantTitles(t, svc, wednesday) // it was there only because every day was chosen
-	svc.SetDailyWeekdays(dt.ID, []int{3, 5}, "")
+	svc.SetDailyRepeat(dt.ID, dateutil.Repeat{Weekdays: []int{3, 5}}, "")
 	wantTitles(t, svc, wednesday, "写周报")
 
 	// A task something has been done with stays.
@@ -205,21 +205,21 @@ func TestChangeWeekdays(t *testing.T) {
 		},
 	} {
 		undo := touch()
-		svc.SetDailyWeekdays(dt.ID, []int{5}, "")
+		svc.SetDailyRepeat(dt.ID, dateutil.Repeat{Weekdays: []int{5}}, "")
 		if id() == "" {
 			t.Fatalf("%s: the task has gone", name)
 		}
 		undo()
-		svc.SetDailyWeekdays(dt.ID, []int{3, 5}, "")
+		svc.SetDailyRepeat(dt.ID, dateutil.Repeat{Weekdays: []int{3, 5}}, "")
 	}
-	svc.SetDailyWeekdays(dt.ID, []int{5}, id())
+	svc.SetDailyRepeat(dt.ID, dateutil.Repeat{Weekdays: []int{5}}, id())
 	if id() == "" {
 		t.Fatal("the task the timer is on has gone")
 	}
-	svc.SetDailyWeekdays(dt.ID, []int{3, 5}, "")
+	svc.SetDailyRepeat(dt.ID, dateutil.Repeat{Weekdays: []int{3, 5}}, "")
 	st.AddHistory(store.HistoryEntry{Day: wednesday, Phase: "focus", Result: "done", TaskID: id(), PlannedMinutes: 25,
 		FinishedAt: "2026-09-09T02:00:00Z"})
-	svc.SetDailyWeekdays(dt.ID, []int{5}, "")
+	svc.SetDailyRepeat(dt.ID, dateutil.Repeat{Weekdays: []int{5}}, "")
 	if id() == "" {
 		t.Fatal("the task focused on has gone")
 	}
@@ -229,7 +229,7 @@ func TestChangeWeekdays(t *testing.T) {
 	svc.RenameDaily(dt.ID, "写周报（周五）")
 	wantTitles(t, svc, "2026-09-10", "写周报（周五）")
 	next()
-	svc.SetDailyWeekdays(dt.ID, []int{1}, "")
+	svc.SetDailyRepeat(dt.ID, dateutil.Repeat{Weekdays: []int{1}}, "")
 	wantTitles(t, svc, "2026-09-10", "写周报（周五）")
 	next()
 	wantTitles(t, svc, friday, "写周报（周五）")
@@ -238,10 +238,10 @@ func TestChangeWeekdays(t *testing.T) {
 // Until now it came every day and was never finished. As a task of the week it comes along, once.
 func TestEveryDayBecomesOnceAWeek(t *testing.T) {
 	svc, _, next := newListEnv(t)
-	dt := svc.AddDaily("整理桌面")
+	dt := svc.AddDaily("整理桌面", dateutil.Repeat{})
 	next()
 	next() // Friday
-	svc.SetDailyWeekdays(dt.ID, []int{1}, svc.Tasks()[0].ID)
+	svc.SetDailyRepeat(dt.ID, dateutil.Repeat{Weekdays: []int{1}}, svc.Tasks()[0].ID)
 	next()
 	wantTitles(t, svc, svc.TodayKey(), "整理桌面")
 	if got := svc.Tasks()[0].RolledFrom; got != "2026-09-11" {
@@ -259,4 +259,84 @@ func TestSortTasksOfALaterDay(t *testing.T) {
 		t.Fatal("the task was not moved")
 	}
 	wantTitles(t, svc, tomorrow, "取快递", "写周报")
+}
+
+func TestRepeatTask(t *testing.T) {
+	const today, tomorrow, friday = "2026-09-09", "2026-09-10", "2026-09-11"
+	svc, _, next := newListEnv(t)
+	id := svc.AddTask("倒垃圾").ID
+	svc.SetTaskAlarm(id, "21:00")
+	repeats := func() []store.DailyTemplate { return svc.DailyConfig().Tasks }
+
+	if _, ok := svc.RepeatTask(id, nil, today); ok {
+		t.Error("a task that doesn't come back stopped coming back")
+	}
+	undo, ok := svc.RepeatTask(id, &dateutil.Repeat{Weekdays: []int{5, 3}}, today)
+	if got := repeats(); !ok || len(got) != 1 || got[0].Title != "倒垃圾" || got[0].Alarm != "21:00" || !slices.Equal(got[0].Weekdays, []int{3, 5}) {
+		t.Fatalf("it comes back as %+v", got)
+	}
+	svc.SyncDaily()
+	wantTitles(t, svc, today, "倒垃圾") // today it is there already
+	undo()
+	if len(repeats()) != 0 || svc.Tasks()[0].DailyID != "" {
+		t.Fatalf("after the undo: %+v, task %+v", repeats(), svc.Tasks()[0])
+	}
+
+	// Beginning with a later day, it doesn't come before.
+	svc.RepeatTask(id, &dateutil.Repeat{}, friday)
+	if _, ok := svc.RescheduleTask(id, friday); !ok {
+		t.Fatal("not moved")
+	}
+	svc.SyncDaily()
+	wantTitles(t, svc, today)
+	next()
+	wantTitles(t, svc, tomorrow)
+	next()
+	wantTitles(t, svc, friday, "倒垃圾")
+	next()
+	if got := titles(svc.TasksForDay("2026-09-12")); got != "倒垃圾" {
+		t.Fatalf("the day after has %q", got)
+	}
+
+	// Other days, and none.
+	svc.GoToday()
+	id = svc.Tasks()[0].ID
+	undo, _ = svc.RepeatTask(id, &dateutil.Repeat{MonthDay: 31}, svc.TodayKey())
+	if got := repeats(); len(got) != 1 || got[0].MonthDay != 31 || len(svc.Tasks()) != 1 {
+		t.Fatalf("changed to the end of the month: %+v, today %+v", got, svc.Tasks())
+	}
+	undo()
+	if got := repeats(); got[0].MonthDay != 0 {
+		t.Fatalf("after the undo: %+v", got)
+	}
+	undo, _ = svc.RepeatTask(id, nil, svc.TodayKey())
+	if len(repeats()) != 0 || svc.Tasks()[0].DailyID != "" {
+		t.Fatalf("it still comes back: %+v, %+v", repeats(), svc.Tasks()[0])
+	}
+	next()
+	wantTitles(t, svc, "2026-09-13", "倒垃圾") // it goes on until it is done, like the rest
+	undo()
+	if len(repeats()) != 1 {
+		t.Fatal("the undo doesn't bring it back")
+	}
+}
+
+func TestMonthlyTasks(t *testing.T) {
+	svc, _, next := newListEnv(t)
+	svc.AddDaily("交房租", dateutil.Repeat{MonthDay: 11})
+	svc.AddDaily("对账", dateutil.Repeat{MonthDay: 31})
+	wantTitles(t, svc, "2026-09-09")
+	next()
+	next()
+	wantTitles(t, svc, "2026-09-11", "交房租")
+	for svc.TodayKey() < "2026-09-30" {
+		next()
+	}
+	wantTitles(t, svc, "2026-09-30", "交房租", "对账") // the rent is still open
+	for svc.TodayKey() < "2026-10-11" {
+		next()
+	}
+	if got := titles(svc.TasksForDay("2026-10-11")); got != "对账,交房租" || len(svc.TasksForDay("2026-09-11"))+len(svc.TasksForDay("2026-10-10")) != 1 {
+		t.Fatalf("a month later: %q", got)
+	}
 }

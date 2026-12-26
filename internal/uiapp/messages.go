@@ -58,6 +58,11 @@ func (a *App) renderToasts(c *ui.Context) {
 	})
 }
 
+// pointTo tells of something that is not on this page, with a button that goes there.
+func (a *App) pointTo(c *ui.Context, msg string, goThere func()) {
+	c.AddToast(ui.Toast{Title: msg, Timeout: undoShown, Action: "去看看", OnAction: goThere})
+}
+
 // mistake is what is wrong with something typed.
 type mistake struct{ typed, text string }
 

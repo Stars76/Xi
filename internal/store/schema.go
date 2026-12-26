@@ -110,10 +110,10 @@ type FocusState struct {
 
 // DailyTemplate is an entry in sisy-daily-config: a task that comes back, see repeat.go.
 type DailyTemplate struct {
-	ID       string `json:"id"`
-	Title    string `json:"title"`
-	Weekdays []int  `json:"weekdays,omitempty"` // 1 (Monday) to 7 (Sunday); none for every day
-	Alarm    string `json:"alarm,omitempty"`    // HH:MM, which each of its tasks comes with
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	dateutil.Repeat
+	Alarm string `json:"alarm,omitempty"` // HH:MM, which each of its tasks comes with
 }
 
 // DailyConfig corresponds to sisy-daily-config.
@@ -1028,15 +1028,17 @@ func validateDailyConfig(raw json.RawMessage, errs, dropped *[]string) *DailyCon
 		if id == "" {
 			id = RandID("d")
 		}
-		var weekdays []int
-		if wRaw, ok := tm["weekdays"]; ok {
-			_ = json.Unmarshal(wRaw, &weekdays)
+		var on dateutil.Repeat
+		for name, field := range map[string]any{"weekdays": &on.Weekdays, "monthDay": &on.MonthDay, "from": &on.From} {
+			if v, ok := tm[name]; ok {
+				_ = json.Unmarshal(v, field)
+			}
 		}
 		var alarm string
 		if aRaw, ok := tm["alarm"]; !ok || json.Unmarshal(aRaw, &alarm) != nil || !dateutil.IsValidAlarm(alarm) {
 			alarm = ""
 		}
-		out.Tasks = append(out.Tasks, DailyTemplate{ID: id, Title: firstRunes(title, MaxTitleLen), Weekdays: NormalizeWeekdays(weekdays), Alarm: alarm})
+		out.Tasks = append(out.Tasks, DailyTemplate{ID: id, Title: firstRunes(title, MaxTitleLen), Repeat: on.Tidy(), Alarm: alarm})
 	}
 	return out
 }

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Stars76/Xi/internal/dateutil"
 )
 
 // awayFS is a drive or a network folder that is not there while away is set. Windows reports it with
@@ -252,7 +254,7 @@ func TestMerge(t *testing.T) {
 		"2026-09-08": bucket(here),
 		"2026-09-09": bucket(renamed, task("t2", "备份之后加的")),
 	})
-	put(s, KeyDaily, DailyConfig{Tasks: []DailyTemplate{{ID: "d1", Title: "倒垃圾", Weekdays: []int{1}}, {ID: "d3", Title: "跑步"}}})
+	put(s, KeyDaily, DailyConfig{Tasks: []DailyTemplate{{ID: "d1", Title: "倒垃圾", Repeat: dateutil.Repeat{Weekdays: []int{1}}}, {ID: "d3", Title: "跑步"}}})
 	put(s, KeyTimelineOverrides, TimelineOverrides{Edits: []TimelineEdit{{Key: "k", Start: "07:00"}}, Manual: []ManualBlock{{ID: "m2", Day: "2026-09-09", Start: "09:00", End: "10:00"}}})
 	put(s, KeyExportTemplate, ExportTemplate{Templates: map[string]NoteTemplateEntry{"daily": {Name: "每日", Text: "新"}}})
 	put(s, KeySeaScene, SeaSceneConfig{WeatherMode: "rain", Sightings: map[string]int{"whale": 1, "pirate": 2}, FishCaught: 2})

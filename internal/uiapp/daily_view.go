@@ -17,7 +17,7 @@ const newDaily = "+" // the field for a new one, among the places for the keyboa
 func (a *App) renderDailies(c *ui.Context, p Palette) {
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
 		ui.Text(c, "重复任务").FontSize(16).FontWeight(700).TextColor(p.Navy)
-		ui.Text(c, "到了那天自动出现在今日事里，没做完就留到下一次。标题后面写上时间会提醒，如“倒垃圾 21:00”。").
+		ui.Text(c, "到了那天自动出现在今日事里，没做完就留到下一次。可以写成一句话，如“每周一倒垃圾 21:00”。").
 			FontSize(13).TextColor(p.Ink3)
 		for _, dt := range a.Todo.DailyConfig().Tasks {
 			ruled(c.Key("dt-"+dt.ID), p).Children(func() {
@@ -39,27 +39,34 @@ func (a *App) renderDailies(c *ui.Context, p Palette) {
 				a.addDaily()
 			}
 		})
-		a.renderRepeatPicker(c.Key("daily-new-days"), &a.newDailyDays, p)
+		a.renderRepeatPicker(c.Key("daily-new-days"), &a.newDailyDays, false, p)
 	})
 }
 
 // addDaily adds what is in the field for a new repeating task.
 func (a *App) addDaily() {
 	title, alarm := dateutil.CutAlarm(a.newDailyDraft)
-	dt := a.Todo.AddDaily(title, a.newDailyDays.weekdays()...)
+	on := a.newDailyDays.repeat(a.Todo.TodayKey())
+	if p := dateutil.ReadPhrase(a.newDailyDraft, a.now()); p.Day == "" && p.Words() { // "每周一倒垃圾 晚上9点"
+		title, alarm = p.Title, p.Alarm
+		if p.Repeat != nil {
+			on = p.Repeat
+		}
+	}
+	dt := a.Todo.AddDaily(title, *on)
 	if dt == nil {
 		return
 	}
 	if alarm != "" {
 		a.Todo.SetDailyAlarm(dt.ID, alarm)
 	}
-	a.newDailyDraft, a.newDailyDays = "", repeatPick{}
+	a.newDailyDraft, a.newDailyDays = "", pickOf(&dateutil.Repeat{}, a.Todo.TodayKey())
 	a.markStatsDirty()
 }
 
 func (a *App) renderDailyRow(c *ui.Context, dt store.DailyTemplate, p Palette) {
 	row := ui.Row(c.Key("row")).FillWidth().MinHeight(46).Padding(10, 6).Radius(7).Transition(colorFadeFast).Gap(8).
-		AlignItems(ui.Center).Focusable().Label("重复任务 " + dt.Title).Description(repeatLabel(dt.Weekdays) + " " + dt.Alarm)
+		AlignItems(ui.Center).Focusable().Label("重复任务 " + dt.Title).Description(repeatLabel(dt.Repeat) + " " + dt.Alarm)
 	if a.focusDaily == dt.ID {
 		a.focusDaily = ""
 		row.Focus()
@@ -68,7 +75,7 @@ func (a *App) renderDailyRow(c *ui.Context, dt store.DailyTemplate, p Palette) {
 		a.mistake = mistake{}
 		a.editingDid = dt.ID
 		a.editingDVal = strings.TrimSpace(dt.Title + " " + dt.Alarm)
-		a.editingDDays = pickOf(dt.Weekdays)
+		a.editingDDays = pickOf(&dt.Repeat, a.Todo.TodayKey())
 	}
 	remove := func(byKey bool) { a.removeDaily(c, dt, byKey) }
 	if row.Shortcut(0, ui.KeyF2) || row.Shortcut(0, ui.KeyEnter) {
@@ -102,7 +109,7 @@ func (a *App) renderDailyRow(c *ui.Context, dt store.DailyTemplate, p Palette) {
 		if dt.Alarm != "" {
 			badgeChip(c, dt.Alarm, p.CreditBg, p.Ink2, ui.Transparent).Tooltip("到时提醒")
 		}
-		badgeChip(c, repeatLabel(dt.Weekdays), p.AccentSoft, p.BlueDeep, ui.Transparent)
+		badgeChip(c, repeatLabel(dt.Repeat), p.AccentSoft, p.BlueDeep, ui.Transparent)
 	})
 }
 
@@ -119,7 +126,7 @@ func (a *App) renderDailyEditor(c *ui.Context, dt store.DailyTemplate, p Palette
 			}
 		})
 		a.renderMistake(c, a.editingDVal, p)
-		a.renderRepeatPicker(c.Key("dted-days"), &a.editingDDays, p)
+		a.renderRepeatPicker(c.Key("dted-days"), &a.editingDDays, false, p)
 	})
 }
 
@@ -134,8 +141,9 @@ func (a *App) saveDaily(dt store.DailyTemplate) {
 	if ref := a.Timer.Snapshot().Timer.Task; ref != nil {
 		busy = ref.ID
 	}
-	if days := a.editingDDays.weekdays(); !slices.Equal(days, dt.Weekdays) {
-		a.Todo.SetDailyWeekdays(dt.ID, days, busy)
+	if on := a.editingDDays.repeat(a.Todo.TodayKey()); !dt.Same(*on) {
+		on.From = dt.From
+		a.Todo.SetDailyRepeat(dt.ID, *on, busy)
 	}
 	a.Todo.RenameDaily(dt.ID, title)
 	if alarm != dt.Alarm {

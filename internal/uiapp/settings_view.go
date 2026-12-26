@@ -83,7 +83,7 @@ func (a *App) renderSettingsPanel(c *ui.Context, snap timer.Snapshot, p Palette)
 					{"Ctrl+Z", "撤销上一步：删除、改期、补录、恢复默认……"},
 					{"Esc", "关闭当前浮层或取消编辑，再按一次回到今日事"},
 					{"Tab 到任务上", "空格勾选，F2 改标题，Delete 删除，Alt+↑ / Alt+↓ 调整顺序"},
-					{"右键任务", "开始专注、加步骤、设闹钟、改期、改标题、删除"},
+					{"右键任务", "开始专注、加步骤、改日期、设闹钟、设重复、改标题、删除"},
 				} {
 					ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, sc[0]).Font(FontMono).FontSize(13).FontWeight(600).TextColor(p.BlueDeep).Width(150).SingleLine()

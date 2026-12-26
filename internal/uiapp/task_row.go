@@ -29,6 +29,20 @@ func (l *taskList) onClock(id string) bool {
 	return t.Task != nil && t.Task.ID == id && t.Task.Day == l.day && (!t.Idle || t.AwaitPlan)
 }
 
+// canPlan reports whether there is something about when the task is to be done that can still be changed.
+func (l *taskList) canPlan(task store.Task) bool { return !task.Done || l.day >= l.today }
+
+// planName says what that is.
+func (l *taskList) planName(task store.Task) string {
+	switch {
+	case l.day < l.today:
+		return "改到别的日子"
+	case task.Done:
+		return "闹钟与重复"
+	}
+	return "日期、闹钟与重复"
+}
+
 func (a *App) renderTaskCard(c *ui.Context, idx int, task store.Task, l *taskList, p Palette) {
 	ruled(c.Key(task.ID), p).Transition(taskRowMotion).Children(func() {
 		a.renderTaskRow(c, idx, task, l, p)
@@ -38,7 +52,7 @@ func (a *App) renderTaskCard(c *ui.Context, idx int, task store.Task, l *taskLis
 func (a *App) renderTaskRow(c *ui.Context, idx int, task store.Task, l *taskList, p Palette) {
 	current := l.onClock(task.ID)
 	row := ui.Column(c).FillWidth().Padding(14, 12).Radius(11).Transition(cardFadeFast).Gap(8).Clip()
-	inUse := row.Hovered() || a.keyTaskID == task.ID && row.FocusWithin() || a.moveTaskID == task.ID
+	inUse := row.Hovered() || a.keyTaskID == task.ID && row.FocusWithin() || a.plan.task == task.ID || a.moreTaskID == task.ID
 	if current {
 		row.Background(p.AccentSoft).Border(1.5, p.Blue).Shadow(0, 6, 18, 0, p.BtnGlow).
 			Draw(func(pt *ui.Painter, r ui.Rect) {
@@ -104,7 +118,7 @@ func (a *App) renderTaskRow(c *ui.Context, idx int, task store.Task, l *taskList
 			a.shiftTask(task.ID, 1)
 		}
 	}
-	a.taskMenu(c, row, task, l)
+	row.PopoverMenu(func(m *ui.Menu) { a.taskMenu(c, m, task, l) })
 
 	// The keyboard shows the line's buttons while it is on one of the line's controls.
 	byKey := false
@@ -148,7 +162,7 @@ func (a *App) renderTaskRow(c *ui.Context, idx int, task store.Task, l *taskList
 				if title.Bounds().W < taskButtonsWidth+48 {
 					right = 0
 				}
-				a.renderTaskButtons(c, task, right, canSort, key, p)
+				a.renderTaskButtons(c, task, l, right, key, p)
 			})
 			if n := len(task.Subtasks); n > 0 {
 				key(a.stepsBadge(c, task, p))
@@ -170,9 +184,6 @@ func (a *App) renderTaskRow(c *ui.Context, idx int, task store.Task, l *taskList
 			}
 		})
 
-		if a.alarmTaskID == task.ID {
-			a.renderAlarmEditor(c, task, p)
-		}
 		if !a.collapsed[task.ID] && (len(task.Subtasks) > 0 || a.subAddTaskID == task.ID) {
 			a.renderSteps(c, task, key, p)
 		}
@@ -222,47 +233,43 @@ func overflows(c *ui.Context, el ui.Element, text string, size float32, lines in
 	return h > one*(float32(lines)+0.5)
 }
 
-// taskMenu is the menu of the right mouse button: everything that can be done with a task, for who
-// doesn't find the buttons or can't point at them.
-func (a *App) taskMenu(c *ui.Context, row ui.Element, task store.Task, l *taskList) {
-	row.PopoverMenu(func(m *ui.Menu) {
-		if l.day == l.today && !task.Done && m.Item("开始专注").Chosen() {
-			a.StartTaskFocus(c, task)
+// taskMenu is the menu of the right mouse button and of the line's last button: everything that can be done
+// with a task.
+func (a *App) taskMenu(c *ui.Context, m *ui.Menu, task store.Task, l *taskList) {
+	if l.day == l.today && !task.Done && m.Item("开始专注").Chosen() {
+		a.StartTaskFocus(c, task)
+	}
+	if m.Item("添加步骤").Chosen() {
+		a.toggleStepField(task.ID)
+	}
+	m.Separator()
+	if !task.Done {
+		if l.day == l.today && m.Item("推到明天").Chosen() {
+			a.rescheduleTask(c, task.ID, dateutil.ShiftDay(l.today, 1))
 		}
-		if m.Item("添加步骤").Chosen() {
-			a.toggleStepField(task.ID)
+		if l.day != l.today && m.Item("移到今天").Chosen() {
+			a.rescheduleTask(c, task.ID, l.today)
 		}
-		if m.Item("设置闹钟").Chosen() {
-			a.toggleAlarmField(task)
-		}
-		if !task.Done {
-			if l.day == l.today && m.Item("推到明天").Chosen() {
-				a.rescheduleTask(c, task.ID, dateutil.ShiftDay(l.today, 1))
-			}
-			if l.day != l.today && m.Item("移到今天").Chosen() {
-				a.rescheduleTask(c, task.ID, l.today)
-			}
-			if m.Item("改期…").Chosen() {
-				a.openReschedule(task.ID)
-			}
-		}
-		if l.day >= l.today {
-			m.Separator()
-			if m.Item("上移").Shortcut(ui.Alt, ui.KeyUp).Disabled(a.taskBeside(task.ID, -1) == "").Chosen() {
-				a.shiftTask(task.ID, -1)
-			}
-			if m.Item("下移").Shortcut(ui.Alt, ui.KeyDown).Disabled(a.taskBeside(task.ID, 1) == "").Chosen() {
-				a.shiftTask(task.ID, 1)
-			}
-		}
+	}
+	if l.canPlan(task) && m.Item(l.planName(task)+"…").Chosen() {
+		a.openPlan(task)
+	}
+	if l.day >= l.today {
 		m.Separator()
-		if m.Item("修改标题").Shortcut(0, ui.KeyF2).Chosen() {
-			a.startTitle(task)
+		if m.Item("上移").Shortcut(ui.Alt, ui.KeyUp).Disabled(a.taskBeside(task.ID, -1) == "").Chosen() {
+			a.shiftTask(task.ID, -1)
 		}
-		if m.Item("删除任务").Shortcut(0, ui.KeyDelete).Danger().Chosen() {
-			a.deleteTask(c, task)
+		if m.Item("下移").Shortcut(ui.Alt, ui.KeyDown).Disabled(a.taskBeside(task.ID, 1) == "").Chosen() {
+			a.shiftTask(task.ID, 1)
 		}
-	})
+	}
+	m.Separator()
+	if m.Item("修改标题").Shortcut(0, ui.KeyF2).Chosen() {
+		a.startTitle(task)
+	}
+	if m.Item("删除任务").Shortcut(0, ui.KeyDelete).Danger().Chosen() {
+		a.deleteTask(c, task)
+	}
 }
 
 // renderTaskInfo is what the line tells of a task beside its title.
@@ -286,29 +293,33 @@ func (a *App) renderTaskInfo(c *ui.Context, task store.Task, l *taskList, curren
 			Tooltip("从" + dayName(task.RolledFrom, a.now()) + "顺延过来")
 	}
 	if task.DailyID != "" {
-		a.renderRepeatBadge(c, task.DailyID, p)
+		a.renderRepeatBadge(c, task, p)
 	}
 	if mins := l.totals[task.ID]; mins > 0 {
 		badgeChip(c, fmt.Sprintf("%d分", mins), p.CreditBg, p.Ink2, ui.Transparent).
 			Tooltip(fmt.Sprintf("已经专注 %d 分钟", mins))
 	}
 	if task.Alarm != "" {
-		al := ui.Row(c).Height(20).Padding(0, 8).Radius(999).Gap(4).AlignItems(ui.Center).
+		al := ui.ButtonBase(c.Key("alarm")).Height(20).Padding(0, 8).Radius(999).Gap(4).AlignItems(ui.Center).
 			Background(p.AccentSoft).Border(1, p.AccentVeil).Label("闹钟 " + task.Alarm)
 		al.Children(func() {
 			ui.Icon(c, IconAlarm).Size(11, 11).TextColor(p.BlueDeep)
 			ui.Text(c, task.Alarm).Font(FontMono).FontSize(11).FontWeight(600).TextColor(p.BlueDeep).SingleLine()
 		})
+		if al.Clicked() && l.canPlan(task) {
+			a.openPlan(task)
+		}
 	}
 }
 
 const (
 	taskButtonsFade  = 20 // where the title goes under the buttons
-	taskButtonsWidth = taskButtonsFade + 24 + 5*28 + 5*2
+	taskButtonsWidth = taskButtonsFade + 24 + 3*28 + 3*2
 )
 
-// renderTaskButtons lays the buttons of a line over it, right from its end, on the line's own colour.
-func (a *App) renderTaskButtons(c *ui.Context, task store.Task, right float32, canSort bool, key func(ui.Element) ui.Element, p Palette) {
+// renderTaskButtons lays the buttons of a line over it, right from its end, on the line's own colour. They
+// are the ones used most; the last one opens the menu, which has the others.
+func (a *App) renderTaskButtons(c *ui.Context, task store.Task, l *taskList, right float32, key func(ui.Element) ui.Element, p Palette) {
 	const fade = taskButtonsFade
 	bar := ui.Row(c).Absolute().Right(right).Top(-4).Bottom(-4).Padding(0, 0, 0, fade).Gap(2).AlignItems(ui.Center)
 	bar.Draw(func(pt *ui.Painter, r ui.Rect) {
@@ -316,33 +327,33 @@ func (a *App) renderTaskButtons(c *ui.Context, task store.Task, right float32, c
 		pt.Fill(ui.Rect{X: r.X + fade, Y: r.Y, W: r.W - fade, H: r.H}, p.AccentSoft, 0)
 	})
 	bar.Children(func() {
-		if canSort {
+		if l.day >= l.today {
 			grip := ui.Box(c.Key("drag-"+task.ID)).Size(24, 28).Radius(6).Center().
 				Cursor(ui.CursorGrab).Tooltip("拖动排序").Drag(task.ID)
 			grip.Children(func() {
 				ui.Icon(c, IconMove).Size(14, 14).TextColor(p.Ink4)
 			})
 		}
-		if key(iconBtn(c, IconAdd, "加步骤 "+task.Title, "添加步骤", p).Size(28, 28)).Clicked() {
+		if l.canPlan(task) {
+			when := key(iconBtn(c.Key("plan-"+task.ID), IconCalendar, "安排 "+task.Title, l.planName(task), p).Size(28, 28))
+			if when.Clicked() {
+				a.openPlan(task)
+			}
+			if a.plan.task == task.ID {
+				a.renderPlan(c, when, task, l, p)
+			}
+		}
+		if key(iconBtn(c.Key("step-"+task.ID), IconAdd, "加步骤 "+task.Title, "添加步骤", p).Size(28, 28)).Clicked() {
 			a.toggleStepField(task.ID)
 		}
-		if key(iconBtn(c, IconAlarm, "闹钟 "+task.Title, "设置闹钟", p).Size(28, 28)).Clicked() {
-			a.toggleAlarmField(task)
-		}
-		if !task.Done {
-			mv := key(iconBtn(c, IconCalendar, "改期 "+task.Title, "改期", p).Size(28, 28))
-			if mv.Clicked() {
-				a.openReschedule(task.ID)
-			}
-			if a.moveTaskID == task.ID {
-				a.renderReschedule(c, mv, task, p)
-			}
-		}
-		if key(iconBtn(c, IconEdit, "修改 "+task.Title, "修改标题", p).Size(28, 28)).Clicked() {
-			a.startTitle(task)
-		}
-		if key(iconBtn(c, IconDelete, "删除 "+task.Title, "删除任务", p).Size(28, 28)).Clicked() {
-			a.deleteTask(c, task)
+		open := a.moreTaskID == task.ID
+		key(iconBtn(c.Key("more-"+task.ID), IconMore, "更多 "+task.Title, "更多", p).Size(28, 28)).
+			PopoverMenuButton(func(m *ui.Menu) { a.taskMenu(c, m, task, l) },
+				ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd, Open: &open})
+		if open {
+			a.moreTaskID = task.ID
+		} else if a.moreTaskID == task.ID {
+			a.moreTaskID = ""
 		}
 	})
 }
@@ -391,32 +402,6 @@ func (a *App) renderTitleEditor(c *ui.Context, task store.Task, p Palette) {
 		return
 	}
 	a.focusTaskID = task.ID
-}
-
-func (a *App) renderAlarmEditor(c *ui.Context, task store.Task, p Palette) {
-	ui.Row(c).Margin(2, 0, 0, 54).Padding(6, 10).Radius(9).Background(p.Paper).
-		Border(1, p.AccentVeil).Shadow(0, 2, 8, 0, p.CardShadow).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "闹钟时刻").FontSize(12).TextColor(p.Ink2).SingleLine()
-		in := ui.TextInput(c.Key("al-in-"+task.ID), &a.alarmInputStr).Font(FontMono).Width(92).Placeholder("09:30").AutoFocus().Label("闹钟时间")
-		save := primaryBtn(c, "保存", 12, p).Height(28).Padding(0, 12)
-		none := task.Alarm != "" && ui.Button(c, "清除").Height(28).Padding(0, 12).FontSize(12).Clicked()
-		cancel := ui.Button(c, "取消").Height(28).Padding(0, 12).FontSize(12)
-		a.renderMistake(c, a.alarmInputStr, p)
-		switch {
-		case in.Submitted() || save.Clicked():
-			if !a.setAlarm(c, task, a.alarmInputStr) {
-				a.mistake = mistake{a.alarmInputStr, "没认出来，试试 8:30 或 20:15"}
-				return
-			}
-		case none:
-			a.setAlarm(c, task, "")
-		case cancel.Clicked():
-		default:
-			return
-		}
-		a.alarmTaskID = ""
-		a.focusTaskID = task.ID
-	})
 }
 
 // renderSteps lists the steps of a task, with a field for a new one, along a line on the left.
@@ -620,14 +605,6 @@ func (a *App) toggleStepField(id string) {
 	}
 }
 
-func (a *App) toggleAlarmField(task store.Task) {
-	if a.alarmTaskID == task.ID {
-		a.alarmTaskID = ""
-		return
-	}
-	a.alarmTaskID, a.alarmInputStr, a.mistake = task.ID, task.Alarm, mistake{}
-}
-
 // settleEdits takes over a title or a new step that is still being typed. It runs when the user turns to
 // something else: only Escape and 取消 throw away what was typed.
 func (a *App) settleEdits() {
@@ -645,38 +622,19 @@ func (a *App) settleEdits() {
 	}
 }
 
-// setAlarm sets the alarm of a task as typed, none for "", and says what comes of it. It reports whether
-// that is a time of day.
-func (a *App) setAlarm(c *ui.Context, task store.Task, typed string) bool {
-	if !a.Todo.SetTaskAlarm(task.ID, typed) {
-		return false
-	}
-	for _, t := range a.Todo.Tasks() {
-		if t.ID == task.ID && t.Alarm != "" {
-			c.Toast(a.alarmPromise(t))
-		}
-	}
-	return true
-}
-
 // alarmPromise says when the alarm of a task in the list in view rings.
 func (a *App) alarmPromise(task store.Task) string {
 	day, now := a.Todo.ViewDay(), a.now()
-	past := day == a.Todo.TodayKey() && task.Alarm <= now.Format("15:04")
+	past, repeats := day == a.Todo.TodayKey() && task.Alarm <= now.Format("15:04"), a.repeatOf(task) != nil
 	switch {
-	case a.repeats(task) && past:
+	case repeats && past:
 		return "以后每次都在 " + task.Alarm + " 提醒，今天的已经过了"
-	case a.repeats(task):
+	case repeats:
 		return "每次都在 " + task.Alarm + " 提醒"
 	case past:
 		return "今天的 " + task.Alarm + " 已经过了，不会再响"
 	}
 	return dayName(day, now) + " " + task.Alarm + " 提醒"
-}
-
-// repeats reports whether a task still comes back.
-func (a *App) repeats(task store.Task) bool {
-	return task.DailyID != "" && slices.ContainsFunc(a.Todo.DailyConfig().Tasks, func(dt store.DailyTemplate) bool { return dt.ID == task.DailyID })
 }
 
 // shorten cuts a title for a message, which has one line.

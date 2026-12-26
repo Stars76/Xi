@@ -90,10 +90,10 @@ func TestEveryChangeIsSaved(t *testing.T) {
 		"SetViewDay": func() { svc.SetViewDay(day()) },
 		"ShiftView":  func() { svc.ShiftView(r.IntN(3) - 1) },
 		"GoToday":    svc.GoToday,
-		"AddDaily":   func() { svc.AddDaily("拉伸", weekdays()...) },
-		"SetDailyWeekdays": func() {
+		"AddDaily":   func() { svc.AddDaily("拉伸", dateutil.Repeat{Weekdays: weekdays()}) },
+		"SetDailyRepeat": func() {
 			if ds := svc.DailyConfig().Tasks; len(ds) > 0 {
-				svc.SetDailyWeekdays(ds[r.IntN(len(ds))].ID, weekdays(), "")
+				svc.SetDailyRepeat(ds[r.IntN(len(ds))].ID, dateutil.Repeat{Weekdays: weekdays()}, "")
 			}
 		},
 		"RenameDaily": func() {
@@ -104,6 +104,12 @@ func TestEveryChangeIsSaved(t *testing.T) {
 		"RemoveDaily": func() {
 			if ds := svc.DailyConfig().Tasks; len(ds) > 2 {
 				svc.RemoveDaily(ds[r.IntN(len(ds))].ID)
+			}
+		},
+		"RepeatTask": func() {
+			on := []*dateutil.Repeat{nil, {Weekdays: weekdays()}, {MonthDay: 1 + r.IntN(31)}}[r.IntN(3)]
+			if undo, ok := svc.RepeatTask(task(svc.ViewDay()).ID, on, day()); ok && r.IntN(3) == 0 {
+				undo()
 			}
 		},
 		"SyncDaily": func() { svc.SyncDaily() },

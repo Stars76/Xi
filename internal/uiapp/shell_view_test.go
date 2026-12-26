@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Stars76/Xi/internal/dateutil"
 	"github.com/Stars76/Xi/internal/timer"
 	"github.com/egoist/mygo/ui"
 )
@@ -63,7 +64,7 @@ func TestKeyboardStaysPut(t *testing.T) {
 		tt.Frame()
 		tabTo(t, tt, at.control)
 		a.notices = []notice{{text: "有件事要说"}}
-		a.Todo.AddDaily("每天的事 " + at.page)
+		a.Todo.AddDaily("每天的事 "+at.page, dateutil.Repeat{})
 		a.SetPendingToast("一条消息", nil)
 		tt.Frame()
 		tt.Frame()
@@ -84,11 +85,11 @@ func TestEscapeOnToday(t *testing.T) {
 	a.navigate("") // the dialog waits there, and has no part in what follows
 	tt.Frame()
 	hover(t, tt, "写周报")
-	clickAll(t, tt, "闹钟 写周报")
+	clickAll(t, tt, "安排 写周报")
 	tt.Move(5, 500) // or its tooltip shows, which takes the first Escape
 	press(tt, 0, ui.KeyEscape)
-	if a.alarmTaskID != "" {
-		t.Fatal("Escape does not close the field for the alarm")
+	if a.plan.task != "" {
+		t.Fatal("Escape does not close the question when to do it")
 	}
 	a.Todo.ShiftView(-3)
 	tt.Frame()
@@ -190,8 +191,7 @@ func TestTextAsLargeAsInWindows(t *testing.T) {
 
 func TestNothingToUndoInOtherData(t *testing.T) {
 	a, tt := listApp(t, 1060, 2400, "写周报", "买菜")
-	hover(t, tt, "写周报")
-	clickAll(t, tt, "删除 写周报")
+	chooseMenu(t, tt, "写周报", "删除任务")
 	wantTasks(t, a, "买菜")
 	a.navigate("settings")
 	tt.Frame()

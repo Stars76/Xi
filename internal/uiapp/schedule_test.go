@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Stars76/Xi/internal/dateutil"
 	_ "github.com/egoist/mygo/locales/zh-Hans"
 	"github.com/egoist/mygo/ui"
 )
@@ -74,19 +75,19 @@ func TestPickAnotherDay(t *testing.T) {
 	open := func(title string) {
 		t.Helper()
 		hover(t, tt, title)
-		clickAll(t, tt, "改期 "+title)
+		clickAll(t, tt, "安排 "+title)
 		wantTexts(t, tt, "2026年9月", "周一")
 	}
 	moved := func() string { return taskTitles(a.Todo.TasksForDay("2026-09-09")) }
 
 	open("甲")
-	offered := tt.Texts()[slices.Index(tt.Texts(), "改期"):]
+	offered := tt.Texts()[slices.Index(tt.Texts(), "哪一天"):]
 	if slices.Contains(offered, "今天") || !slices.Contains(offered, "明天") || !slices.Contains(offered, "后天") || !slices.Contains(offered, "下周一") {
 		t.Fatalf("the days offered are wrong: %q", offered)
 	}
 	clickAll(t, tt, "下周一")
-	if got := taskTitles(a.Todo.TasksForDay("2026-09-14")); got != "甲" || moved() != "做完的,乙,丙" || a.moveTaskID != "" {
-		t.Fatalf("Monday has %q, today %q, still asking for %q", got, moved(), a.moveTaskID)
+	if got := taskTitles(a.Todo.TasksForDay("2026-09-14")); got != "甲" || moved() != "做完的,乙,丙" || a.plan.task != "" {
+		t.Fatalf("Monday has %q, today %q, still asking for %q", got, moved(), a.plan.task)
 	}
 	wantTexts(t, tt, "已改到 9月14日 星期一")
 
@@ -94,8 +95,8 @@ func TestPickAnotherDay(t *testing.T) {
 	open("乙")
 	clickAll(t, tt, "8")
 	wantTexts(t, tt, "只能改到今天或以后的日子", "2026年9月")
-	if moved() != "做完的,乙,丙" || a.moveTaskID == "" || a.moveDate.Day() != 9 {
-		t.Fatalf("today has %q, asking for %q from %v", moved(), a.moveTaskID, a.moveDate)
+	if moved() != "做完的,乙,丙" || a.plan.task == "" || a.plan.date.Day() != 9 {
+		t.Fatalf("today has %q, asking for %q from %v", moved(), a.plan.task, a.plan.date)
 	}
 	clickAll(t, tt, "下个月", "20")
 	if got := taskTitles(a.Todo.TasksForDay("2026-10-20")); got != "乙" {
@@ -105,12 +106,12 @@ func TestPickAnotherDay(t *testing.T) {
 	// Escape and a press elsewhere leave the task where it is.
 	open("丙")
 	tt.Key(0, ui.KeyEscape)
-	if tt.HasText("2026年9月") || a.moveTaskID != "" {
+	if tt.HasText("2026年9月") || a.plan.task != "" {
 		t.Fatal("Escape did not close the question")
 	}
 	open("丙")
 	tt.ClickAt(600, 760)
-	if tt.HasText("2026年9月") || a.moveTaskID != "" || moved() != "做完的,丙" {
+	if tt.HasText("2026年9月") || a.plan.task != "" || moved() != "做完的,丙" {
 		t.Fatalf("a press elsewhere did not close the question; today has %q", moved())
 	}
 
@@ -135,24 +136,40 @@ func TestPickAnotherDay(t *testing.T) {
 }
 
 func TestRepeatLabels(t *testing.T) {
+	const wednesday = "2026-09-09"
 	for _, tc := range []struct {
-		days         []int
+		on           dateutil.Repeat
 		label, badge string
 	}{
-		{nil, "每天", "每日"},
-		{[]int{1, 2, 3, 4, 5}, "工作日", "工作日"},
-		{[]int{6, 7}, "周末", "周末"},
-		{[]int{5}, "每周五", "每周五"},
-		{[]int{3, 7}, "每周三、日", "每周三、日"},
-		{[]int{1, 3, 5}, "每周一、三、五", "每周"},
-		{[]int{1, 2, 3, 4, 5, 6}, "每周一、二、三、四、五、六", "每周"},
+		{dateutil.Repeat{}, "每天", "每日"},
+		{dateutil.Repeat{Weekdays: []int{1, 2, 3, 4, 5}}, "工作日", "工作日"},
+		{dateutil.Repeat{Weekdays: []int{6, 7}}, "周末", "周末"},
+		{dateutil.Repeat{Weekdays: []int{5}}, "每周五", "每周五"},
+		{dateutil.Repeat{Weekdays: []int{3, 7}}, "每周三、日", "每周三、日"},
+		{dateutil.Repeat{Weekdays: []int{1, 3, 5}}, "每周一、三、五", "每周"},
+		{dateutil.Repeat{Weekdays: []int{1, 2, 3, 4, 5, 6}}, "每周一、二、三、四、五、六", "每周"},
+		{dateutil.Repeat{MonthDay: 15}, "每月15日", "每月15日"},
+		{dateutil.Repeat{MonthDay: 31}, "每月最后一天", "每月底"},
 	} {
-		if l, b := repeatLabel(tc.days), repeatBadge(tc.days); l != tc.label || b != tc.badge {
-			t.Errorf("%v: %q, %q", tc.days, l, b)
+		if l, b := repeatLabel(tc.on), repeatBadge(tc.on); l != tc.label || b != tc.badge {
+			t.Errorf("%v: %q, %q", tc.on, l, b)
 		}
-		if got := pickOf(tc.days).weekdays(); !slices.Equal(got, tc.days) {
-			t.Errorf("%v became %v in the picker", tc.days, got)
+		if got := pickOf(&tc.on, wednesday).repeat(wednesday); !got.Same(tc.on) {
+			t.Errorf("%v became %v in the picker", tc.on, got)
 		}
+	}
+	// Without another choice the day of the week and of the month are those of the task.
+	pick := pickOf(nil, wednesday)
+	if pick.repeat(wednesday) != nil {
+		t.Error("a task that doesn't come back is taken for one that does")
+	}
+	pick.mode = everyWeek
+	if got := pick.repeat("2026-09-14"); !slices.Equal(got.Weekdays, []int{1}) {
+		t.Errorf("moved to a Monday it comes on %v", got)
+	}
+	pick.mode = everyMonth
+	if got := pick.repeat("2026-09-14"); got.MonthDay != 14 {
+		t.Errorf("moved to the 14th it comes on %v", got)
 	}
 }
 
@@ -173,7 +190,7 @@ func TestRepeatOnSomeDays(t *testing.T) {
 	add("背单词")
 	add("整理收件箱", "工作日")
 	// "每周" begins with today's weekday, of which one always stays.
-	add("写周报", "每周", "周五", "周三", "周五")
+	add("写周报", "每周", "每周五", "每周三", "每周五")
 	if got := a.Todo.DailyConfig().Tasks; len(got) != 3 || got[0].Weekdays != nil || !slices.Equal(got[1].Weekdays, workdays) || !slices.Equal(got[2].Weekdays, []int{5}) {
 		t.Fatalf("templates = %+v", got)
 	}
@@ -187,7 +204,7 @@ func TestRepeatOnSomeDays(t *testing.T) {
 
 	// The report is due today after all, and gets another name.
 	hover(t, tt, "写周报")
-	clickAll(t, tt, "修改重复任务 写周报", "周三", "编辑重复任务")
+	clickAll(t, tt, "修改重复任务 写周报", "每周三", "编辑重复任务")
 	tt.Key(ui.Ctrl, ui.KeyA)
 	tt.Type("写周报和总结")
 	clickAll(t, tt, "保存")
@@ -197,7 +214,7 @@ func TestRepeatOnSomeDays(t *testing.T) {
 	wantTexts(t, tt, "每周三、五")
 
 	// On the list the badge is short, and says all when pointed at.
-	a.Todo.SetDailyWeekdays(a.Todo.DailyConfig().Tasks[2].ID, []int{1, 3, 5}, "")
+	a.Todo.SetDailyRepeat(a.Todo.DailyConfig().Tasks[2].ID, dateutil.Repeat{Weekdays: []int{1, 3, 5}}, "")
 	a.navigate("")
 	tt.Frame()
 	for _, s := range []string{"每日", "工作日", "每周"} {

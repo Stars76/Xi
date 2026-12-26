@@ -56,7 +56,6 @@ type App struct {
 	// Main window navigation & modals
 	activeOverlay    string // "" | "focus" | "calendar" | "settings" | "stats"
 	sidebarCollapsed bool
-	onlyOpen         bool
 	doneGroupOpen    bool
 	collapsed        map[string]bool
 	calMonth         time.Time
@@ -75,11 +74,9 @@ type App struct {
 	subAddDraft    string
 	editingSubKey  string // taskID/subID
 	editingSubVal  string
-	alarmTaskID    string
-	moveTaskID     string    // the task a new day is being chosen for
-	moveByKey      bool      // with the keyboard
-	moveDate       time.Time // the day chosen in its calendar
-	alarmInputStr  string
+	plan           planAsk
+	moreTaskID     string // the task whose menu is open below its last button
+	plainDraft     bool   // the times in the new task's title are a part of it
 	todoScroll     ui.ScrollState
 	search         taskSearch
 	foundTaskID    string // the task search opened, marked since foundAt
@@ -257,6 +254,7 @@ func NewApp(cfg AppConfig) *App {
 	a.Todo = todo.NewService(st, logger, nowFn)
 	a.Todo.Init()
 	a.loadViewPrefs()
+	a.newDailyDays = pickOf(&dateutil.Repeat{}, a.Todo.TodayKey())
 	a.loadTemplateDrafts()
 	a.loadSeaScene()
 
@@ -564,10 +562,9 @@ func (a *App) chores() {
 
 func (a *App) loadViewPrefs() {
 	vp := a.Todo.ViewPrefs()
-	a.onlyOpen = vp.OnlyOpen
 	a.sidebarCollapsed = vp.SidebarCollapsed
 	a.tlDrawerOpen = vp.TimelineOpen
-	a.doneGroupOpen = vp.DoneGroupOpen
+	a.doneGroupOpen = vp.DoneGroupOpen && !vp.OnlyOpen // which hid them, up to 3.1
 	a.collapsed = map[string]bool{}
 	for _, id := range vp.Collapsed {
 		a.collapsed[id] = true
@@ -584,7 +581,6 @@ func (a *App) saveTodoViewPrefs() {
 		}
 	}
 	a.Todo.SaveViewPrefs(store.TodoViewPrefs{
-		OnlyOpen:         a.onlyOpen,
 		Collapsed:        col,
 		SidebarCollapsed: a.sidebarCollapsed,
 		TimelineOpen:     a.tlDrawerOpen,
@@ -1192,7 +1188,7 @@ func (a *App) overlayOpen() bool {
 	switch a.activeOverlay {
 	case "":
 		withStep, _, _ := strings.Cut(a.editingSubKey, "/")
-		open := []string{a.editingTaskID, withStep, a.subAddTaskID, a.alarmTaskID, a.moveTaskID}
+		open := []string{a.editingTaskID, withStep, a.subAddTaskID, a.plan.task}
 		return slices.ContainsFunc(a.Todo.Tasks(), func(t store.Task) bool { return slices.Contains(open, t.ID) })
 	case "focus":
 		return a.sceneModalOpen || a.clockDialogOpen(false)

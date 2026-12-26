@@ -138,7 +138,7 @@ func TestSortByDragging(t *testing.T) {
 	drag := func(from, to string, dy float32) {
 		t.Helper()
 		hover(t, tt, from)
-		grip := place(t, tt, "加步骤 "+from) // beside it, 26 to the left
+		grip := place(t, tt, "安排 "+from) // beside it, 26 to the left
 		x, y := grip.X-14, grip.Y+grip.H/2
 		end := place(t, tt, to)
 		toY := end.Y + end.H/2 + dy
@@ -208,8 +208,7 @@ func TestTurningToAnotherLineKeepsWhatWasTyped(t *testing.T) {
 	a, tt := listApp(t, 1060, 780, "甲", "乙")
 	edit := func(title string) {
 		t.Helper()
-		hover(t, tt, title)
-		clickAll(t, tt, "修改 "+title)
+		chooseMenu(t, tt, title, "修改标题")
 		press(tt, ui.Ctrl, ui.KeyA)
 	}
 	edit("甲")
@@ -281,11 +280,11 @@ func TestAlarmsAsTyped(t *testing.T) {
 	add("9:05吃药", "吃药", "09:05", "今天的 09:05 已经过了，不会再响")
 
 	hover(t, tt, "吃药")
-	clickAll(t, tt, "闹钟 吃药")
+	clickAll(t, tt, "安排 吃药", "闹钟时间")
 	press(tt, ui.Ctrl, ui.KeyA)
 	tt.Type("25:00")
 	press(tt, 0, ui.KeyEnter)
-	wantTexts(t, tt, "没认出来，试试 8:30 或 20:15")
+	wantTexts(t, tt, "没认出来，试试 8:30 或“下午3点”")
 	press(tt, ui.Ctrl, ui.KeyA)
 	tt.Type("2015")
 	tt.Frame()
@@ -293,7 +292,7 @@ func TestAlarmsAsTyped(t *testing.T) {
 		t.Error("it still says that something is wrong with a time that is fine")
 	}
 	press(tt, 0, ui.KeyEnter)
-	if got := a.Todo.Tasks()[0].Alarm; got != "20:15" || a.alarmTaskID != "" {
+	if got := a.Todo.Tasks()[0].Alarm; got != "20:15" || a.plan.task != "" {
 		t.Errorf("the alarm is %q", got)
 	}
 }

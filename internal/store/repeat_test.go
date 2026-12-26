@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
+
+	"github.com/Stars76/Xi/internal/dateutil"
 )
 
 func TestWeekdaysInTheFile(t *testing.T) {
@@ -24,6 +26,26 @@ func TestWeekdaysInTheFile(t *testing.T) {
 		}
 		if got := cfg.Tasks[0]; !reflect.DeepEqual(got.Weekdays, want) || got.Title != "写周报" {
 			t.Errorf("%s became %v, want %v", in, got.Weekdays, want)
+		}
+	}
+}
+
+func TestMonthDaysInTheFile(t *testing.T) {
+	for in, want := range map[string]dateutil.Repeat{
+		`"monthDay":15`:                    {MonthDay: 15},
+		`"monthDay":31,"weekdays":[1]`:     {MonthDay: 31},
+		`"monthDay":32,"weekdays":[1]`:     {Weekdays: []int{1}},
+		`"monthDay":"15"`:                  {},
+		`"weekdays":[2],"from":"2026-9-5"`: {Weekdays: []int{2}, From: "2026-09-05"},
+		`"weekdays":[2],"from":"someday"`:  {Weekdays: []int{2}},
+	} {
+		vr := ValidateValue(KeyDaily, json.RawMessage(`{"tasks":[{"id":"d1","title":"交房租",`+in+`}]}`))
+		var cfg DailyConfig
+		if err := json.Unmarshal(vr.Raw, &cfg); !vr.OK || err != nil || len(cfg.Tasks) != 1 {
+			t.Fatalf("%s: %+v", in, vr)
+		}
+		if got := cfg.Tasks[0].Repeat; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s became %+v, want %+v", in, got, want)
 		}
 	}
 }

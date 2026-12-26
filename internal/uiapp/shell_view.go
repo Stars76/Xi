@@ -280,10 +280,8 @@ func (a *App) leave() {
 		a.activeOverlay = ""
 	case a.bindPickOpen:
 		a.bindPickOpen = false
-	case a.moveTaskID != "":
-		a.moveTaskID = ""
-	case a.alarmTaskID != "":
-		a.alarmTaskID = ""
+	case a.plan.task != "":
+		a.closePlan()
 	case a.editingTaskID != "":
 		a.editingTaskID = ""
 	case a.editingSubKey != "":

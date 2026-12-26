@@ -19,7 +19,7 @@ func mergeData(mine, theirs map[string]json.RawMessage) (merged map[string]json.
 	both(mine, theirs, KeyDaily, func(a, b DailyConfig) {
 		for _, t := range b.Tasks {
 			if !slices.ContainsFunc(a.Tasks, func(o DailyTemplate) bool {
-				return o.ID == t.ID || o.Title == t.Title && slices.Equal(o.Weekdays, t.Weekdays)
+				return o.ID == t.ID || o.Title == t.Title && o.Same(t.Repeat)
 			}) {
 				a.Tasks = append(a.Tasks, t)
 			}

@@ -90,7 +90,7 @@ func TestSearchOpensTheTask(t *testing.T) {
 	a.Todo.ToggleTask(a.Todo.Tasks()[0].ID)
 	a.Todo.SetViewDay("2026-09-09")
 	a.Todo.AddTask("换护照")
-	a.onlyOpen, a.doneGroupOpen = true, false
+	a.doneGroupOpen = false
 	a.navigate("stats")
 	tt := ui.NewTester(a.MainView, 1060, 780)
 	shown := func(s string) bool {

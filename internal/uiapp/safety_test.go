@@ -304,7 +304,7 @@ func TestClearAndGetBack(t *testing.T) {
 	a := newUITestApp(t)
 	tt := ui.NewTester(a.MainView, 1060, 780)
 	a.Todo.AddTask("清空前的任务")
-	a.onlyOpen = true
+	a.doneGroupOpen = true
 	a.saveTodoViewPrefs()
 	a.updateSeaScene(func(sc *store.SeaSceneConfig) { sc.WeatherMode, sc.City = "live", "杭州" })
 	a.tplDraft[0] = "改过的模板"
@@ -318,8 +318,8 @@ func TestClearAndGetBack(t *testing.T) {
 	a.clearAskOpen = true
 	tt.Frame()
 	clickAll(t, tt, "清空")
-	if len(a.Todo.Tasks()) != 0 || a.onlyOpen || a.seaSceneSnapshot().City != "" || a.tplDraft[0] != notes.DefaultTemplates["daily"].Text {
-		t.Fatalf("something is left: %v %v %+v", a.Todo.Tasks(), a.onlyOpen, a.seaSceneSnapshot())
+	if len(a.Todo.Tasks()) != 0 || a.doneGroupOpen || a.seaSceneSnapshot().City != "" || a.tplDraft[0] != notes.DefaultTemplates["daily"].Text {
+		t.Fatalf("something is left: %v %v %+v", a.Todo.Tasks(), a.doneGroupOpen, a.seaSceneSnapshot())
 	}
 	clickAll(t, tt, "恢复")
 	tt.Frame()
@@ -328,8 +328,8 @@ func TestClearAndGetBack(t *testing.T) {
 	}
 	r := a.restore
 	a.takeBackupForTest(t, tt)
-	if got := taskTitles(a.Todo.Tasks()); got != "清空前的任务" || !a.onlyOpen || a.seaSceneSnapshot().City != "杭州" {
-		t.Fatalf("after going back to %v: %v %v", r.made, got, a.onlyOpen)
+	if got := taskTitles(a.Todo.Tasks()); got != "清空前的任务" || !a.doneGroupOpen || a.seaSceneSnapshot().City != "杭州" {
+		t.Fatalf("after going back to %v: %v %v", r.made, got, a.doneGroupOpen)
 	}
 }
 

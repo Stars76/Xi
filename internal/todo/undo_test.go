@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Stars76/Xi/internal/dateutil"
 	"github.com/Stars76/Xi/internal/store"
 )
 
@@ -75,9 +76,9 @@ func TestDeletedTaskComesBackToday(t *testing.T) {
 
 func TestRemovedRepeatComesBack(t *testing.T) {
 	svc, _, _ := newListEnv(t)
-	svc.AddDaily("喝水")
-	id := svc.AddDaily("倒垃圾", 1, 4).ID
-	svc.AddDaily("读书")
+	svc.AddDaily("喝水", dateutil.Repeat{})
+	id := svc.AddDaily("倒垃圾", dateutil.Repeat{Weekdays: []int{1, 4}}).ID
+	svc.AddDaily("读书", dateutil.Repeat{})
 	svc.SetDailyAlarm(id, "21:00")
 	names := func() string {
 		var out []string
@@ -101,7 +102,7 @@ func TestRemovedRepeatComesBack(t *testing.T) {
 func TestRepeatWithAlarm(t *testing.T) {
 	const today, tomorrow = "2026-09-09", "2026-09-10"
 	svc, _, next := newListEnv(t)
-	id := svc.AddDaily("吃药").ID
+	id := svc.AddDaily("吃药", dateutil.Repeat{}).ID
 	alarms := func(day string) string {
 		var out []string
 		for _, tk := range svc.TasksForDay(day) {
@@ -126,11 +127,11 @@ func TestRepeatWithAlarm(t *testing.T) {
 		t.Error("took a time or a task that is none")
 	}
 	// A day where it was only left as it came has it go when it doesn't come on that day.
-	svc.SetDailyWeekdays(id, []int{1}, "")
+	svc.SetDailyRepeat(id, dateutil.Repeat{Weekdays: []int{1}}, "")
 	if got := alarms(tomorrow); got != "" {
 		t.Errorf("on a day it doesn't come on: %q", got)
 	}
-	svc.SetDailyWeekdays(id, nil, "")
+	svc.SetDailyRepeat(id, dateutil.Repeat{}, "")
 	svc.SetTaskAlarm(taskOf(tomorrow), "")
 	if got := svc.DailyConfig().Tasks[0].Alarm; got != "" {
 		t.Errorf("cleared, it still comes with %q", got)

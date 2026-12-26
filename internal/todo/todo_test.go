@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Stars76/Xi/internal/dateutil"
 	"github.com/Stars76/Xi/internal/store"
 )
 
@@ -125,7 +126,7 @@ func TestOpensOnToday(t *testing.T) {
 func TestBeginDay(t *testing.T) {
 	now := time.Date(2026, 9, 10, 23, 59, 0, 0, time.Local)
 	svc, _ := openDays(t, &now, "2026-09-10", "2026-09-10")
-	svc.AddDaily("喝水")
+	svc.AddDaily("喝水", dateutil.Repeat{})
 
 	now = now.Add(2 * time.Minute)
 	svc.BeginDay("2026-09-10")

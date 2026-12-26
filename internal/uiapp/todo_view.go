@@ -1,7 +1,10 @@
 package uiapp
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/Stars76/Xi/internal/dateutil"
@@ -40,26 +43,101 @@ func (a *App) goDay(day string) {
 // leaveList puts away what is open in the list, as the user turns to something else.
 func (a *App) leaveList() {
 	a.settleEdits()
-	a.alarmTaskID, a.moveTaskID, a.bindPickOpen = "", "", false
+	a.plan, a.moreTaskID, a.bindPickOpen = planAsk{}, "", false
 }
 
-// addTask adds a task as typed, with an alarm where a time of day comes first or last: "写周报 16:30".
-func (a *App) addTask(c *ui.Context, typed string) bool {
-	title, alarm := dateutil.CutAlarm(typed)
-	added := a.Todo.AddTask(title)
+// readDraft reads what is in the field for a new task.
+func (a *App) readDraft() dateutil.Phrase {
+	if a.newTaskDraft == "" {
+		a.plainDraft = false
+	}
+	if a.plainDraft {
+		return dateutil.Phrase{Title: strings.TrimSpace(a.newTaskDraft)}
+	}
+	return dateutil.ReadPhrase(a.newTaskDraft, a.now())
+}
+
+// whenLabel says in short when a task is to be done, by what was typed.
+func (a *App) whenLabel(ph dateutil.Phrase) string {
+	var parts []string
+	if ph.Day != "" {
+		parts = append(parts, dayName(ph.Day, a.now())+" 周"+weekdayNames[dateutil.Weekday(ph.Day)-1])
+	}
+	if ph.Repeat != nil {
+		parts = append(parts, repeatLabel(*ph.Repeat)+"重复")
+	}
+	if ph.Alarm != "" {
+		parts = append(parts, ph.Alarm+" 提醒")
+	}
+	return strings.Join(parts, " · ")
+}
+
+// addTask adds a task to the day it names, or the one in view, and says so where that is not to be seen.
+func (a *App) addTask(c *ui.Context, ph dateutil.Phrase) bool {
+	if ph.Title == "" {
+		return false
+	}
+	if ph.Repeat != nil {
+		return a.addRepeating(c, ph)
+	}
+	day := cmp.Or(ph.Day, a.Todo.ViewDay())
+	added := a.Todo.AddTaskOn(day, ph.Title, ph.Alarm)
 	if added == nil {
 		return false
 	}
 	task := *added
-	if alarm != "" {
-		a.Todo.SetTaskAlarm(task.ID, alarm)
-		task.Alarm = alarm
+	a.markStatsDirty()
+	switch {
+	case day != a.Todo.ViewDay():
+		msg := "已加到" + dayName(day, a.now()) + "（" + dateutil.WeekdayLabel(day) + "）"
+		if ph.Alarm != "" {
+			msg += "，" + ph.Alarm + " 提醒"
+		}
+		a.pointTo(c, msg, func() { a.showTask(day, task) })
+		return true
+	case ph.Alarm != "":
 		c.Toast(a.alarmPromise(task))
 	}
 	if a.todoScroll.Y > 0 {
 		a.markFound(task.ID) // new tasks go to the top, which is out of sight
 	}
+	return true
+}
+
+// addRepeating adds a task that comes back, on top of today's list if it comes today.
+func (a *App) addRepeating(c *ui.Context, ph dateutil.Phrase) bool {
+	dt := a.Todo.AddDaily(ph.Title, *ph.Repeat)
+	if dt == nil {
+		return false
+	}
+	if ph.Alarm != "" {
+		a.Todo.SetDailyAlarm(dt.ID, ph.Alarm)
+	}
 	a.markStatsDirty()
+	today := a.Todo.TodayKey()
+	if a.Todo.IsToday() {
+		i := slices.IndexFunc(a.Todo.Tasks(), func(t store.Task) bool { return t.DailyID == dt.ID })
+		if i >= 0 {
+			task := a.Todo.Tasks()[i]
+			a.Todo.MoveTaskIndex(i, 0)
+			if ph.Alarm != "" {
+				c.Toast(a.alarmPromise(task))
+			}
+			if a.todoScroll.Y > 0 {
+				a.markFound(task.ID)
+			}
+			return true
+		}
+	}
+	first := ph.Repeat.Next(today)
+	from := dayName(first, a.now())
+	if first > dateutil.ShiftDay(today, 2) {
+		from += " " + dateutil.WeekdayLabel(first)
+	}
+	a.pointTo(c, repeatLabel(*ph.Repeat)+"重复，从"+from+"开始", func() {
+		a.navigate("settings")
+		a.focusDaily = dt.ID
+	})
 	return true
 }
 
@@ -257,15 +335,42 @@ func (a *App) renderDayHeader(c *ui.Context, l *taskList, p Palette) {
 	})
 }
 
+// renderNewTask is the field for a new task. What it understands of a time shows at its end, and a click on
+// that has it taken for a part of the title.
 func (a *App) renderNewTask(c *ui.Context, l *taskList, p Palette) {
-	placeholder := "添加新任务（末尾加 16:30 可设闹钟）"
+	placeholder := "添加任务，可以带上时间：明天下午3点交周报"
 	if l.day != l.today {
-		placeholder = "提前安排这一天的任务（末尾加 16:30 可设闹钟）"
+		placeholder = "安排这一天的任务，可以带上时间：下午3点开会"
 	}
+	ph := a.readDraft()
 	ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Margin(0, 0, 16, 0).Children(func() {
-		in := ui.TextInput(c.Key("add-task-input"), &a.newTaskDraft).
-			Height(44).FontSize(16).Padding(10, 14).Radius(11).
-			Background(p.Surface2).Placeholder(placeholder).Label("新任务").Grow(1)
+		var in ui.Element
+		ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+			when, room := a.whenLabel(ph), float32(14)
+			if when != "" {
+				w, _ := c.MeasureText(0, ui.Span{Text: when, Size: 12, Weight: 600})
+				room = w + 56
+			}
+			in = ui.TextInput(c.Key("add-task-input"), &a.newTaskDraft).FillWidth().
+				Height(44).FontSize(16).Padding(10, room, 10, 14).Radius(11).
+				Background(p.Surface2).Placeholder(placeholder).Label("新任务")
+			if when == "" {
+				return
+			}
+			chip := ui.ButtonBase(c.Key("add-task-when")).Absolute().Right(8).Top(8).Height(28).Padding(0, 9, 0, 11).Gap(7).
+				Radius(8).AlignItems(ui.Center).Background(p.AccentSoft).Border(1, p.AccentVeil).Transition(colorFadeFast).
+				Label("识别出：" + when).Tooltip("不是时间？点一下，按原文添加")
+			if chip.Hovered() {
+				chip.Border(1, p.Blue)
+			}
+			chip.Children(func() {
+				ui.Text(c, when).FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(p.BlueDeep).SingleLine()
+				ui.Icon(c, IconClose).Size(9, 9).TextColor(p.Ink3)
+			})
+			if chip.Clicked() {
+				a.plainDraft, a.focusNewTask = true, true
+			}
+		})
 		if !in.Focused() {
 			in.Tooltip("Ctrl+N") // no more use, and in the way, for one who is typing
 		}
@@ -274,26 +379,10 @@ func (a *App) renderNewTask(c *ui.Context, l *taskList, p Palette) {
 			in.Focus()
 		}
 		add := outlineBtn(c, "添加", 14, p).Height(44).Padding(0, 18).Radius(10)
-		if (in.Submitted() || add.Clicked()) && a.addTask(c, a.newTaskDraft) {
-			a.newTaskDraft = ""
+		if (in.Submitted() || add.Clicked()) && a.addTask(c, a.readDraft()) {
+			a.newTaskDraft, a.plainDraft = "", false
 		}
 	})
-}
-
-// smallBtn is a button of the line over the list.
-func smallBtn(c *ui.Context, label, text string, on bool, p Palette) ui.Element {
-	b := ui.ButtonBase(c).Padding(4, 10).Radius(7).Background(p.Paper).Border(1, p.Line).Transition(colorFadeFast).Label(label)
-	col := p.Ink3
-	if on {
-		b.Background(p.AccentSoft).Border(1, p.Blue)
-		col = p.BlueDeep
-	} else if b.Hovered() {
-		b.Border(1, p.Blue)
-	}
-	b.Children(func() {
-		ui.Text(c, text).FontSize(12).FontWeight(600).TextColor(col).SingleLine()
-	})
-	return b
 }
 
 func (a *App) renderListHeader(c *ui.Context, l *taskList, p Palette) {
@@ -311,12 +400,8 @@ func (a *App) renderListHeader(c *ui.Context, l *taskList, p Palette) {
 			ratio = float64(done) / float64(total)
 		}
 		ui.Progress(c, ratio).Width(78).Height(4).TextColor(p.BlueDeep)
-		if smallBtn(c, "只看未完成", "只看未完成", a.onlyOpen, p).Checked(a.onlyOpen).Clicked() {
-			a.onlyOpen = !a.onlyOpen
-			a.saveTodoViewPrefs()
-		}
 		if l.day <= l.today && total > 0 {
-			if smallBtn(c, "复制当日复盘", "复制复盘", false, p).Tooltip("复制这一天的 Markdown 复盘到剪贴板").Clicked() {
+			if iconBtn(c, IconCopy, "复制当日复盘", "复制这一天的复盘（Markdown）", p).Size(28, 28).Margin(-4, -4, -4, -4).Clicked() {
 				a.copyNote(c, notes.BuildRequest{Kind: "daily", Day: l.day})
 			}
 		}
@@ -330,11 +415,9 @@ func (a *App) renderTaskList(c *ui.Context, l *taskList, p Palette) {
 		when = "今天的任务都完成了"
 	}
 	ui.Scroll(c.Key("todo-list-scroll")).TrackScroll(&a.todoScroll).Grow(1).MinHeight(0).Padding(0, 8, 14, 0).Margin(0, -8, 0, 0).Children(func() {
-		if len(l.open) == 0 && (len(l.done) == 0 || a.onlyOpen) {
+		if len(l.open)+len(l.done) == 0 {
 			title, detail := "暂无任务", "在上方输入新任务，回车添加"
 			switch {
-			case len(l.done) > 0:
-				title, detail = when, fmt.Sprintf("共 %d 项。关掉“只看未完成”可以看到它们", len(l.done))
 			case l.day > l.today:
 				title, detail = "这一天还没有安排", "在上方输入任务，提前规划"
 			case l.day < l.today:
@@ -354,7 +437,7 @@ func (a *App) renderTaskList(c *ui.Context, l *taskList, p Palette) {
 				ui.Text(c, when).FontSize(14).FontWeight(600).TextColor(p.Navy)
 			})
 		}
-		if a.onlyOpen || len(l.done) == 0 {
+		if len(l.done) == 0 {
 			return
 		}
 

@@ -39,5 +39,8 @@ var (
 	IconChart    = svgIcon(`<path d="M3 13 V8 M8 13 V4 M13 13 V6.5"/>`)
 	IconSidebar  = svgIcon(`<rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6 2.5 V13.5"/>`)
 	IconPiP      = svgIcon(`<rect x="2" y="3" width="12" height="10" rx="2"/><rect x="7.5" y="7" width="4.5" height="3.8" rx="1"/>`)
+	IconMore     = svgIcon(`<path d="M3.2 8h.1M8 8h.1M12.8 8h.1" stroke-width="2.4"/>`)
+	IconCopy     = svgIcon(`<rect x="5.5" y="5.5" width="8" height="8" rx="1.8"/><path d="M10.5 5.5 V4.3 a1.8 1.8 0 0 0-1.8-1.8 H4.3 A1.8 1.8 0 0 0 2.5 4.3 v4.4 a1.8 1.8 0 0 0 1.8 1.8 h1.2"/>`)
+	IconRepeat   = svgIcon(`<path d="M11 1.5 L13.5 4 L11 6.5 M13.5 4 H5.5 A3 3 0 0 0 2.5 7 M5 14.5 L2.5 12 L5 9.5 M2.5 12 H10.5 A3 3 0 0 0 13.5 9"/>`)
 	IconScene    = svgIcon(`<path d="M4.5 11.5 H11.8 a2.7 2.7 0 0 0 .3-5.38 A4 4 0 0 0 4.3 5.2 a2.8 2.8 0 0 0 .2 6.3 Z"/><path d="M2.5 14 c1.4-.9 2.6-.9 4 0 s2.6.9 4 0 2.6-.9 3.5-.2"/>`)
 )

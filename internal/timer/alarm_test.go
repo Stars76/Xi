@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Stars76/Xi/internal/dateutil"
 	"github.com/Stars76/Xi/internal/store"
 )
 
@@ -203,7 +204,7 @@ func TestAlarmOfARepeatingTask(t *testing.T) {
 	at := func(day, h int) time.Time { return time.Date(2026, 9, day, h, 0, 0, 0, time.Local) }
 	r := newAlarmRig(t, at(9, 12)) // Wednesday
 	r.store.SetJSON(store.KeyDaily, store.DailyConfig{Tasks: []store.DailyTemplate{
-		{ID: "d1", Title: "站会纪要", Weekdays: []int{1, 3}}, {ID: "d2", Title: "打卡"},
+		{ID: "d1", Title: "站会纪要", Repeat: dateutil.Repeat{Weekdays: []int{1, 3}}}, {ID: "d2", Title: "打卡"},
 	}})
 	r.setTasks(map[string][]store.Task{"2026-09-09": {
 		{Title: "站会纪要", Alarm: "18:00", DailyID: "d1"}, {Title: "打卡", Alarm: "18:00", DailyID: "d2"},
@@ -221,7 +222,7 @@ func TestAlarmOnANewDay(t *testing.T) {
 	at := func(day, h, m, s int) time.Time { return time.Date(2026, 9, day, h, m, s, 0, time.Local) }
 	r := newAlarmRig(t, at(9, 23, 0, 0))
 	daily := store.DailyConfig{Tasks: []store.DailyTemplate{
-		{ID: "d1", Title: "吃药", Alarm: "08:30"}, {ID: "d2", Title: "周一的", Weekdays: []int{1}, Alarm: "08:30"}, {ID: "d3", Title: "没有闹钟"},
+		{ID: "d1", Title: "吃药", Alarm: "08:30"}, {ID: "d2", Title: "周一的", Repeat: dateutil.Repeat{Weekdays: []int{1}}, Alarm: "08:30"}, {ID: "d3", Title: "没有闹钟"},
 	}}
 	r.st.SetJSON(store.KeyDaily, daily)
 	r.Tick()

@@ -168,7 +168,7 @@ func (a *AlarmScheduler) dueLocked(now time.Time) []dueAlarm {
 	// The repeating tasks of today aren't there yet when the computer wakes up on a new day.
 	for _, dt := range repeats.Tasks {
 		at, ok := alarmTime(today, dt.Alarm)
-		if !ok || at.Before(from) || at.After(now) || !dt.DueOn(today) {
+		if !ok || at.Before(from) || at.After(now) || !dt.On(today) {
 			continue
 		}
 		b := days[today]

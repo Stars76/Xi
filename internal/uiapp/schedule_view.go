@@ -1,6 +1,7 @@
 package uiapp
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -10,7 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// When a task is on the list: moving it to another day, and the days a repeating one comes on.
+// When a task is on the list: the day it is for, the time to remind of it, and the days it comes back on.
 
 var (
 	workdays     = []int{1, 2, 3, 4, 5}
@@ -18,128 +19,160 @@ var (
 	weekdayNames = []string{"一", "二", "三", "四", "五", "六", "日"}
 )
 
+const lastDay = 31 // as the day of the month: the last one, however long the month is
+
 // repeatLabel names the days a repeating task comes on, as in "工作日" or "每周一、三、五".
-func repeatLabel(weekdays []int) string {
+func repeatLabel(on dateutil.Repeat) string {
+	days := on.Weekdays
 	switch {
-	case len(weekdays) == 0:
+	case on.MonthDay == lastDay:
+		return "每月最后一天"
+	case on.MonthDay > 0:
+		return fmt.Sprintf("每月%d日", on.MonthDay)
+	case len(days) == 0:
 		return "每天"
-	case slices.Equal(weekdays, workdays):
+	case slices.Equal(days, workdays):
 		return "工作日"
-	case slices.Equal(weekdays, weekend):
+	case slices.Equal(days, weekend):
 		return "周末"
 	}
-	names := make([]string, len(weekdays))
-	for i, d := range weekdays {
+	names := make([]string, len(days))
+	for i, d := range days {
 		names[i] = weekdayNames[d-1]
 	}
 	return "每周" + strings.Join(names, "、")
 }
 
 // repeatBadge is repeatLabel for the narrow badge of a task.
-func repeatBadge(weekdays []int) string {
-	if n := len(weekdays); n == 0 {
-		return "每日"
-	} else if s := repeatLabel(weekdays); n < 3 || !strings.HasPrefix(s, "每周") {
-		return s
-	}
-	return "每周"
-}
-
-// repeatPick is the choice of days in Settings.
-type repeatPick struct {
-	mode int     // 0 every day, 1 work days, 2 those in days
-	days [7]bool // from Monday
-}
-
-func pickOf(weekdays []int) repeatPick {
-	r := repeatPick{mode: 2}
+func repeatBadge(on dateutil.Repeat) string {
+	s := repeatLabel(on)
 	switch {
-	case len(weekdays) == 0:
-		r.mode = 0
-	case slices.Equal(weekdays, workdays):
-		r.mode = 1
+	case s == "每天":
+		return "每日"
+	case on.MonthDay == lastDay:
+		return "每月底"
+	case len(on.Weekdays) > 2 && strings.HasPrefix(s, "每周"):
+		return "每周"
 	}
-	for _, d := range weekdays {
-		r.days[d-1] = true
+	return s
+}
+
+// The ways to come back, in the order they are offered, to a task of the list with never first.
+const (
+	never = iota - 1
+	everyDay
+	everyWorkday
+	everyWeek
+	everyMonth
+)
+
+// repeatPick is the choice of the days something comes back on.
+type repeatPick struct {
+	mode    int
+	days    [7]bool // of the week, from Monday
+	date    int     // of the month
+	follows bool    // those two go by the day the task is for, as nobody has chosen any
+}
+
+// pickOf begins with the days of on, or never for nil, for something of day.
+func pickOf(on *dateutil.Repeat, day string) repeatPick {
+	r := repeatPick{mode: never}
+	r.follow(day)
+	switch {
+	case on == nil:
+	case on.MonthDay > 0:
+		r.mode, r.date, r.follows = everyMonth, on.MonthDay, false
+	case len(on.Weekdays) == 0:
+		r.mode = everyDay
+	default:
+		r.mode, r.days, r.follows = everyWeek, [7]bool{}, false
+		if slices.Equal(on.Weekdays, workdays) {
+			r.mode = everyWorkday
+		}
+		for _, d := range on.Weekdays {
+			r.days[d-1] = true
+		}
 	}
 	return r
 }
 
-func (r repeatPick) weekdays() []int {
-	switch r.mode {
-	case 0:
-		return nil
-	case 1:
-		return workdays
-	}
-	var out []int
+func (r *repeatPick) follow(day string) {
+	t, _ := dateutil.ParseKey(day)
+	r.follows, r.date, r.days = true, t.Day(), [7]bool{}
+	r.days[dateutil.Weekday(day)-1] = true
+}
+
+func (r repeatPick) weekdays() (days []int) {
 	for i, on := range r.days {
 		if on {
-			out = append(out, i+1)
+			days = append(days, i+1)
 		}
 	}
-	return out
+	return days
 }
 
-// renderRepeatPicker lets the user choose r: every day, work days, or some days of the week, of which
-// one stays chosen.
-func (a *App) renderRepeatPicker(c *ui.Context, r *repeatPick, p Palette) {
+// repeat returns the choice for something of day, nil for never.
+func (r repeatPick) repeat(day string) *dateutil.Repeat {
+	if r.follows {
+		r.follow(day)
+	}
+	switch r.mode {
+	case never:
+		return nil
+	case everyWorkday:
+		return &dateutil.Repeat{Weekdays: workdays}
+	case everyWeek:
+		return &dateutil.Repeat{Weekdays: r.weekdays()}
+	case everyMonth:
+		return &dateutil.Repeat{MonthDay: r.date}
+	}
+	return &dateutil.Repeat{}
+}
+
+// renderRepeatPicker lets the user choose r: every day, work days, some days of the week, of which one
+// stays chosen, or a day of the month. canStop offers never, too.
+func (a *App) renderRepeatPicker(c *ui.Context, r *repeatPick, canStop bool, p Palette) {
+	ways, first := []string{"不重复", "每天", "工作日", "每周", "每月"}, never
+	if !canStop {
+		ways, first = ways[1:], everyDay
+	}
 	ui.Row(c).FillWidth().Gap(10).Wrap().AlignItems(ui.Center).Children(func() {
-		if ui.Segmented(c, &r.mode, "每天", "工作日", "每周").Label("重复").Changed() && r.mode == 2 && len(r.weekdays()) == 0 {
-			r.days[dateutil.Weekday(a.Todo.TodayKey())-1] = true
+		i := r.mode - first
+		if ui.Segmented(c, &i, ways...).Label("重复").Changed() {
+			r.mode = i + first
 		}
-		if r.mode != 2 {
-			return
-		}
-		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-			for i, name := range weekdayNames {
-				on := r.days[i]
-				b := ui.ButtonBase(c.Key("wd-"+name)).Size(28, 28).Radius(999).Center().Transition(colorFadeFast).
-					Background(p.Paper).Border(1, p.Line).Label("周" + name).Checked(on)
-				col := p.Ink2
-				if on {
-					b.Background(p.AccentSoft).Border(1.5, p.Blue)
-					col = p.BlueDeep
-				} else if b.Hovered() {
-					b.Border(1, p.Blue)
+		switch r.mode {
+		case everyWeek:
+			ui.Row(c.Key("week")).Gap(5).AlignItems(ui.Center).Children(func() {
+				for i, name := range weekdayNames {
+					on := r.days[i]
+					b := ui.ButtonBase(c.Key("wd-"+name)).Size(28, 28).Radius(999).Center().Transition(colorFadeFast).
+						Background(p.Paper).Border(1, p.Line).Label("每周" + name).Checked(on)
+					col := p.Ink2
+					if on {
+						b.Background(p.AccentSoft).Border(1.5, p.Blue)
+						col = p.BlueDeep
+					} else if b.Hovered() {
+						b.Border(1, p.Blue)
+					}
+					b.Children(func() {
+						ui.Text(c, name).FontSize(12).FontWeight(600).TextColor(col).SingleLine()
+					})
+					if b.Clicked() && (!on || len(r.weekdays()) > 1) {
+						r.days[i], r.follows = !on, false
+					}
 				}
-				b.Children(func() {
-					ui.Text(c, name).FontSize(12).FontWeight(600).TextColor(col).SingleLine()
-				})
-				if b.Clicked() && (!on || len(r.weekdays()) > 1) {
-					r.days[i] = !on
-				}
+			})
+		case everyMonth:
+			names := make([]string, lastDay)
+			for i := range names {
+				names[i] = fmt.Sprintf("%d 日", i+1)
 			}
-		})
-	})
-}
-
-// rescheduleTask moves a task of the day in view to another day.
-func (a *App) rescheduleTask(c *ui.Context, id, day string) {
-	from, today, next := a.Todo.ViewDay(), a.Todo.TodayKey(), a.neighbour(id)
-	undo, ok := a.Todo.RescheduleTask(id, day)
-	if !ok {
-		a.moveDate, _ = dateutil.ParseKey(from)
-		c.Toast("只能改到今天或以后的日子")
-		return
-	}
-	a.moveTaskID = ""
-	a.Timer.MoveTask(id, day)
-	a.markStatsDirty()
-	if a.moveByKey {
-		a.goToTask(next)
-	}
-	msg := "已改到 " + dayName(day, a.now()) + " " + dateutil.WeekdayLabel(day)
-	switch day {
-	case today:
-		msg = "已移到今天"
-	case dateutil.ShiftDay(today, 1):
-		msg = "已推到明天"
-	}
-	a.undoable(c, msg, func() {
-		if undo() {
-			a.Timer.MoveTask(id, from)
-			a.markStatsDirty()
+			names[lastDay-1] = "最后一天"
+			name := names[r.date-1]
+			if ui.Select(c.Key("month"), &name, names).Width(104).Label("每月几号").Changed() {
+				r.date, r.follows = slices.Index(names, name)+1, false
+			}
 		}
 	})
 }
@@ -155,58 +188,238 @@ func dayName(day string, now time.Time) string {
 	return dateutil.DayLabel(day, now.Year())
 }
 
-// openReschedule asks for a new day for the task, below its line.
-func (a *App) openReschedule(id string) {
-	a.moveTaskID, a.moveByKey = id, a.keyTaskID == id
-	a.moveDate, _ = dateutil.ParseKey(a.Todo.ViewDay())
+// moveTask moves a task of the day in view to another day, with what the timer knows of it.
+func (a *App) moveTask(id, day string) (undo func(), ok bool) {
+	from := a.Todo.ViewDay()
+	back, ok := a.Todo.RescheduleTask(id, day)
+	if !ok {
+		return nil, false
+	}
+	a.Timer.MoveTask(id, day)
+	return func() {
+		if back() {
+			a.Timer.MoveTask(id, from)
+		}
+	}, true
 }
 
-// renderReschedule is the question of openReschedule: the likely days, and a calendar for the others.
-func (a *App) renderReschedule(c *ui.Context, anchor ui.Element, task store.Task, p Palette) {
-	open := true
+func (a *App) movedTo(day string) string {
+	switch name := dayName(day, a.now()); name {
+	case "今天":
+		return "已移到今天"
+	case "明天":
+		return "已推到明天"
+	default:
+		return "已改到 " + name + " " + dateutil.WeekdayLabel(day)
+	}
+}
+
+// rescheduleTask moves a task of the day in view to another day.
+func (a *App) rescheduleTask(c *ui.Context, id, day string) {
+	next, byKey := a.neighbour(id), a.keyTaskID == id
+	undo, ok := a.moveTask(id, day)
+	if !ok {
+		return
+	}
+	a.markStatsDirty()
+	if byKey {
+		a.goToTask(next)
+	}
+	a.undoable(c, a.movedTo(day), func() {
+		undo()
+		a.markStatsDirty()
+	})
+}
+
+// planAsk is the popover that asks when a task is to be done. What is said in it counts once it closes, or
+// a day is chosen.
+type planAsk struct {
+	task   string    // its ID, or "" while there is no popover
+	byKey  bool      // opened with the keyboard
+	date   time.Time // chosen in the calendar
+	alarm  string    // as typed
+	repeat repeatPick
+}
+
+// repeatOf returns the days a task comes back on, or nil if it does not.
+func (a *App) repeatOf(task store.Task) *dateutil.Repeat {
+	if task.DailyID != "" {
+		for _, dt := range a.Todo.DailyConfig().Tasks {
+			if dt.ID == task.DailyID {
+				return &dt.Repeat
+			}
+		}
+	}
+	return nil
+}
+
+func (a *App) openPlan(task store.Task) {
+	a.settleEdits()
+	day := a.Todo.ViewDay()
+	a.mistake = mistake{}
+	a.plan = planAsk{task: task.ID, byKey: a.keyTaskID == task.ID, alarm: task.Alarm, repeat: pickOf(a.repeatOf(task), day)}
+	a.plan.date, _ = dateutil.ParseKey(day)
+}
+
+// settlePlan does what the popover has been told, and moves the task to day unless that is "". The popover
+// stays open for what can't be done.
+func (a *App) settlePlan(c *ui.Context, task store.Task, day string) {
+	ask, from, now := a.plan, a.Todo.ViewDay(), a.now()
+	alarm := ""
+	if strings.TrimSpace(ask.alarm) != "" {
+		var ok bool
+		if alarm, ok = dateutil.ReadTime(ask.alarm, now); !ok {
+			a.mistake = mistake{ask.alarm, "没认出来，试试 8:30 或“下午3点”"}
+			return
+		}
+	}
+	if day == "" {
+		day = from
+	}
+	if day != from && day < a.Todo.TodayKey() {
+		a.plan.date, _ = dateutil.ParseKey(from)
+		c.Toast("只能改到今天或以后的日子")
+		return
+	}
+	a.plan = planAsk{}
+
+	var undos []func()
+	var said []string
+	did := func(what string) func(undo func(), ok bool) {
+		return func(undo func(), ok bool) {
+			if ok {
+				undos, said = append(undos, undo), append(said, what)
+			}
+		}
+	}
+	next := a.neighbour(task.ID)
+	if alarm != task.Alarm {
+		what := "不再提醒"
+		if task.Alarm = alarm; alarm != "" && day == from {
+			what = a.alarmPromise(task)
+		} else if alarm != "" {
+			what = alarm + " 提醒"
+		}
+		did(what)(a.Todo.SetTaskAlarm(task.ID, alarm))
+	}
+	was, on := a.repeatOf(task), ask.repeat.repeat(day)
+	switch {
+	case on != nil && (was == nil || !was.Same(*on)):
+		did(repeatLabel(*on) + "重复")(a.Todo.RepeatTask(task.ID, on, day))
+	case on == nil && was != nil:
+		did("以后不再重复")(a.Todo.RepeatTask(task.ID, nil, day))
+	}
+	if day != from {
+		did(a.movedTo(day))(a.moveTask(task.ID, day))
+		slices.Reverse(said) // the day first
+	}
+	if ask.byKey && day != from {
+		a.goToTask(next)
+	} else if ask.byKey {
+		a.focusTaskID = task.ID
+	}
+	if len(undos) == 0 {
+		return
+	}
+	a.markStatsDirty()
+	a.undoable(c, strings.Join(said, "，"), func() {
+		for _, undo := range slices.Backward(undos) {
+			undo()
+		}
+		a.markStatsDirty()
+	})
+}
+
+// renderPlan is the popover of openPlan, below anchor: on the left a calendar, on the right the likely
+// days, the time and the days to come back. One that is done moves no more, and in a day gone by there is
+// nothing but the day to change.
+func (a *App) renderPlan(c *ui.Context, anchor ui.Element, task store.Task, l *taskList, p Palette) {
+	open, escaped := true, false
+	label := func(text string) { ui.Text(c, text).FontSize(12).FontWeight(600).TextColor(p.Ink3).SingleLine() }
 	ui.PopoverBase(c, anchor, &open, func(panel ui.Element) {
-		panel.Padding(12).Margin(4, 0).Radius(12).Background(p.Paper).Border(1, p.Line).
-			Shadow(0, 8, 24, 0, p.ElevatedShadow).Label("改期")
-		panel.Children(func() {
-			ui.Column(c).Gap(10).Children(func() {
-				ui.Row(c).Gap(6).Children(func() {
-					today := a.Todo.TodayKey()
-					shown := []string{a.Todo.ViewDay()}
+		escaped = panel.OverlayShortcut(0, ui.KeyEscape)
+		panel.Row().AlignItems(ui.Stretch).Padding(14).Margin(4, 0).Gap(18).Radius(12).Background(p.Paper).Border(1, p.Line).
+			Shadow(0, 8, 24, 0, p.ElevatedShadow).Label("日期、闹钟与重复")
+		if !task.Done {
+			ui.Column(c.Key("plan-days")).Children(func() {
+				if ui.Calendar(c, &a.plan.date).Browse().AutoFocus().Changed() {
+					a.settlePlan(c, task, dateutil.TodayKey(a.plan.date))
+				}
+			})
+		}
+		ui.Column(c.Key("plan-rest")).Width(306).Gap(7).Children(func() {
+			if !task.Done {
+				label("哪一天")
+				ui.Row(c).Gap(6).Margin(0, 0, 7, 0).Children(func() {
+					shown := []string{l.day}
 					for _, d := range []struct{ day, name string }{
-						{today, "今天"},
-						{dateutil.ShiftDay(today, 1), "明天"},
-						{dateutil.ShiftDay(today, 2), "后天"},
-						{dateutil.ShiftDay(today, 8-dateutil.Weekday(today)), "下周一"},
+						{l.today, "今天"},
+						{dateutil.ShiftDay(l.today, 1), "明天"},
+						{dateutil.ShiftDay(l.today, 2), "后天"},
+						{dateutil.ShiftDay(l.today, 8-dateutil.Weekday(l.today)), "下周一"},
 					} {
 						if slices.Contains(shown, d.day) {
 							continue
 						}
 						shown = append(shown, d.day)
-						b := outlineBtn(c, d.name, 12, p).Height(28).Padding(0, 11)
-						if b.Clicked() {
-							a.rescheduleTask(c, task.ID, d.day)
+						if outlineBtn(c, d.name, 12, p).Height(28).Padding(0, 11).Clicked() {
+							a.settlePlan(c, task, d.day)
 						}
 					}
 				})
-				cal := ui.Calendar(c, &a.moveDate).Browse().AutoFocus()
-				if cal.Changed() {
-					a.rescheduleTask(c, task.ID, dateutil.TodayKey(a.moveDate))
+			}
+			if l.day < l.today {
+				return
+			}
+			label("闹钟")
+			in := ui.TextInput(c.Key("plan-alarm"), &a.plan.alarm).FillWidth().Height(34).FontSize(14).
+				Placeholder("不提醒。可以写 16:30 或 下午3点").Label("闹钟时间")
+			if task.Done {
+				in.AutoFocus()
+			}
+			a.renderMistake(c, a.plan.alarm, p)
+			ui.Box(c).Height(0)
+			label("重复")
+			a.renderRepeatPicker(c.Key("plan-repeat"), &a.plan.repeat, true, p)
+			ui.Spacer(c)
+			ui.Row(c).FillWidth().Justify(ui.End).Margin(6, 0, 0, 0).Children(func() {
+				if outlineBtn(c, "完成", 13, p).Height(30).Clicked() || in.Submitted() {
+					a.settlePlan(c, task, "")
 				}
 			})
 		})
 	})
-	if !open {
-		a.moveTaskID = ""
+	switch {
+	case escaped:
+		a.closePlan()
+	case !open && a.plan.task == task.ID:
+		if a.settlePlan(c, task, ""); a.plan.task != "" { // a time that says nothing is no reason to stay
+			c.Toast("没认出“" + shorten(strings.TrimSpace(a.plan.alarm)) + "”是几点，闹钟没有改")
+			a.plan.alarm = task.Alarm
+			a.settlePlan(c, task, "")
+		}
 	}
 }
 
-// renderRepeatBadge marks a task that comes back.
-func (a *App) renderRepeatBadge(c *ui.Context, dailyID string, p Palette) {
-	label, tip := "重复", "已不再重复" // its template has been deleted
-	for _, dt := range a.Todo.DailyConfig().Tasks {
-		if dt.ID == dailyID {
-			label, tip = repeatBadge(dt.Weekdays), repeatLabel(dt.Weekdays)+"重复"
-		}
+// closePlan puts the popover away with what was said in it.
+func (a *App) closePlan() {
+	if a.plan.byKey {
+		a.focusTaskID = a.plan.task
 	}
-	badgeChip(c, label, p.AccentSoft, p.BlueDeep, ui.Transparent).Tooltip(tip)
+	a.plan = planAsk{}
+}
+
+// renderRepeatBadge marks a task that comes back.
+func (a *App) renderRepeatBadge(c *ui.Context, task store.Task, p Palette) {
+	label, tip := "重复", "已不再重复" // its template has been deleted
+	if on := a.repeatOf(task); on != nil {
+		label, tip = repeatBadge(*on), repeatLabel(*on)+"重复"
+	}
+	b := ui.ButtonBase(c.Key("repeat")).Height(20).Padding(0, 8).Radius(999).Background(p.AccentSoft).Label(label).Tooltip(tip)
+	b.Children(func() {
+		ui.Text(c, label).FontSize(11).FontWeight(700).FontFeatures("tnum").TextColor(p.BlueDeep).SingleLine()
+	})
+	if b.Clicked() {
+		a.openPlan(task)
+	}
 }

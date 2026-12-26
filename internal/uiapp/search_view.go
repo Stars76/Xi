@@ -116,7 +116,7 @@ func (a *App) showTask(day string, t store.Task) {
 	a.navigate("")
 	a.goDay(day)
 	if t.Done {
-		a.onlyOpen, a.doneGroupOpen = false, true
+		a.doneGroupOpen = true
 	}
 	delete(a.collapsed, t.ID)
 	a.markFound(t.ID)

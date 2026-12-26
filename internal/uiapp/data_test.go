@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Stars76/Xi/internal/dateutil"
 	"github.com/Stars76/Xi/internal/stats"
 	"github.com/Stars76/Xi/internal/store"
 	"github.com/Stars76/Xi/internal/timer"
@@ -68,7 +69,7 @@ func taskTitles(tasks []store.Task) string {
 func TestOpenOverMidnight(t *testing.T) {
 	c := &shotClock{wall: time.Date(2026, 8, 31, 23, 50, 0, 0, time.Local)}
 	a := newClockApp(t, t.TempDir(), c)
-	a.Todo.AddDaily("喝水")
+	a.Todo.AddDaily("喝水", dateutil.Repeat{})
 	id := a.Todo.AddTask("写方案").ID
 	tt := ui.NewTester(a.MainView, 1060, 780)
 	clickAll(t, tt, "日历", "返回任务", "统计", "每日") // both pages now show 31 August
@@ -124,7 +125,7 @@ func TestOpenedTheNextMorning(t *testing.T) {
 	c := &shotClock{wall: time.Date(2026, 9, 9, 22, 0, 0, 0, time.Local)}
 	dir := t.TempDir()
 	a := newClockApp(t, dir, c)
-	a.Todo.AddDaily("喝水")
+	a.Todo.AddDaily("喝水", dateutil.Repeat{})
 	id := a.Todo.AddTask("写方案").ID
 	a.Timer.StartTask(id, "2026-09-09", false)
 	c.advance(10 * time.Minute)
