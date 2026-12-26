@@ -19,7 +19,8 @@ func TestMain(m *testing.M) {
 		nothing["boom"]++
 	}
 	if version := os.Getenv("XI_TEST_ANNOUNCE"); version != "" {
-		announce(version, func() { os.Exit(0) })
+		Announce(version)
+		whenAsked(func() { os.Exit(0) })
 		time.Sleep(time.Minute)
 	}
 	os.Exit(m.Run())

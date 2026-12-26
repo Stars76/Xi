@@ -274,7 +274,10 @@ func (a *App) renderNewTask(c *ui.Context, l *taskList, p Palette) {
 	ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Margin(0, 0, 16, 0).Children(func() {
 		in := ui.TextInput(c.Key("add-task-input"), &a.newTaskDraft).
 			Height(44).FontSize(16).Padding(10, 14).Radius(11).
-			Background(p.Surface2).Placeholder(placeholder).Label("新任务").Grow(1).Tooltip("Ctrl+N")
+			Background(p.Surface2).Placeholder(placeholder).Label("新任务").Grow(1)
+		if !in.Focused() {
+			in.Tooltip("Ctrl+N") // no more use, and in the way, for one who is typing
+		}
 		if a.focusNewTask {
 			a.focusNewTask = false
 			in.Focus()

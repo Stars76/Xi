@@ -61,9 +61,12 @@ func main() {
 	}
 
 	uiapp.TakeOver(uiapp.AppVersion)
-	if !mygo.App.RequestSingleInstanceLock() {
-		return
+	for !mygo.App.RequestSingleInstanceLock() {
+		if !uiapp.OldStillRuns() {
+			return
+		}
 	}
+	uiapp.Announce(uiapp.AppVersion)
 
 	lastCrash := uiapp.WatchCrashes(filepath.Join(userDataDir, "logs"))
 	application := uiapp.NewApp(uiapp.AppConfig{

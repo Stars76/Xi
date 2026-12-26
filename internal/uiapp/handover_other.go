@@ -4,4 +4,8 @@ package uiapp
 
 func TakeOver(string) {}
 
-func announce(string, func()) {}
+func OldStillRuns() bool { return false }
+
+func Announce(string) {}
+
+func whenAsked(func()) {}

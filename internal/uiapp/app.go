@@ -28,7 +28,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const AppVersion = "3.1.0"
+const AppVersion = "3.2.0"
 
 // App coordinates domain services, native windows, tray, audio, and UI state.
 type App struct {
@@ -1075,7 +1075,7 @@ func (a *App) StartDesktop() {
 			a.Log.Warn("开机自启的位置没有更新", err)
 		}
 	}
-	announce(AppVersion, a.Quit)
+	whenAsked(a.Quit)
 
 	mygo.Theme.OnUpdated(func() {
 		a.mu.Lock()

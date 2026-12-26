@@ -658,6 +658,9 @@ func TestP1KeyboardMenuAndPersistedLayout(t *testing.T) {
 		t.Fatalf("Ctrl+N should land on Today, got %q", a.activeOverlay)
 	}
 	tt.Type("键盘 建的 任务")
+	if tt.HasText("Ctrl+N") {
+		t.Error("the tip with the shortcut is in the way of who used it")
+	}
 	tt.Key(0, ui.KeySpace) // Space inside a text input must not start the timer
 	if a.Timer.Snapshot().Timer.Running || a.bindPickOpen {
 		t.Fatal("Space typed into a text input must not trigger the timer shortcut")

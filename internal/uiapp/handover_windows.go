@@ -73,19 +73,38 @@ func TakeOver(version string) {
 	}
 }
 
-// announce lets newer copies and the installer have this one quit.
-func announce(version string, quit func()) {
+// OldStillRuns is for when another copy runs, which has opened its window in place of this one. If that is
+// one from before there was TakeOver, it can't be asked to make way: the user is, and whether to try again.
+func OldStillRuns() (again bool) {
+	for end := time.Now().Add(time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		if ev, ok := openQuitEvent(); ok {
+			_ = windows.CloseHandle(ev)
+			return false
+		}
+	}
+	return askToRetry("还有一个旧版的汐开着，它退出以后，新版才能打开。\n\n" +
+		"请关掉它的窗口；如果它还留在任务栏右下角的托盘里，右键点它的图标，选“退出”。然后点“重试”。")
+}
+
+// Announce lets newer copies and the installer know of this one, from its start on.
+func Announce(version string) {
 	if mem, _ := sharedVersion(); mem != nil {
 		clear(mem[:])
 		copy(mem[:versionSize-1], version)
 	}
 	name, _ := windows.UTF16PtrFromString(quitEvent)
-	ev, _ := windows.CreateEvent(nil, 0, 0, name)
-	if ev == 0 {
+	announced, _ = windows.CreateEvent(nil, 0, 0, name)
+}
+
+var announced windows.Handle
+
+// whenAsked calls quit when one of them wants this copy to quit.
+func whenAsked(quit func()) {
+	if announced == 0 {
 		return
 	}
 	go func() {
-		if got, _ := windows.WaitForSingleObject(ev, windows.INFINITE); got == windows.WAIT_OBJECT_0 {
+		if got, _ := windows.WaitForSingleObject(announced, windows.INFINITE); got == windows.WAIT_OBJECT_0 {
 			quit()
 		}
 	}()

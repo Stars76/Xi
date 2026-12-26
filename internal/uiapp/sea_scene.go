@@ -1081,7 +1081,9 @@ func (s *SeaState) drawSceneEncounters(p *ui.Painter, r ui.Rect, v SeaView, wl f
 		xNorm := 0.14
 		wy, _, _ := waveSample(xNorm)
 		cx := r.X + float32(xNorm)*r.W
-		b := drawArt(artLighthouse, cx, wy+pix*2.5, ea, noClip)
+		// At high tide its foot is under water, rather than its lamp in the title of the page.
+		top := r.Y + v.Sky + pix
+		b := drawArt(artLighthouse, cx, max(wy+pix*2.5, top+pix*float32(len(artLighthouse))), ea, noClip)
 		lampX, lampY := cx, b.Y+pix*4.5
 		turn := tt * 0.9
 		if reacting {

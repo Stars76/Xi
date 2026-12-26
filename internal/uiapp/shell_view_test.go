@@ -189,7 +189,7 @@ func TestTextAsLargeAsInWindows(t *testing.T) {
 }
 
 func TestNothingToUndoInOtherData(t *testing.T) {
-	a, tt := listApp(t, 1060, 1800, "写周报", "买菜")
+	a, tt := listApp(t, 1060, 2400, "写周报", "买菜")
 	hover(t, tt, "写周报")
 	clickAll(t, tt, "删除 写周报")
 	wantTasks(t, a, "买菜")
