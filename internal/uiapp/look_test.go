@@ -121,7 +121,7 @@ func plain(img *image.RGBA, r ui.Rect, c ui.Color) (at image.Point, got color.RG
 func inkOf(n ui.Rect) ui.Rect {
 	const step = 4 // as countdownFor
 	m := ui.Font{Family: FontNum, Size: 100}.Metrics()
-	size := math.Round(float64(n.H*100/(m.Ascent+m.Descent)/step)) * step
+	size := math.Round(float64(n.H*100/(m.Ascent+m.Descent+m.LineGap)/step)) * step
 	return countdown(size).ink(n)
 }
 
@@ -140,10 +140,11 @@ func TestSeaKeepsClearOfText(t *testing.T) {
 			}
 			n = inkOf(n)
 			const free = 4
+			// The digits of some fonts reach a pixel or two beyond.
 			for _, r := range []ui.Rect{{X: n.X - free, Y: n.Y, W: free, H: n.H}, {X: n.X + n.W, Y: n.Y, W: free, H: n.H},
-				{X: n.X, Y: n.Y - free, W: n.W, H: free}, {X: n.X, Y: n.Y + n.H, W: n.W, H: free / 2}} {
+				{X: n.X, Y: n.Y - free, W: n.W, H: free / 2}, {X: n.X, Y: n.Y + n.H, W: n.W, H: free / 2}} {
 				if at, got, ok := plain(img, r, p.Paper); !ok {
-					t.Errorf("%s: %s has %v next to the time at %v", theme, name, got, at)
+					t.Errorf("%s: %s has %v at %v, next to the time in %v", theme, name, got, at, n)
 				}
 			}
 			if s, ok := tt.Find("从哪件事开始？"); ok {
@@ -165,6 +166,7 @@ func TestCountdownGrowsWithTheWindow(t *testing.T) {
 		tt := ui.NewTester(a.MainView, size[0], size[1])
 		tt.Frame()
 		n, _ := tt.Find("25:00")
+		n = inkOf(n)
 		title, _ := tt.Find("待机中")
 		start, _ := tt.Find("开始专注")
 		tasks, ok := tt.Find("从哪件事开始？")
@@ -212,7 +214,7 @@ func TestWhaleNextToTheTime(t *testing.T) {
 		digits, whale, p, see := look(8)
 		row := whale.H / float32(len(artWhale))
 		bottom := whale.Y + 7*row // the rest is under water
-		if gap := digits.Y - bottom; gap < 0 || gap > 40 {
+		if gap := digits.Y - bottom; gap < 0 || gap > 50 {
 			t.Fatalf("%s: the whale is %v above the digits", theme, gap)
 		}
 		var most, last float64

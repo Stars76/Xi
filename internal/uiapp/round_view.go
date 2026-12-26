@@ -60,7 +60,7 @@ func (a *App) renderCountdown(c *ui.Context, snap timer.Snapshot, pip bool, dry 
 		}
 		box.Children(func() {
 			digits := rollDigits(c, ui.Text(c, text).Font(FontNum).FontSize(float32(size)).FontWeight(weight).
-				FontFeatures("tnum").TextColor(p.Navy).SingleLine().Shrink(0), snap.Prefs.Motion)
+				FontFeatures("tnum").TextColor(p.Navy).SingleLine().Shrink(0).Top(size.drop()), snap.Prefs.Motion)
 			if !strong {
 				dry.hold(digits, p, size.ink)
 			}

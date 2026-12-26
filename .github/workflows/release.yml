@@ -53,7 +53,12 @@ jobs:
           Set-Content "$env:RUNNER_TEMP/notes.md" $notes -Encoding utf8
 
       - name: Verify
+        # It stops at the first command that fails, which PowerShell does not.
+        shell: bash
+        env:
+          XI_SHOTS: ${{ github.workspace }}/pictures/painted
         run: |
+          mkdir -p "$XI_SHOTS"
           go vet -tags mygo_nowebview ./...
           go tool mygo vet
           go test -tags mygo_nowebview -count=1 ./...

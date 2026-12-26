@@ -140,5 +140,12 @@ func (size countdown) ink(line ui.Rect) ui.Rect {
 	return ui.Rect{X: line.X, Y: base - above*float32(size), W: line.W, H: (above + below) * float32(size)}
 }
 
+// drop is how far down to move the line for the digits to be in the middle of its place. How far off they are
+// is up to the font: each has its own idea of the room that letters need above and below.
+func (size countdown) drop() float32 {
+	r := size.ink(ui.Rect{})
+	return -(r.Y + r.H/2)
+}
+
 // wholeLine is the ink of small text, as dryPlace.hold wants it.
 func wholeLine(line ui.Rect) ui.Rect { return line }
