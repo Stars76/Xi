@@ -82,11 +82,11 @@ func (a *App) QuickView(c *ui.Context) {
 		a.quickDraft = ""
 		a.closeQuick()
 	}
-	today := a.Todo.TodayKey()
-	ph := a.readTask(a.quickDraft, today)
 	ui.Column(c).Fill().Background(p.Paper).Border(1, p.Line).DragWindow().Children(func() {
 		in := ui.TextInputBase(c.Key("quick-in"), &a.quickDraft).FillWidth().Grow(1).Padding(0, 20).FontSize(18).
 			Placeholder("记一件事，可以带上时间：明天下午3点交周报").Label("记一件事").AutoFocus()
+		today := a.Todo.TodayKey()
+		ph := a.readTask(a.quickDraft, today) // after the field, which puts into it what has just been typed
 		hairline(c, p.LineSoft).FillWidth()
 		ui.Row(c).FillWidth().Height(38).Shrink(0).Padding(0, 20).Gap(7).AlignItems(ui.Center).Children(func() {
 			icon, to := IconList, "加到今天"

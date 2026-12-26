@@ -495,10 +495,10 @@ func numberField(c *ui.Context, label, unit string, v *int, lo, hi, step int, fs
 				more()
 			case in.Shortcut(0, ui.KeyDown):
 				less()
-			case !in.Focused():
-				*text = strconv.Itoa(*v)
 			case in.Changed() && err == nil && n >= lo && n <= hi:
 				*v, changed = n, true
+			case !in.Focused():
+				*text = strconv.Itoa(*v)
 			}
 			if ui.Button(c, "−").Padding(4, 8).Label("减少" + label).Disabled(*v <= lo).Clicked() {
 				less()
