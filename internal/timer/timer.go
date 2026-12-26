@@ -18,15 +18,9 @@ const (
 	endDriftLimit = 2 * time.Second
 )
 
-type PlanPreset struct {
-	Key    string
-	Name   string
-	Rounds int
-	Focus  int
-	Short  int
-	Long   int
-}
+type PlanPreset = store.PlanDef
 
+// DefaultPlans are the plans as they come; Prefs.Plans has them as the user changed them.
 var DefaultPlans = []PlanPreset{
 	{Key: "classic", Name: "标准番茄", Rounds: 4, Focus: 25, Short: 5, Long: 15},
 	{Key: "deep", Name: "深专注", Rounds: 2, Focus: 45, Short: 5, Long: 15},
@@ -69,6 +63,8 @@ type Prefs struct {
 	HighContrast bool   `json:"highContrast"`
 	ShowSeconds  bool   `json:"showSeconds"`
 	Phases       Phases `json:"phases"`
+	// Plans has the same keys in the same order as DefaultPlans. Snapshots share it: don't change it.
+	Plans []PlanPreset `json:"plans"`
 }
 
 type Phases struct {
@@ -87,6 +83,7 @@ func DefaultPrefs() Prefs {
 		CloseToTray: true,
 		ShowSeconds: true,
 		Phases:      Phases{Focus: 25 * 60, Short: 5 * 60, Long: 15 * 60},
+		Plans:       slices.Clone(DefaultPlans),
 	}
 }
 
@@ -153,7 +150,7 @@ type Snapshot struct {
 }
 
 type Event struct {
-	Type           string `json:"type"` // done | abandoned | plan-advance | plan-set | phase-changed | day-rollover | await-plan
+	Type           string `json:"type"` // done | abandoned | plan-advance | plan-set | phase-changed | break-skipped | day-rollover | await-plan
 	Phase          string `json:"phase,omitempty"`
 	PrevPhase      string `json:"prevPhase,omitempty"`
 	Silent         bool   `json:"silent,omitempty"`
@@ -444,7 +441,8 @@ func (e *Engine) SetPrefs(patch PrefsPatch) Snapshot {
 		e.prefs.Phases.Long = store.ClampInt(*patch.LongSec, 60, 180*60)
 	}
 	e.savePrefsLocked()
-	if e.st != nil && !e.st.running && e.st.startedAt == "" {
+	durations := patch.FocusSec != nil || patch.ShortSec != nil || patch.LongSec != nil
+	if durations && e.st != nil && !e.st.running && e.st.startedAt == "" && e.st.plan == nil {
 		if d := e.phaseDurationLocked(e.st.phase); d > 0 {
 			e.st.totalSec = d
 			e.st.leftMs = int64(d) * 1000
@@ -457,6 +455,44 @@ func (e *Engine) SetPrefs(patch PrefsPatch) Snapshot {
 		cb(snap)
 	}
 	return snap
+}
+
+// SetPlan changes the plan that has p's key. The clock follows when it stands at the start of that plan.
+func (e *Engine) SetPlan(p PlanPreset) bool {
+	p, ok := p.Normalize()
+	if !ok {
+		return false
+	}
+	e.mu.Lock()
+	plans := slices.Clone(e.prefs.Plans)
+	for i := range plans {
+		if plans[i].Key == p.Key {
+			plans[i] = p
+		}
+	}
+	e.prefs.Plans = plans
+	e.savePrefsLocked()
+	if t := e.st; t.startedAt == "" && t.plan != nil && t.plan.Key == p.Key {
+		e.loadPlanLocked(p)
+	}
+	snap, cb := e.prepareBroadcastLocked()
+	e.mu.Unlock()
+	if cb != nil {
+		cb(snap)
+	}
+	return true
+}
+
+// loadPlanLocked puts the clock at the start of a plan. The task stays.
+func (e *Engine) loadPlanLocked(def PlanPreset) {
+	bound := e.st.task
+	steps := ExpandPlan(def)
+	e.st = e.newTimerLocked(steps[0].Phase)
+	e.st.totalSec = steps[0].Sec
+	e.st.leftMs = int64(steps[0].Sec) * 1000
+	e.st.plan = &store.PlanState{Key: def.Key, Name: def.Name, Steps: steps, Index: 0}
+	e.st.task = bound
+	e.persistLocked(true)
 }
 
 // ReloadFromStore re-reads everything after an import or a clear. Today's counters are counted anew,
@@ -528,6 +564,13 @@ func (e *Engine) loadPrefsLocked() {
 			e.prefs.Phases.Long = store.ClampInt(raw.Phases.Long, 60, 180*60)
 		}
 	}
+	for i := range e.prefs.Plans {
+		for _, d := range raw.Plans {
+			if d.Key == e.prefs.Plans[i].Key {
+				e.prefs.Plans[i] = d
+			}
+		}
+	}
 }
 
 func (e *Engine) savePrefsLocked() {
@@ -546,6 +589,11 @@ func (e *Engine) savePrefsLocked() {
 			Short: e.prefs.Phases.Short,
 			Long:  e.prefs.Phases.Long,
 		},
+	}
+	for i, d := range e.prefs.Plans {
+		if d != DefaultPlans[i] {
+			p.Plans = append(p.Plans, d)
+		}
 	}
 	if r := e.store.SetJSON(store.KeyTimerPrefs, p); !r.OK && e.log != nil {
 		e.log.Warn("保存偏好失败", r.Error)
@@ -892,6 +940,8 @@ var transitions = map[string][]string{
 	"setDuration": {"idle", "running", "paused"},
 	"applyPlan":   {"idle", "running", "paused"},
 	"abandon":     {"running", "paused"},
+	"skipBreak":   {"running", "paused"},
+	"extendBreak": {"running", "paused"},
 	"resetToday":  {"idle", "running", "paused"},
 	"refresh":     {"idle", "running", "paused"},
 }
@@ -1005,29 +1055,8 @@ func (e *Engine) completeLocked(finishedAt time.Time, silent bool, evs *[]Event,
 
 	plan := t.plan
 	if !silent && plan != nil && plan.Index+1 < len(plan.Steps) {
-		nextIdx := plan.Index + 1
-		step := plan.Steps[nextIdx]
-		nt := e.newTimerLocked(step.Phase)
-		nt.totalSec = step.Sec
-		nt.leftMs = int64(step.Sec) * 1000
-		nt.plan = &store.PlanState{
-			Key:   plan.Key,
-			Name:  plan.Name,
-			Steps: slices.Clone(plan.Steps),
-			Index: nextIdx,
-		}
-		if activeTask != nil {
-			cp := *activeTask
-			nt.task = &cp
-		}
-		nt.round = e.stats.Rounds + 1
-		nt.startedAt = e.now().UTC().Format(time.RFC3339Nano)
-		nt.startMonoMs = e.monoMs()
-		nt.leftAtStartMs = nt.leftMs
-		nt.endAtMs = e.nowMs() + nt.leftMs
-		nt.running = true
-		e.st = nt
-		e.persistLocked(true)
+		ev := e.nextStepLocked()
+		nextIdx, step := ev.Index, plan.Steps[ev.Index]
 		e.addHistoryLocked(store.HistoryEntry{
 			Day:            payload.Day,
 			Phase:          phase,
@@ -1039,18 +1068,10 @@ func (e *Engine) completeLocked(finishedAt time.Time, silent bool, evs *[]Event,
 			PausedMinutes:  int((payload.PausedMs + 30_000) / 60_000),
 			Result:         "done",
 			TaskID:         taskID,
-			TaskDay:        taskDay,
+			TaskDay:        min(taskDay, day),
 			TaskTitle:      taskTitle,
 		})
-		*evs = append(*evs, Event{
-			Type:      "plan-advance",
-			Name:      plan.Name,
-			Index:     nextIdx,
-			Total:     len(plan.Steps),
-			Phase:     step.Phase,
-			PrevPhase: phase,
-			Minutes:   (step.Sec + 30) / 60,
-		})
+		*evs = append(*evs, ev)
 		if e.prefs.Notify {
 			title := "☕ 休息一下"
 			kindText := "休息"
@@ -1067,9 +1088,7 @@ func (e *Engine) completeLocked(finishedAt time.Time, silent bool, evs *[]Event,
 		return
 	}
 
-	e.st = e.newTimerLocked(phase)
-	e.st.plan = nil
-	e.st.round = e.stats.Rounds + 1
+	e.st = e.newTimerLocked("focus") // a break is followed by a round as well
 	e.persistLocked(true)
 	resKind := "done"
 	if silent {
@@ -1086,7 +1105,7 @@ func (e *Engine) completeLocked(finishedAt time.Time, silent bool, evs *[]Event,
 		PausedMinutes:  int((payload.PausedMs + 30_000) / 60_000),
 		Result:         resKind,
 		TaskID:         taskID,
-		TaskDay:        taskDay,
+		TaskDay:        min(taskDay, day),
 		TaskTitle:      taskTitle,
 	})
 	*evs = append(*evs, payload)
@@ -1163,10 +1182,98 @@ func (e *Engine) abandonLocked(evs *[]Event) {
 		PausedMinutes:  int((payload.PausedMs + 30_000) / 60_000),
 		Result:         "abandoned",
 		TaskID:         taskID,
-		TaskDay:        taskDay,
+		TaskDay:        min(taskDay, e.todayKey()),
 		TaskTitle:      taskTitle,
 	})
 	*evs = append(*evs, payload)
+}
+
+// nextStepLocked starts the next step of the plan and returns the event that tells of it.
+func (e *Engine) nextStepLocked() Event {
+	t := e.st
+	next := t.plan.Index + 1
+	step := t.plan.Steps[next]
+	nt := e.newTimerLocked(step.Phase)
+	nt.totalSec = step.Sec
+	nt.leftMs = int64(step.Sec) * 1000
+	nt.plan = &store.PlanState{
+		Key:   t.plan.Key,
+		Name:  t.plan.Name,
+		Steps: slices.Clone(t.plan.Steps),
+		Index: next,
+	}
+	if t.task != nil {
+		cp := *t.task
+		nt.task = &cp
+	}
+	nt.startedAt = e.now().UTC().Format(time.RFC3339Nano)
+	nt.startMonoMs = e.monoMs()
+	nt.leftAtStartMs = nt.leftMs
+	nt.endAtMs = e.nowMs() + nt.leftMs
+	nt.running = true
+	e.st = nt
+	e.persistLocked(true)
+	return Event{
+		Type:      "plan-advance",
+		Name:      nt.plan.Name,
+		Index:     next,
+		Total:     len(nt.plan.Steps),
+		Phase:     step.Phase,
+		PrevPhase: t.phase,
+		Minutes:   (step.Sec + 30) / 60,
+	}
+}
+
+// skipBreakLocked ends the break in progress early. A plan goes on with its next step; otherwise the
+// clock is ready for a round of focus.
+func (e *Engine) skipBreakLocked() Event {
+	t := e.st
+	now := e.now()
+	rested := int64(t.totalSec)*1000 - e.currentLeftMsLocked()
+	paused := t.pausedMs
+	if t.pauseStartedAt > 0 {
+		paused += max(0, e.nowMs()-t.pauseStartedAt)
+	}
+	h := store.HistoryEntry{
+		Day:            dateutil.TodayKey(now),
+		Phase:          t.phase,
+		StartedAt:      t.startedAt,
+		FinishedAt:     now.UTC().Format(time.RFC3339Nano),
+		PlannedMinutes: (t.totalSec + 30) / 60,
+		ActualMinutes:  int((rested + 30_000) / 60_000),
+		PauseCount:     t.pauseCount,
+		PausedMinutes:  int((paused + 30_000) / 60_000),
+		Result:         "done",
+	}
+	if t.task != nil {
+		h.TaskID, h.TaskDay, h.TaskTitle = t.task.ID, min(t.task.Day, h.Day), t.task.Title
+	}
+	e.addHistoryLocked(h)
+	if e.log != nil {
+		e.log.Info(fmt.Sprintf("跳过休息 %s，已休息 %dmin", t.phase, h.ActualMinutes))
+	}
+	if t.plan != nil && t.plan.Index+1 < len(t.plan.Steps) {
+		ev := e.nextStepLocked()
+		ev.Silent = true // it was asked for
+		return ev
+	}
+	e.st = e.newTimerLocked("focus")
+	e.persistLocked(true)
+	return Event{Type: "break-skipped", PrevPhase: t.phase}
+}
+
+// extendBreakLocked adds time to the break in progress.
+func (e *Engine) extendBreakLocked(sec int) {
+	t := e.st
+	sec = max(0, min(sec, store.MaxPhaseMin*60-t.totalSec))
+	more := int64(sec) * 1000
+	t.totalSec += sec
+	t.leftMs += more
+	if t.running {
+		t.leftAtStartMs += more
+		t.endAtMs += more
+	}
+	e.persistLocked(true)
 }
 
 type CmdPayload struct {
@@ -1269,39 +1376,40 @@ func (e *Engine) Command(cmd string, p ...CmdPayload) Snapshot {
 		}
 	case "applyPlan":
 		if e.canRunLocked("applyPlan") {
-			var def *PlanPreset
-			for i := range DefaultPlans {
-				if DefaultPlans[i].Key == pl.Plan {
-					def = &DefaultPlans[i]
-					break
-				}
-			}
-			if def == nil {
+			i := slices.IndexFunc(e.prefs.Plans, func(d PlanPreset) bool { return d.Key == pl.Plan })
+			if i < 0 {
 				e.rejectLocked("applyPlan", "未知计划 "+pl.Plan)
 			} else {
+				def := e.prefs.Plans[i]
 				bound := e.st.task
 				if (e.st.running || e.st.startedAt != "") && !e.rejecting {
 					e.rejecting = true
 					e.abandonLocked(&evs)
 					e.rejecting = false
 				}
-				steps := ExpandPlan(*def)
-				e.st = e.newTimerLocked(steps[0].Phase)
-				e.st.totalSec = steps[0].Sec
-				e.st.leftMs = int64(steps[0].Sec) * 1000
-				e.st.plan = &store.PlanState{Key: def.Key, Name: def.Name, Steps: steps, Index: 0}
-				e.st.awaitPlan = false
 				e.st.task = bound
-				e.st.round = e.stats.Rounds + 1
-				e.persistLocked(true)
+				e.loadPlanLocked(def)
 				needBroadcast = true
-				evs = append(evs, Event{Type: "plan-set", Key: def.Key, Name: def.Name, Steps: len(steps)})
+				evs = append(evs, Event{Type: "plan-set", Key: def.Key, Name: def.Name, Steps: len(e.st.plan.Steps)})
 			}
 		}
 	case "abandon":
 		if e.canRunLocked("abandon") {
 			e.abandonLocked(&evs)
 			needBroadcast = true
+		}
+	case "skipBreak", "extendBreak":
+		if e.canRunLocked(cmd) {
+			switch {
+			case e.st.phase == "focus":
+				e.rejectLocked(cmd, "当前不在休息")
+			case cmd == "skipBreak":
+				evs = append(evs, e.skipBreakLocked())
+				needBroadcast = true
+			default:
+				e.extendBreakLocked(pl.Sec)
+				needBroadcast = true
+			}
 		}
 	case "resetToday":
 		if e.canRunLocked("resetToday") {
@@ -1500,14 +1608,19 @@ func (e *Engine) StartTask(id, day string, noStart bool) StartTaskResult {
 	return StartTaskResult{OK: true, Snapshot: snap}
 }
 
-// MoveTask tells the engine that task id is now listed under day, so the round bound to it follows.
+// MoveTask tells the engine that task id is now listed under day, so the round bound to it follows. One
+// that has not begun lets go of a task that is no longer for today.
 func (e *Engine) MoveTask(id, day string) {
 	e.mu.Lock()
 	if e.st == nil || e.st.task == nil || e.st.task.ID != id || e.st.task.Day == day {
 		e.mu.Unlock()
 		return
 	}
-	e.st.task.Day = day
+	if e.st.startedAt == "" && day != e.todayKey() {
+		e.st.task, e.st.awaitPlan = nil, false
+	} else {
+		e.st.task.Day = day
+	}
 	e.persistLocked(true)
 	snap, cb := e.prepareBroadcastLocked()
 	e.mu.Unlock()

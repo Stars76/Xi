@@ -19,6 +19,9 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 	if t.AwaitPlan && !a.timerShowSetup {
 		a.timerShowSetup = true
 	}
+	if !a.timerShowSetup {
+		a.planEdit = nil
+	}
 
 	remainRatio := 1.0
 	if t.TotalSec > 0 {
@@ -87,21 +90,15 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 
 				// Status pill
 				dotCol := p.IdleDot
-				stText := "待机中"
-				if t.Phase != "focus" {
+				if t.Running || t.Phase != "focus" {
 					dotCol = p.Run
-					stText = t.PhaseLabel
-				} else if t.Running {
-					dotCol = p.Run
-					stText = "专注中"
 				} else if t.Paused {
 					dotCol = p.Warn
-					stText = "已暂停"
 				}
 				ui.Row(c).Height(26).Padding(0, 10).Radius(999).Background(p.TimerChipBg).Border(1, p.BorderSubtle).
 					Gap(6).AlignItems(ui.Center).Children(func() {
 					statusDot(c, 6, dotCol, t.Running, prefs.Motion)
-					ui.Text(c, stText).FontSize(12).FontWeight(700).TextColor(p.Ink2).SingleLine()
+					ui.Text(c, clockState(t)).FontSize(12).FontWeight(700).TextColor(p.Ink2).SingleLine()
 				})
 
 				ui.Spacer(c)
@@ -196,6 +193,25 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 							a.Timer.Command("pause")
 						} else {
 							a.Timer.Command("start")
+						}
+					}
+
+					if onBreak(t) {
+						for _, act := range []struct {
+							text string
+							do   func()
+						}{{"延长 5 分钟", a.extendBreak}, {"跳过休息", a.skipBreak}} {
+							b := ui.ButtonBase(c.Key(act.text)).Height(40).Padding(0, 15).Radius(11).
+								Background(p.TimerChipBg).Border(1, p.Line).Transition(colorFadeFast).Label(act.text)
+							if b.Hovered() {
+								b.Border(1, p.Blue)
+							}
+							b.Children(func() {
+								ui.Text(c, act.text).FontSize(14).FontWeight(600).TextColor(p.Ink2).SingleLine()
+							})
+							if b.Clicked() {
+								act.do()
+							}
 						}
 					}
 

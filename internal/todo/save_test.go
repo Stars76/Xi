@@ -37,7 +37,8 @@ func TestEveryChangeIsSaved(t *testing.T) {
 		}
 		return t.Subtasks[r.IntN(len(t.Subtasks))].ID
 	}
-	var deleted []func()
+	weekdays := func() []int { return [][]int{nil, {1, 2, 3, 4, 5}, {3}, {1, 5}}[r.IntN(4)] }
+	var deleted, moved []func()
 	ops := map[string]func(){
 		"AddTask":    func() { svc.AddTask("写周报") },
 		"AddSubtask": func() { svc.AddSubtask(task(svc.ViewDay()).ID, "列提纲") },
@@ -75,10 +76,26 @@ func TestEveryChangeIsSaved(t *testing.T) {
 				deleted = deleted[:n-1]
 			}
 		},
+		"RescheduleTask": func() {
+			if undo, ok := svc.RescheduleTask(task(svc.ViewDay()).ID, day()); ok {
+				moved = append(moved, func() { undo() })
+			}
+		},
+		"undo of RescheduleTask": func() {
+			if n := len(moved); n > 0 {
+				moved[n-1]()
+				moved = moved[:n-1]
+			}
+		},
 		"SetViewDay": func() { svc.SetViewDay(day()) },
 		"ShiftView":  func() { svc.ShiftView(r.IntN(3) - 1) },
 		"GoToday":    svc.GoToday,
-		"AddDaily":   func() { svc.AddDaily("拉伸") },
+		"AddDaily":   func() { svc.AddDaily("拉伸", weekdays()...) },
+		"SetDailyWeekdays": func() {
+			if ds := svc.DailyConfig().Tasks; len(ds) > 0 {
+				svc.SetDailyWeekdays(ds[r.IntN(len(ds))].ID, weekdays(), "")
+			}
+		},
 		"RenameDaily": func() {
 			if ds := svc.DailyConfig().Tasks; len(ds) > 0 {
 				svc.RenameDaily(ds[r.IntN(len(ds))].ID, []string{"冥想", "喝水"}[r.IntN(2)])

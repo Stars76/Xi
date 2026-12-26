@@ -131,16 +131,29 @@ func (a *AlarmScheduler) dueLocked(now time.Time) []dueAlarm {
 		return day < yesterday || day > today // ahead of today once the clock is set back
 	})
 
+	days := a.store.Tasks().Days
+	var carried func(t store.Task, day string) bool // worked out when a task asks for it
+	staysBehind := func(t store.Task, day string) bool {
+		if t.DailyID == "" {
+			return false
+		}
+		if carried == nil {
+			var repeats store.DailyConfig
+			a.store.GetJSON(store.KeyDaily, &repeats)
+			carried = store.CarryOver(days, repeats.Tasks, today)
+		}
+		return !carried(t, day)
+	}
+
 	var due []dueAlarm
-	for bucketDay, bucket := range a.store.Tasks().Days {
+	for bucketDay, bucket := range days {
 		if bucket == nil || bucketDay > today {
 			continue
 		}
 		// Unfinished tasks of earlier days count for today: they move there once the new day begins.
-		// The daily ones stay behind.
 		old := bucketDay < today
 		for _, t := range bucket.Tasks {
-			if t.ID == "" || t.Alarm == "" || t.Done || (old && t.DailyID != "") {
+			if t.ID == "" || t.Alarm == "" || t.Done || (old && staysBehind(t, bucketDay)) {
 				continue
 			}
 			day := today

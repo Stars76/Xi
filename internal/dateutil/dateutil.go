@@ -97,6 +97,15 @@ func WeekdayLabel(key string) string {
 	return names[int(t.Weekday())]
 }
 
+// Weekday returns the day of the week of key, 1 for Monday to 7 for Sunday, or 0 when key is not valid.
+func Weekday(key string) int {
+	t, ok := ParseKey(key)
+	if !ok {
+		return 0
+	}
+	return (int(t.Weekday())+6)%7 + 1
+}
+
 // NormalizeAlarm validates and normalizes "8:05" / "08:05" -> "08:05".
 func NormalizeAlarm(s string) (string, bool) {
 	s = strings.TrimSpace(s)

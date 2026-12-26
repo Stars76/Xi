@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -71,9 +72,15 @@ type App struct {
 	editingSubKey  string // taskID/subID
 	editingSubVal  string
 	alarmTaskID    string
+	moveTaskID     string    // the task a new day is being chosen for
+	moveDate       time.Time // the day chosen in its calendar
 	alarmTimeVal   time.Time
 	alarmInputStr  string
 	todoScroll     ui.ScrollState
+	search         taskSearch
+	foundTaskID    string // the task search opened, marked since foundAt
+	foundAt        time.Time
+	foundScroll    bool      // bring it into view on the next frame
 	focusNewTask   bool      // Ctrl+N: focus the new-task input on the next frame
 	stageBindAll   bool      // Focus Clock: quick-bind strip expanded to every open task
 	bindPickOpen   bool      // Today page: "which task is this round for?" picker
@@ -82,8 +89,10 @@ type App struct {
 
 	// Settings view
 	newDailyDraft string
+	newDailyDays  repeatPick
 	editingDid    string
 	editingDVal   string
+	editingDDays  repeatPick
 	tplTab        int // 0=daily, 1=task, 2=weekly
 	tplDraft      [3]string
 	tplPreview    string
@@ -132,6 +141,7 @@ type App struct {
 	timerShowSetup   bool
 	timerShowSet     bool
 	timerCustomMin   string
+	planEdit         *timer.PlanPreset // the plan being edited in the setup overlay
 	timerDoneVisible bool
 	timerDoneEv      *timer.Event
 	timerDoneDetail  bool
@@ -149,6 +159,7 @@ type App struct {
 	mu              sync.Mutex
 	pendingToast    string
 	pendingUndo     func()
+	pendingAt       time.Time
 	sysDark         bool
 	hasSysDark      bool
 	cachedTotals    map[string]int
@@ -732,7 +743,7 @@ func (a *App) onTimerEvent(ev timer.Event) {
 			a.InvalidateAll()
 		})
 	case "plan-advance":
-		if a.Timer.Prefs().Sound {
+		if a.Timer.Prefs().Sound && !ev.Silent {
 			chime := "break"
 			if ev.PrevPhase == "focus" || (ev.PrevPhase == "" && ev.Phase != "focus") {
 				chime = "focus"
@@ -775,7 +786,7 @@ func (a *App) onTimerEvent(ev timer.Event) {
 		} else {
 			a.InvalidateAll()
 		}
-	case "abandoned":
+	case "abandoned", "break-skipped":
 		a.markTotalsDirty()
 		a.InvalidateAll()
 	case "day-rollover":
@@ -816,10 +827,13 @@ func (a *App) followBoundTask() {
 	}
 }
 
+// SetPendingToast shows msg in the main window: from any goroutine, and only if the window is there to
+// show it now. The floating window has its controls where a message would go.
 func (a *App) SetPendingToast(msg string, undo func()) {
 	a.mu.Lock()
 	a.pendingToast = msg
 	a.pendingUndo = undo
+	a.pendingAt = a.now()
 	a.mu.Unlock()
 	a.InvalidateAll()
 }
@@ -828,10 +842,11 @@ func (a *App) consumePendingToast(c *ui.Context) {
 	a.mu.Lock()
 	msg := a.pendingToast
 	undo := a.pendingUndo
+	late := a.now().Sub(a.pendingAt) > 10*time.Second
 	a.pendingToast = ""
 	a.pendingUndo = nil
 	a.mu.Unlock()
-	if msg == "" {
+	if msg == "" || late {
 		return
 	}
 	if undo != nil {
@@ -1114,11 +1129,25 @@ func (a *App) navigate(id string) {
 }
 
 // overlayOpen reports whether an in-page overlay or inline editor currently owns the keyboard,
-// in which case global shortcuts stay out of the way.
+// in which case global shortcuts stay out of the way. One left open on another page or day waits
+// there, and leaves them alone.
 func (a *App) overlayOpen() bool {
-	return a.importOpen || a.clearAskOpen || a.askingRound(false) || a.sceneModalOpen || a.timerShowSet || a.timerShowSetup ||
-		a.timerDoneVisible || a.tlFormOpen || a.editingTaskID != "" || a.editingSubKey != "" ||
-		a.subAddTaskID != "" || a.alarmTaskID != "" || a.editingDid != ""
+	if a.importOpen || a.clearAskOpen || a.askingRound(false) || a.search.open || a.timerDoneVisible {
+		return true
+	}
+	switch a.activeOverlay {
+	case "":
+		withStep, _, _ := strings.Cut(a.editingSubKey, "/")
+		open := []string{a.editingTaskID, withStep, a.subAddTaskID, a.alarmTaskID, a.moveTaskID}
+		return slices.ContainsFunc(a.Todo.Tasks(), func(t store.Task) bool { return slices.Contains(open, t.ID) })
+	case "focus":
+		return a.sceneModalOpen || a.timerShowSet || a.timerShowSetup
+	case "stats":
+		return a.tlFormOpen
+	case "settings":
+		return a.editingDid != ""
+	}
+	return false
 }
 
 // primaryTimerAction is the start / pause / resume toggle shared by buttons and the Space shortcut.
@@ -1133,6 +1162,32 @@ func (a *App) primaryTimerAction(snap timer.Snapshot, askTask bool) {
 	default:
 		a.Timer.Command("start")
 	}
+}
+
+// clockState says what the clock is doing: "专注中", "短休息", "已暂停".
+func clockState(t timer.TimerView) string {
+	switch {
+	case t.Paused && t.Phase != "focus":
+		return "休息暂停"
+	case t.Paused:
+		return "已暂停"
+	case t.Phase != "focus":
+		return t.PhaseLabel
+	case t.Running:
+		return "专注中"
+	}
+	return "待机中"
+}
+
+// breakExtra is how much longer a break gets at a time.
+const breakExtra = 5 * time.Minute
+
+// onBreak reports whether a break is in progress: it can be skipped, or made longer.
+func onBreak(t timer.TimerView) bool { return t.Phase != "focus" && !t.Idle }
+
+func (a *App) skipBreak() { a.Timer.Command("skipBreak") }
+func (a *App) extendBreak() {
+	a.Timer.Command("extendBreak", timer.CmdPayload{Sec: int(breakExtra.Seconds())})
 }
 
 func (a *App) hasOpenTaskToday() bool {

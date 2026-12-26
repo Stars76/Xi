@@ -106,10 +106,11 @@ type FocusState struct {
 	Days    map[string]*DayBucket `json:"days"`
 }
 
-// DailyTemplate is an entry in sisy-daily-config.
+// DailyTemplate is an entry in sisy-daily-config: a task that comes back, see repeat.go.
 type DailyTemplate struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	Weekdays []int  `json:"weekdays,omitempty"` // 1 (Monday) to 7 (Sunday); none for every day
 }
 
 // DailyConfig corresponds to sisy-daily-config.
@@ -128,6 +129,37 @@ type TaskRef struct {
 type PlanStep struct {
 	Phase string `json:"phase"`
 	Sec   int    `json:"sec"`
+}
+
+// PlanDef describes a multi-round plan: rounds of focus with short breaks between them and a long one
+// at the end. The times are in minutes.
+type PlanDef struct {
+	Key    string `json:"key"`
+	Name   string `json:"name"`
+	Rounds int    `json:"rounds"`
+	Focus  int    `json:"focus"`
+	Short  int    `json:"short"`
+	Long   int    `json:"long"` // 0 for none
+}
+
+// Limits of a plan. checkPlan drops a plan with a longer name, or more steps, from the saved timer.
+const (
+	MaxPlanName   = 12 // characters
+	MaxPlanRounds = 12
+	MaxPhaseMin   = 180
+)
+
+// Normalize brings d within the limits. It reports false when there is nothing to bring there.
+func (d PlanDef) Normalize() (PlanDef, bool) {
+	d.Name = strings.TrimSpace(d.Name)
+	if r := []rune(d.Name); len(r) > MaxPlanName {
+		d.Name = strings.TrimSpace(string(r[:MaxPlanName]))
+	}
+	d.Rounds = ClampInt(d.Rounds, 1, MaxPlanRounds)
+	d.Focus = ClampInt(d.Focus, 1, MaxPhaseMin)
+	d.Short = ClampInt(d.Short, 1, MaxPhaseMin)
+	d.Long = ClampInt(d.Long, 0, MaxPhaseMin)
+	return d, d.Name != "" && slices.Contains(PlanKeys, d.Key)
 }
 
 // PlanState holds an expanded pomodoro plan queue.
@@ -183,6 +215,7 @@ type TimerPrefs struct {
 	HighContrast *bool           `json:"highContrast,omitempty"`
 	ShowSeconds  *bool           `json:"showSeconds,omitempty"`
 	Phases       *PhaseDurations `json:"phases,omitempty"`
+	Plans        []PlanDef       `json:"plans,omitempty"` // the plans the user has changed
 }
 
 // HistoryEntry corresponds to one item in sisy-timer-history.
@@ -952,7 +985,11 @@ func validateDailyConfig(raw json.RawMessage, errs *[]string) *DailyConfig {
 		if id == "" {
 			id = RandID("d")
 		}
-		out.Tasks = append(out.Tasks, DailyTemplate{ID: id, Title: title})
+		var weekdays []int
+		if wRaw, ok := tm["weekdays"]; ok {
+			_ = json.Unmarshal(wRaw, &weekdays)
+		}
+		out.Tasks = append(out.Tasks, DailyTemplate{ID: id, Title: title, Weekdays: NormalizeWeekdays(weekdays)})
 	}
 	return out
 }
@@ -1088,6 +1125,17 @@ func validateTimerPrefs(raw json.RawMessage, errs, repaired *[]string) *TimerPre
 			*repaired = append(*repaired, KeyTimerPrefs+"：忽略未知阶段 "+strings.Join(extra, ","))
 		}
 		out.Phases = pd
+	}
+	if pRaw, exists := m["plans"]; exists && strings.TrimSpace(string(pRaw)) != "null" {
+		var plans []PlanDef
+		if json.Unmarshal(pRaw, &plans) != nil {
+			*repaired = append(*repaired, KeyTimerPrefs+"：plans 非法，已丢弃")
+		}
+		for _, d := range plans {
+			if d, ok := d.Normalize(); ok {
+				out.Plans = append(out.Plans, d)
+			}
+		}
 	}
 	return out
 }

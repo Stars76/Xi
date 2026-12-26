@@ -8,6 +8,7 @@ import (
 
 	"github.com/Stars76/Xi/internal/uiapp"
 	"github.com/egoist/mygo"
+	_ "github.com/egoist/mygo/locales/zh-Hans"
 )
 
 func parseArgs(args []string) (compact bool, startHidden bool, userDataDir string) {
@@ -69,6 +70,8 @@ func main() {
 
 	mygo.App.SetName(appDirName)
 	mygo.App.SetVersion(uiapp.AppVersion)
+	// The framework's own texts, such as the menu of a text field and the calendar, follow the app's.
+	mygo.App.SetLanguages("zh-Hans")
 
 	cfgDir, _ := os.UserConfigDir()
 	defaultDir, _ := mygo.App.Path(mygo.PathUserData)

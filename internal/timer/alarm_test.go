@@ -187,3 +187,21 @@ func TestAlarmsNotReplayed(t *testing.T) {
 	r.sleepUntil(at(15, 0))
 	r.want(t)
 }
+
+// An unfinished task of the week is on the list until the next one comes, and its alarm with it.
+func TestAlarmOfARepeatingTask(t *testing.T) {
+	at := func(day, h int) time.Time { return time.Date(2026, 9, day, h, 0, 0, 0, time.Local) }
+	r := newAlarmRig(t, at(9, 12)) // Wednesday
+	r.store.SetJSON(store.KeyDaily, store.DailyConfig{Tasks: []store.DailyTemplate{
+		{ID: "d1", Title: "站会纪要", Weekdays: []int{1, 3}}, {ID: "d2", Title: "打卡"},
+	}})
+	r.setTasks(map[string][]store.Task{"2026-09-09": {
+		{Title: "站会纪要", Alarm: "18:00", DailyID: "d1"}, {Title: "打卡", Alarm: "18:00", DailyID: "d2"},
+		{Title: "没有模板了", Alarm: "18:00", DailyID: "d3"},
+	}})
+	r.Tick()
+	r.sleepUntil(at(10, 18))
+	r.want(t, [2]string{"⏰ 闹钟：站会纪要", "到点了，该做「站会纪要」了"})
+	r.sleepUntil(at(14, 18)) // Monday has its own
+	r.want(t)
+}

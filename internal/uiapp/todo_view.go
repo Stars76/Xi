@@ -193,15 +193,9 @@ func (a *App) renderTodoWorkspace(c *ui.Context, snap timer.Snapshot, p Palette)
 								})
 							})
 
-							statusLine := fmt.Sprintf("待机中 · 今日专注 %d 分钟", snap.Stats.Minutes)
-							if t.Running {
-								if t.Task != nil && t.Task.Title != "" {
-									statusLine = fmt.Sprintf("专注中 · %s", t.Task.Title)
-								} else {
-									statusLine = fmt.Sprintf("%s中 · 今日专注 %d 分钟", t.PhaseLabel, snap.Stats.Minutes)
-								}
-							} else if t.Paused {
-								statusLine = fmt.Sprintf("已暂停 · 今日专注 %d 分钟", snap.Stats.Minutes)
+							statusLine := fmt.Sprintf("%s · 今日专注 %d 分钟", clockState(t), snap.Stats.Minutes)
+							if t.Running && t.Phase == "focus" && t.Task != nil && t.Task.Title != "" {
+								statusLine = "专注中 · " + t.Task.Title
 							}
 							ui.Text(c, statusLine).FontSize(13).TextColor(p.Ink3).SingleLine()
 						})
@@ -214,11 +208,14 @@ func (a *App) renderTodoWorkspace(c *ui.Context, snap timer.Snapshot, p Palette)
 
 							ui.Box(c).Width(2).Height(24).BorderWidth(0, 0, 0, 1).BorderColor(p.LineSoft)
 
-							ppLbl := "开始专注"
-							if t.Running {
-								ppLbl = "暂停"
-							} else if t.Paused {
-								ppLbl = "继续专注"
+							ppLbl, what := "暂停", "专注"
+							if t.Phase != "focus" {
+								what = "休息"
+							}
+							if t.Paused {
+								ppLbl = "继续" + what
+							} else if !t.Running {
+								ppLbl = "开始" + what
 							}
 							ppBtn := primaryBtn(c, ppLbl, 14.5, p)
 							ppBtn.Tooltip("空格")
@@ -545,6 +542,21 @@ func (a *App) renderTaskRow(c *ui.Context, idx int, task store.Task, isToday boo
 		row.Background(p.AccentSoft)
 	}
 
+	if a.foundTaskID == task.ID {
+		if time.Since(a.foundAt) < foundMark {
+			// Drawn, as a border would move the rows below.
+			row.Background(p.AccentSoft).Draw(func(pt *ui.Painter, r ui.Rect) {
+				pt.Stroke(r, p.Blue, 11, 1.5)
+			})
+		} else {
+			a.foundTaskID = ""
+		}
+		if a.foundScroll {
+			a.foundScroll = false
+			row.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter})
+		}
+	}
+
 	canSort := viewDay >= a.Todo.TodayKey()
 	if canSort {
 		if _, over := ui.DragOver[string](row); over {
@@ -555,7 +567,7 @@ func (a *App) renderTaskRow(c *ui.Context, idx int, task store.Task, isToday boo
 		}
 	}
 
-	showActs := hovered || isCurrentFocus || a.alarmTaskID == task.ID || a.subAddTaskID == task.ID || a.editingTaskID == task.ID
+	showActs := hovered || isCurrentFocus || a.alarmTaskID == task.ID || a.moveTaskID == task.ID || a.subAddTaskID == task.ID || a.editingTaskID == task.ID
 	canFocus := isToday && !task.Done
 
 	toggleSubAdd := func() {
@@ -602,6 +614,18 @@ func (a *App) renderTaskRow(c *ui.Context, idx int, task store.Task, isToday boo
 		}
 		if m.Item("设置闹钟").Chosen() {
 			toggleAlarm()
+		}
+		if !task.Done {
+			today := a.Todo.TodayKey()
+			if isToday && m.Item("推到明天").Chosen() {
+				a.rescheduleTask(c, task.ID, dateutil.ShiftDay(today, 1))
+			}
+			if !isToday && m.Item("移到今天").Chosen() {
+				a.rescheduleTask(c, task.ID, today)
+			}
+			if m.Item("改到其他日期…").Chosen() {
+				a.openReschedule(task.ID)
+			}
 		}
 		if m.Item("修改标题").Chosen() {
 			startEdit()
@@ -669,10 +693,8 @@ func (a *App) renderTaskRow(c *ui.Context, idx int, task store.Task, isToday boo
 
 			// Live focusing countdown badge directly on the active task ribbon!
 			if isCurrentFocus && a.editingTaskID != task.ID {
-				liveTag := "专注中 " + dateutil.FmtClock(snap.Timer.LeftSec)
-				if snap.Timer.Paused {
-					liveTag = "已暂停 " + dateutil.FmtClock(snap.Timer.LeftSec)
-				} else if snap.Timer.Idle {
+				liveTag := clockState(snap.Timer) + " " + dateutil.FmtClock(snap.Timer.LeftSec)
+				if snap.Timer.Idle {
 					liveTag = "已绑定专注"
 				}
 				livePill := ui.ButtonBase(c).Height(24).Padding(0, 9).Radius(999).
@@ -692,7 +714,7 @@ func (a *App) renderTaskRow(c *ui.Context, idx int, task store.Task, isToday boo
 						badgeChip(c, "顺延", p.RolledBg, p.RolledInk, ui.Transparent).Tooltip("顺延自 " + task.RolledFrom)
 					}
 					if task.DailyID != "" {
-						badgeChip(c, "每日", p.AccentSoft, p.BlueDeep, ui.Transparent)
+						a.renderRepeatBadge(c, task.DailyID, p)
 					}
 					if mins := totals[task.ID]; mins > 0 {
 						badgeChip(c, fmt.Sprintf("%d分", mins), p.CreditBg, p.Ink2, ui.Transparent)
@@ -763,6 +785,15 @@ func (a *App) renderTaskRow(c *ui.Context, idx int, task store.Task, isToday boo
 					alBtn := iconBtn(c, IconAlarm, "闹钟 "+task.Title, "设置闹钟", p).Size(28, 28)
 					if alBtn.Clicked() {
 						toggleAlarm()
+					}
+					if !task.Done {
+						mvBtn := iconBtn(c, IconCalendar, "改期 "+task.Title, "改到别的日子", p).Size(28, 28)
+						if mvBtn.Clicked() {
+							a.openReschedule(task.ID)
+						}
+						if a.moveTaskID == task.ID {
+							a.renderReschedule(c, mvBtn, task, p)
+						}
 					}
 					edBtn := iconBtn(c, IconEdit, "修改 "+task.Title, "修改标题", p).Size(28, 28)
 					if edBtn.Clicked() {

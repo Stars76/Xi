@@ -89,12 +89,16 @@ func (a *App) MainView(c *ui.Context) {
 			a.importOpen = false
 		case a.clearAskOpen:
 			a.clearAskOpen = false
+		case a.search.open:
+			a.search.open = false
 		case a.askingRound(false):
 			a.roundAsk.open = false
 		case a.sceneModalOpen:
 			a.sceneModalOpen = false
 		case a.timerShowSet:
 			a.timerShowSet = false
+		case a.planEdit != nil:
+			a.planEdit = nil
 		case a.timerShowSetup:
 			a.timerShowSetup = false
 			a.Timer.ClearAwaitPlan()
@@ -102,6 +106,8 @@ func (a *App) MainView(c *ui.Context) {
 			a.timerDoneVisible = false
 		case a.bindPickOpen:
 			a.bindPickOpen = false
+		case a.moveTaskID != "":
+			a.moveTaskID = ""
 		case a.alarmTaskID != "":
 			a.alarmTaskID = ""
 		case a.editingTaskID != "":
@@ -170,6 +176,9 @@ func (a *App) MainView(c *ui.Context) {
 
 			// Right timeline drawer toggle + live timer status chip (opens in-window Focus Stage or PiP!)
 			ui.Row(c).Gap(8).Padding(0, 10, 0, 0).AlignItems(ui.Center).Children(func() {
+				if iconBtn(c, IconSearch, "搜索任务", "搜索任务（Ctrl+F）", p).Clicked() {
+					a.openSearch()
+				}
 				tlBtn := iconBtn(c, IconTimeline, "切换今日时间轴侧栏", "展开 / 收起今日时间轴", p)
 				if a.tlDrawerOpen && drawerFits {
 					tlBtn.Background(p.AccentSoft).Border(1, p.AccentVeil)
@@ -278,6 +287,7 @@ func (a *App) MainView(c *ui.Context) {
 
 	a.renderImportModal(c, p)
 	a.renderClearAlert(c)
+	a.renderSearch(c, p)
 	a.renderRoundAsk(c, false)
 	// The Focus Clock page draws its own completion overlay; every other page gets it as a modal
 	// so a finished round is never silent while the user is on Today / Stats / Settings.
@@ -311,7 +321,7 @@ var navPages = []struct {
 }
 
 // handleGlobalShortcuts wires the keyboard-first paths: Ctrl+1..5 pages, Ctrl+N new task,
-// Space start / pause. Text inputs and focused buttons consume their own keys first.
+// Ctrl+F search, Space start / pause. Text inputs and focused buttons consume their own keys first.
 func (a *App) handleGlobalShortcuts(c *ui.Context, snap timer.Snapshot) {
 	if a.overlayOpen() {
 		return
@@ -325,6 +335,9 @@ func (a *App) handleGlobalShortcuts(c *ui.Context, snap timer.Snapshot) {
 		a.navigate("")
 		a.Todo.GoToday()
 		a.focusNewTask = true
+	}
+	if c.Shortcut(ui.Ctrl, ui.KeyF) {
+		a.openSearch()
 	}
 	if c.Shortcut(0, ui.KeySpace) && !c.ShortcutRepeated() {
 		a.primaryTimerAction(snap, a.activeOverlay == "")
@@ -583,9 +596,12 @@ func (a *App) renderShellTimerChip(c *ui.Context, snap timer.Snapshot, p Palette
 		if t.Phase == "short" {
 			label = "短休息"
 		}
-		if !t.Running && !t.Idle {
-			statusText = "休息已暂停 · " + totalText
-		} else {
+		switch {
+		case t.Running:
+			statusText = label + " · " + dateutil.FmtClock(t.LeftSec)
+		case t.Paused:
+			statusText = "休息已暂停 · " + dateutil.FmtClock(t.LeftSec)
+		default:
 			statusText = label + " · " + totalText
 		}
 	} else if t.Running {

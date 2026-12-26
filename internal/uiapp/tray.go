@@ -3,6 +3,7 @@ package uiapp
 import (
 	"fmt"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 
@@ -97,8 +98,8 @@ func trayMenuSignature(snap timer.Snapshot) string {
 		planKey = t.Plan.Key
 		planIdx = t.Plan.Index
 	}
-	return fmt.Sprintf("%s|%d|%v|%v|%v|%s|%s|%d",
-		t.Phase, t.TotalSec, t.Running, t.Paused, t.Idle, taskTitle, planKey, planIdx)
+	return fmt.Sprintf("%s|%d|%v|%v|%v|%s|%s|%d|%v",
+		t.Phase, t.TotalSec, t.Running, t.Paused, t.Idle, taskTitle, planKey, planIdx, snap.Phases)
 }
 
 func (tc *TrayController) Refresh(snap timer.Snapshot) {
@@ -152,13 +153,10 @@ func (tc *TrayController) Refresh(snap timer.Snapshot) {
 
 func trayTitle(snap timer.Snapshot) string {
 	t := snap.Timer
-	if t.Running {
-		return "专注中 " + dateutil.FmtClock(t.LeftSec)
+	if t.Idle {
+		return t.PhaseLabel + " · 待开始"
 	}
-	if t.Paused {
-		return "已暂停 " + dateutil.FmtClock(t.LeftSec)
-	}
-	return t.PhaseLabel + " · 待开始"
+	return clockState(t) + " " + dateutil.FmtClock(t.LeftSec)
 }
 
 // endRound runs a command that ends the current round, after asking when that loses something. The
@@ -197,7 +195,7 @@ func (tc *TrayController) buildMenu(snap timer.Snapshot) *mygo.Menu {
 		}
 		return "○ "
 	}
-	return mygo.NewMenu([]*mygo.MenuItem{
+	items := []*mygo.MenuItem{
 		{
 			Label:    fmt.Sprintf("%s（今日 %d 分钟 / %d 轮）", trayTitle(snap), snap.Stats.Minutes, snap.Stats.Rounds),
 			Disabled: true,
@@ -259,5 +257,13 @@ func (tc *TrayController) buildMenu(snap timer.Snapshot) *mygo.Menu {
 				mygo.App.Quit()
 			},
 		},
-	})
+	}
+	if onBreak(t) {
+		const afterToggle = 3
+		items = slices.Insert(items, afterToggle,
+			&mygo.MenuItem{Label: "⏭ 跳过休息", Click: func(*mygo.MenuItem, *mygo.Window) { tc.app.skipBreak() }},
+			&mygo.MenuItem{Label: "＋ 延长 5 分钟", Click: func(*mygo.MenuItem, *mygo.Window) { tc.app.extendBreak() }},
+		)
+	}
+	return mygo.NewMenu(items)
 }
