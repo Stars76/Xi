@@ -17,10 +17,7 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 	prefs := snap.Prefs
 
 	if t.AwaitPlan && !a.timerShowSetup {
-		a.timerShowSetup = true
-	}
-	if !a.timerShowSetup {
-		a.planEdit = nil
+		a.openClockDialog(&a.timerShowSetup, false)
 	}
 
 	remainRatio := 1.0
@@ -52,8 +49,8 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 	// One flat paper colour behind the sea: the water is made of glyphs alone.
 	root := ui.Box(c).Fill().Background(p.Paper).Clip()
 	px, py, pIn := root.PointerPosition()
-	if root.Clicked() && !a.timerShowSetup && !a.timerShowSet && !a.sceneModalOpen && !a.timerDoneVisible {
-		a.handleOceanClick(px, py)
+	if root.Clicked() {
+		a.handleOceanClick(root, px, py, false)
 	}
 	root.Children(func() {
 		seaBox := ui.Box(c).Absolute().Top(0).Right(0).Bottom(0).Left(0).ZIndex(0).PassThrough()
@@ -65,12 +62,12 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 			Paused:       t.Paused,
 			Idle:         t.Idle,
 			Motion:       prefs.Motion,
-			HighContrast: prefs.HighContrast,
+			HighContrast: a.highContrast(c),
 			Dark:         p.Dark,
 			ReduceMotion: c.Preferences().ReduceMotion,
 			PointerX:     px,
 			PointerY:     py,
-			PointerIn:    pIn && !a.timerShowSetup && !a.timerShowSet && !a.timerDoneVisible && !a.sceneModalOpen,
+			PointerIn:    pIn,
 			Weather:      effWeather,
 			TimeLighting: sc.TimeLighting,
 			EncountersOn: sc.EncountersOn,
@@ -79,6 +76,7 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 			Now:          a.liveNow(),
 			OnEncounter:  a.recordNaturalEncounter,
 			MaxFPS:       frameCap(c, restFPS),
+			Sky:          PagePadTop + 36,
 			Dry:          dryPlace{Box: func() ui.Rect { return dry.LayoutBounds() }, Radius: 44, Reach: 68},
 		})
 
@@ -89,12 +87,7 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 				pageTitle(c, "专注", "钟", p)
 
 				// Status pill
-				dotCol := p.IdleDot
-				if t.Running || t.Phase != "focus" {
-					dotCol = p.Run
-				} else if t.Paused {
-					dotCol = p.Warn
-				}
+				dotCol, _, _, _ := clockLook(t, p)
 				ui.Row(c).Height(26).Padding(0, 10).Radius(999).Background(p.TimerChipBg).Border(1, p.BorderSubtle).
 					Gap(6).AlignItems(ui.Center).Children(func() {
 					statusDot(c, 6, dotCol, t.Running, prefs.Motion)
@@ -104,31 +97,25 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 				ui.Spacer(c)
 
 				// Ocean Scene & Encounter Atlas trigger
-				sceneBadge := WeatherDisplayBadge(sc.WeatherMode, sc.LiveWeather, sc.LiveTempC)
-				sceneBtn := stageToolBtn(c, IconScene, sceneBadge, "海域场景", "天气、天色与海洋图鉴", a.sceneModalOpen, p)
+				sceneBtn := stageToolBtn(c, IconScene, sceneBadge(sc, a.now()), "海域场景", "天气、天色与海洋图鉴", a.sceneModalOpen, p)
 				if sceneBtn.Clicked() {
-					a.sceneModalOpen = !a.sceneModalOpen
-					a.timerShowSetup = false
-					a.timerShowSet = false
+					a.sceneModalOpen = true
 				}
 
 				// Pop-out windows: the single home for PiP and the floating pill
 				pipBtn := stageToolBtn(c, IconPiP, "画中画", "弹出画中画", "弹出置顶的小窗，与这里共享同一片海", false, p)
 				if pipBtn.Clicked() {
-					a.SetTimerMiniPill(false)
-					a.OpenTimerWindow()
+					a.showFloating(false)
 				}
 
-				pillBtn := stageToolBtn(c, IconCompact, "灵动条", "弹出灵动条", "弹出 264×50 的悬浮计时条", false, p)
+				pillBtn := stageToolBtn(c, IconCompact, "灵动条", "弹出灵动条", "弹出置顶的细条，只留时间和按钮", false, p)
 				if pillBtn.Clicked() {
-					a.OpenTimerWindow()
-					a.SetTimerMiniPill(true)
+					a.showFloating(true)
 				}
 
 				setBtn := timerBarBtn(c, IconSettings, "专注钟设置", "专注钟设置", a.timerShowSet, false, p)
 				if setBtn.Clicked() {
-					a.timerShowSet = !a.timerShowSet
-					a.timerShowSetup = false
+					a.openClockDialog(&a.timerShowSet, false)
 				}
 			})
 
@@ -136,7 +123,7 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 			ui.Column(c).Grow(1).FillWidth().Center().Gap(16).Children(func() {
 				timeStr := dateutil.FmtDuration(t.LeftSec, prefs.ShowSeconds)
 				numWrap := ui.Column(c).Center().Gap(6).Padding(14, 30)
-				if prefs.HighContrast {
+				if a.highContrast(c) {
 					numWrap.Radius(20).Background(p.TimerHCBack).Border(1, p.Line)
 				} else {
 					dry = numWrap
@@ -144,7 +131,7 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 				}
 				numWrap.Children(func() {
 					weight := 600
-					if prefs.HighContrast {
+					if a.highContrast(c) {
 						weight = 800
 					}
 					rollDigits(c, ui.Text(c, timeStr).Font(FontNum).FontSize(92).FontWeight(weight).
@@ -181,14 +168,11 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 						ui.Text(c, setupText).FontSize(14).FontWeight(600).TextColor(p.Ink).SingleLine()
 					})
 					if planBtn.Clicked() {
-						a.timerShowSetup = !a.timerShowSetup
-						a.timerShowSet = false
+						a.openClockDialog(&a.timerShowSetup, false)
 					}
 
 					mainBtn := primaryBtn(c, primaryLabel, 14.5, p).Height(40).Padding(0, 24).Radius(11).Tooltip("空格")
 					if mainBtn.Clicked() {
-						a.timerShowSetup = false
-						a.timerShowSet = false
 						if t.Running {
 							a.Timer.Command("pause")
 						} else {
@@ -196,11 +180,14 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 						}
 					}
 
-					if onBreak(t) {
+					if t.Phase != "focus" {
 						for _, act := range []struct {
 							text string
 							do   func()
 						}{{"延长 5 分钟", a.extendBreak}, {"跳过休息", a.skipBreak}} {
+							if t.Idle && act.text != "跳过休息" {
+								continue // a break that has not begun gets no longer
+							}
 							b := ui.ButtonBase(c.Key(act.text)).Height(40).Padding(0, 15).Radius(11).
 								Background(p.TimerChipBg).Border(1, p.Line).Transition(colorFadeFast).Label(act.text)
 							if b.Hovered() {
@@ -237,7 +224,9 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 			})
 
 			// Bottom unified Task Context Card (live subtasks checklist OR 1-click task binder!)
-			ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
+			bottom := ui.Row(c.Key("stage-bottom")).FillWidth().Justify(ui.Center)
+			a.keepClear(c, bottom)
+			bottom.Children(func() {
 				if boundTask != nil {
 					a.renderStageBoundTaskCard(c, boundTaskDay, *boundTask, p)
 				} else {
@@ -245,21 +234,10 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 				}
 			})
 		})
-
-		// Layer 10: Shared overlays inside Focus Clock (centered modal cards with frosted backdrop)
-		if a.timerShowSetup {
-			a.renderTimerSetupOverlay(c, snap, p, true)
-		}
-		if a.timerShowSet {
-			a.renderTimerSettingsOverlay(c, snap, p, true)
-		}
-		if a.sceneModalOpen {
-			a.renderSeaSceneModal(c, p)
-		}
-		if a.timerDoneVisible && a.timerDoneEv != nil {
-			a.renderTimerDoneOverlay(c, p, false)
-		}
 	})
+	a.renderTimerSetup(c, snap, p, false)
+	a.renderTimerSettings(c, snap, p, false)
+	a.renderSeaSceneModal(c, p)
 }
 
 // stageToolBtn is the one icon+label button style used across the Focus Clock toolbar.
@@ -315,7 +293,7 @@ func (a *App) renderStageBoundTaskCard(c *ui.Context, taskDay string, task store
 				badgeChip(c, fmt.Sprintf("%d/%d 步骤", subDone, len(task.Subtasks)), p.AccentSoft, p.BlueDeep, ui.Transparent)
 			}
 			unbind := ui.ButtonBase(c).Padding(4, 9).Radius(7).Background(p.Surface).Border(1, p.LineSoft).
-				Transition(colorFadeFast).Label("换一个任务")
+				Transition(colorFadeFast).Label("解绑任务").Tooltip("这一轮不再记在它名下")
 			if unbind.Hovered() {
 				unbind.Border(1, p.Blue)
 			}
@@ -348,61 +326,81 @@ func (a *App) renderStageBoundTaskCard(c *ui.Context, taskDay string, task store
 	})
 }
 
+// renderStageQuickBindStrip offers the open tasks of today to focus on. It shows the first three, which keep it
+// to a line, and all of them on demand, to scroll through so that the clock and its button stay in view.
 func (a *App) renderStageQuickBindStrip(c *ui.Context, p Palette) {
+	const few = 3
 	today := a.Todo.TodayKey()
-	var openTasks []store.Task
-	for _, tk := range a.Todo.TasksForDay(today) {
-		if !tk.Done {
-			openTasks = append(openTasks, tk)
+	var open []store.Task
+	for _, t := range a.Todo.TasksForDay(today) {
+		if !t.Done {
+			open = append(open, t)
 		}
 	}
-	if len(openTasks) == 0 {
+	if len(open) == 0 {
 		return
 	}
-	// Three tasks keep the strip to one line; the rest are one click away instead of unreachable.
-	const collapsedCount = 3
-	hidden := 0
-	if !a.stageBindAll && len(openTasks) > collapsedCount {
-		hidden = len(openTasks) - collapsedCount
-		openTasks = openTasks[:collapsedCount]
+	more := len(open) - few
+	if !a.stageBindAll && more > 0 {
+		open = open[:few]
 	}
-	ui.Row(c).FillWidth().MaxWidth(620).Padding(10, 14).Radius(13).
-		Background(p.Paper).Border(1, p.Line).Shadow(0, 6, 18, 0, p.CardShadow).
-		Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-		ui.Text(c, "绑定今日任务").FontSize(12).FontWeight(700).TextColor(p.Ink3).SingleLine()
-		for _, tk := range openTasks {
-			tCopy := tk
-			pill := ui.ButtonBase(c.Key("qbind-"+tk.ID)).Height(28).Padding(0, 11).Radius(999).
-				Background(p.Surface).Border(1, p.Line).Transition(colorFadeFast).
-				Label("绑定 " + tk.Title)
-			if pill.Hovered() {
-				pill.Background(p.AccentSoft).Border(1, p.Blue)
-			}
-			pill.Children(func() {
-				ui.Text(c, tk.Title).FontSize(12).FontWeight(600).TextColor(p.Ink).MaxWidth(150).SingleLine()
+	pill := func(key, label string) ui.Element {
+		b := ui.ButtonBase(c.Key("qbind-"+key)).Height(28).Padding(0, 11).Radius(999).
+			Background(p.Surface).Border(1, p.Line).Transition(colorFadeFast).Label(label)
+		if b.Hovered() {
+			b.Background(p.AccentSoft).Border(1, p.Blue)
+		}
+		return b
+	}
+	pills := func() {
+		for _, t := range open {
+			b := pill(t.ID, "绑定 "+t.Title)
+			b.Children(func() {
+				ui.Text(c, t.Title).FontSize(12).FontWeight(600).TextColor(p.Ink).MaxWidth(150).SingleLine()
 			})
-			if pill.Clicked() {
+			if b.Clicked() {
 				a.stageBindAll = false
-				a.Timer.StartTask(tCopy.ID, a.Todo.TodayKey(), false)
+				a.focusOn(c, t.ID, today, func() {})
 			}
 		}
-		if hidden > 0 || a.stageBindAll {
-			moreText := fmt.Sprintf("其余 %d 项", hidden)
-			if a.stageBindAll {
-				moreText = "收起"
-			}
-			more := ui.ButtonBase(c.Key("qbind-more")).Height(28).Padding(0, 11).Radius(999).
-				Background(p.AccentSoft).Border(1, p.AccentVeil).Transition(colorFadeFast).
-				Label("展开全部今日任务")
-			if more.Hovered() {
-				more.Border(1, p.Blue)
-			}
-			more.Children(func() {
-				ui.Text(c, moreText).FontSize(12).FontWeight(700).TextColor(p.BlueDeep).SingleLine()
+	}
+	toggle := func() {
+		if more <= 0 {
+			return
+		}
+		text, label := fmt.Sprintf("其余 %d 项", more), "展开全部今日任务"
+		if a.stageBindAll {
+			text, label = "收起", "收起今日任务"
+		}
+		b := pill("more", label).Background(p.AccentSoft).Border(1, p.AccentVeil).Expanded(a.stageBindAll)
+		b.Children(func() {
+			ui.Text(c, text).FontSize(12).FontWeight(700).TextColor(p.BlueDeep).SingleLine()
+		})
+		if b.Clicked() {
+			a.stageBindAll = !a.stageBindAll
+		}
+	}
+	strip := ui.Column(c.Key("quick-bind")).FillWidth().MaxWidth(620).Padding(10, 14).Radius(13).
+		Background(p.Paper).Border(1, p.Line).Shadow(0, 6, 18, 0, p.CardShadow).Gap(8)
+	title := func() {
+		ui.Text(c, "绑定今日任务").FontSize(12).FontWeight(700).TextColor(p.Ink3).SingleLine().Shrink(0)
+	}
+	strip.Children(func() {
+		if !a.stageBindAll || more <= 0 {
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+				title()
+				pills()
+				toggle()
 			})
-			if more.Clicked() {
-				a.stageBindAll = !a.stageBindAll
-			}
+			return
 		}
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			title()
+			ui.Spacer(c)
+			toggle()
+		})
+		ui.Scroll(c.Key("quick-bind-all")).MaxHeight(66).Children(func() {
+			ui.Row(c).FillWidth().Padding(0, 10, 0, 0).Gap(8).AlignItems(ui.Center).Wrap().Children(pills)
+		})
 	})
 }

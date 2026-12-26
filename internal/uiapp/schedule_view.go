@@ -116,7 +116,7 @@ func (a *App) renderRepeatPicker(c *ui.Context, r *repeatPick, p Palette) {
 
 // rescheduleTask moves a task of the day in view to another day.
 func (a *App) rescheduleTask(c *ui.Context, id, day string) {
-	from, today := a.Todo.ViewDay(), a.Todo.TodayKey()
+	from, today, next := a.Todo.ViewDay(), a.Todo.TodayKey(), a.neighbour(id)
 	undo, ok := a.Todo.RescheduleTask(id, day)
 	if !ok {
 		a.moveDate, _ = dateutil.ParseKey(from)
@@ -126,6 +126,9 @@ func (a *App) rescheduleTask(c *ui.Context, id, day string) {
 	a.moveTaskID = ""
 	a.Timer.MoveTask(id, day)
 	a.markStatsDirty()
+	if a.moveByKey {
+		a.goToTask(next)
+	}
 	msg := "已改到 " + dayName(day, a.now()) + " " + dateutil.WeekdayLabel(day)
 	switch day {
 	case today:
@@ -133,7 +136,7 @@ func (a *App) rescheduleTask(c *ui.Context, id, day string) {
 	case dateutil.ShiftDay(today, 1):
 		msg = "已推到明天"
 	}
-	c.ToastAction(msg, "撤销", func() {
+	a.undoable(c, msg, func() {
 		if undo() {
 			a.Timer.MoveTask(id, from)
 			a.markStatsDirty()
@@ -154,7 +157,7 @@ func dayName(day string, now time.Time) string {
 
 // openReschedule asks for a new day for the task, below its line.
 func (a *App) openReschedule(id string) {
-	a.moveTaskID = id
+	a.moveTaskID, a.moveByKey = id, a.keyTaskID == id
 	a.moveDate, _ = dateutil.ParseKey(a.Todo.ViewDay())
 }
 

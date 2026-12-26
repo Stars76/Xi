@@ -77,7 +77,6 @@ func (a *App) openNewTask() {
 }
 
 func (a *App) startNewTask() {
-	a.Todo.GoToday()
 	a.navigate("")
 	a.focusNewTask = true
 	a.InvalidateAll()

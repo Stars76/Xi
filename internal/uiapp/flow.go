@@ -263,7 +263,7 @@ type SeaView struct {
 	HighContrast bool
 	Dark         bool
 	ReduceMotion bool
-	PointerX     float32
+	PointerX     float32 // in the box, from its top left corner
 	PointerY     float32
 	PointerIn    bool
 
@@ -278,7 +278,17 @@ type SeaView struct {
 
 	MaxFPS float32 // the most frames a second to paint, 0 = as many as the motion needs
 	Shore  float32 // how much of a tide ribbon's left end stays dry, for a text there
+	Sky    float32 // how much of the sea's top stays free of water, for the title bar there
 	Dry    dryPlace
+	Pip    bool // this is the sea of the floating window
+}
+
+// seaLevel is how high the water stands with so much of the time left, 1 being all of it. It falls to
+// nothing with the time, and stays below the top, where the title and the buttons are.
+func seaLevel(remain float64) float64 {
+	const even, full = 0.6, 0.8 // up to even the water stands as high as the time left
+	remain = math.Max(0, math.Min(1, remain))
+	return math.Min(remain, even+(remain-even)*(full-even)/(1-even))
 }
 
 // dryPlace is where the water stays away from, as around the countdown: it fades out towards
@@ -318,11 +328,7 @@ func (s *SeaState) Draw(c *ui.Context, box ui.Element, v SeaView) {
 		if w <= 1 || h <= 1 {
 			return
 		}
-		remain := math.Max(0, math.Min(1, v.RemainRatio))
-		// In idle state, leave gentle upper-sky breathing room instead of filling 100% to the top edge.
-		if v.Idle && !v.Running && !v.Paused && remain > 0.78 {
-			remain = 0.78
-		}
+		remain := seaLevel(v.RemainRatio)
 
 		now := v.Now
 		if now.IsZero() {
@@ -435,8 +441,8 @@ func (s *SeaState) Draw(c *ui.Context, box ui.Element, v SeaView) {
 		if v.Running && v.RemainSec > 0 && v.RemainSec <= 60 {
 			hurryBoost = 0.08
 		}
-		pxLocal := float64(v.PointerX - r.X)
-		pyLocal := float64(v.PointerY - r.Y)
+		pxLocal := float64(v.PointerX)
+		pyLocal := float64(v.PointerY)
 		fog := v.Weather == "fog"
 		// The hour is told by light on the water: a path of lit glyphs under the sun or moon,
 		// and a slightly deeper sea at night.
@@ -499,6 +505,9 @@ func (s *SeaState) Draw(c *ui.Context, box ui.Element, v SeaView) {
 					H = 1
 				}
 				left := water(x, y)
+				if v.Sky > 0 {
+					left *= smoothstep01((y - float64(v.Sky)) / 48)
+				}
 				if left < 0.03 {
 					continue
 				}
@@ -677,7 +686,7 @@ func (s *SeaState) DrawTideRibbon(c *ui.Context, box ui.Element, v SeaView) {
 		const cellX = 11.0
 		rowH := h / rows
 		cols := int(math.Ceil(w/cellX)) + 1
-		pxLocal := float64(v.PointerX - r.X)
+		pxLocal := float64(v.PointerX)
 
 		for row := 0; row < rows; row++ {
 			vv := (float64(row) + 0.5) / rows

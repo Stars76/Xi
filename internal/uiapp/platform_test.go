@@ -304,13 +304,7 @@ func TestWeatherByItself(t *testing.T) {
 		}
 		time.Sleep(30 * time.Millisecond)
 	}
-	toast := func() string {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		msg := a.pendingToast
-		a.pendingToast = ""
-		return msg
-	}
+	toast := func() string { return takeMessage(a) }
 
 	sync(true, func() {})
 	if sc := a.seaSceneSnapshot(); sc.LiveWeather != "snow" || toast() != "" {

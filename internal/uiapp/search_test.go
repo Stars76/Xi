@@ -158,12 +158,15 @@ func TestSearchOpensTheTask(t *testing.T) {
 	}
 }
 
-// An editor left open in the list is out of the way on another page.
+// A title being typed is saved as the user turns to another page, and its editor doesn't get in the way there.
 func TestShortcutsWithAnEditorLeftOpen(t *testing.T) {
 	c := &shotClock{wall: time.Date(2026, 9, 9, 10, 0, 0, 0, time.Local)}
 	a := newClockApp(t, t.TempDir(), c)
-	a.editingTaskID = a.Todo.AddTask("写方案").ID
+	a.startTitle(*a.Todo.AddTask("写方案"))
 	tt := ui.NewTester(a.MainView, 1060, 780)
+	tt.Frame()
+	tt.Key(0, ui.KeyEnd)
+	tt.Type("初稿")
 	if tt.Key(ui.Ctrl, ui.KeyF); a.search.open {
 		t.Fatal("the search opened over an editor")
 	}
@@ -173,7 +176,10 @@ func TestShortcutsWithAnEditorLeftOpen(t *testing.T) {
 		t.Fatal("Ctrl+F does nothing on the calendar while a title is being edited in the list")
 	}
 	tt.Key(0, ui.KeyEscape)
-	if a.search.open || a.editingTaskID == "" {
-		t.Fatalf("Escape: search open %v, editing %q", a.search.open, a.editingTaskID)
+	if a.search.open || a.activeOverlay != "calendar" {
+		t.Fatalf("Escape: search open %v, page %q", a.search.open, a.activeOverlay)
+	}
+	if got := taskTitles(a.Todo.Tasks()); got != "写方案初稿" || a.editingTaskID != "" {
+		t.Fatalf("the tasks are %q, editing %q", got, a.editingTaskID)
 	}
 }

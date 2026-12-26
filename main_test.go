@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestResolveUserDataDir(t *testing.T) {
@@ -21,38 +22,59 @@ func TestResolveUserDataDir(t *testing.T) {
 		t.Fatalf("override got %q, want %q", got, override)
 	}
 
-	// Legacy store present without new store: falls back to legacy Sisyphus dir.
-	legacyDir := filepath.Join(cfg, "Sisyphus")
-	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
-		t.Fatal(err)
+	// Data of the app's earlier names is copied over, that of 526Hz before that of Sisyphus.
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.WriteFile(filepath.Join(legacyDir, "sisy-store.json"), []byte("{}"), 0o644); err != nil {
-		t.Fatal(err)
+	read := func(path string) string {
+		raw, _ := os.ReadFile(path)
+		return string(raw)
 	}
-	if got := resolveUserDataDir("", cfg, defaultDir); got != legacyDir {
-		t.Fatalf("legacy fallback got %q, want %q", got, legacyDir)
+	const file = "sisy-store.json"
+	const backup = "backups/sisy-store-20260909.json"
+	write(filepath.Join(cfg, "Sisyphus", file), "oldest")
+	write(filepath.Join(cfg, "526Hz", file), "old")
+	write(filepath.Join(cfg, "526Hz", backup), "backup")
+	long := time.Date(2026, 9, 9, 8, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(filepath.Join(cfg, "526Hz", backup), long, long); err != nil {
+		t.Fatal(err)
 	}
 
-	// A store under the previous name (526Hz) is newer than Sisyphus and wins over it.
-	prevDir := filepath.Join(cfg, "526Hz")
-	if err := os.MkdirAll(prevDir, 0o755); err != nil {
-		t.Fatal(err)
+	// While that doesn't work the app goes on with the old folder: here a file is where backups go.
+	write(filepath.Join(defaultDir, "backups"), "")
+	if got := resolveUserDataDir("", cfg, defaultDir); got != filepath.Join(cfg, "526Hz") {
+		t.Fatalf("without room for a copy got %q", got)
 	}
-	if err := os.WriteFile(filepath.Join(prevDir, "sisy-store.json"), []byte("{}"), 0o644); err != nil {
-		t.Fatal(err)
+	if read(filepath.Join(defaultDir, file)) != "" {
+		t.Fatal("half a copy passes for the data")
 	}
-	if got := resolveUserDataDir("", cfg, defaultDir); got != prevDir {
-		t.Fatalf("526Hz fallback got %q, want %q", got, prevDir)
+	if err := os.Remove(filepath.Join(defaultDir, "backups")); err != nil {
+		t.Fatal(err)
 	}
 
-	// Once a store exists under the current name, that directory is used.
-	if err := os.MkdirAll(defaultDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(defaultDir, "sisy-store.json"), []byte("{}"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	if got := resolveUserDataDir("", cfg, defaultDir); got != defaultDir {
-		t.Fatalf("new store preferred got %q, want %q", got, defaultDir)
+		t.Fatalf("with data of 526Hz got %q, want %q", got, defaultDir)
+	}
+	if read(filepath.Join(defaultDir, file)) != "old" || read(filepath.Join(defaultDir, backup)) != "backup" {
+		t.Fatal("not everything was copied")
+	}
+	if st, err := os.Stat(filepath.Join(defaultDir, backup)); err != nil || !st.ModTime().Equal(long) {
+		t.Fatalf("the backup is from %v now", st.ModTime())
+	}
+	if read(filepath.Join(cfg, "526Hz", file)) != "old" {
+		t.Fatal("the old data is gone")
+	}
+
+	// From then on each has its own.
+	write(filepath.Join(defaultDir, file), "new")
+	write(filepath.Join(cfg, "526Hz", file), "later")
+	if got := resolveUserDataDir("", cfg, defaultDir); got != defaultDir || read(filepath.Join(got, file)) != "new" {
+		t.Fatalf("the second start got %q with %q", got, read(filepath.Join(got, file)))
 	}
 }

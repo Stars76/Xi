@@ -114,12 +114,17 @@ func (a *App) openSearch() {
 // showTask opens the list on a task, whichever day it is on, and marks it for a moment.
 func (a *App) showTask(day string, t store.Task) {
 	a.navigate("")
-	a.Todo.SetViewDay(day)
+	a.goDay(day)
 	if t.Done {
 		a.onlyOpen, a.doneGroupOpen = false, true
 	}
 	delete(a.collapsed, t.ID)
-	a.foundTaskID, a.foundAt, a.foundScroll = t.ID, time.Now(), true
+	a.markFound(t.ID)
+}
+
+// markFound brings a task of the list in view into sight, and marks it for a moment.
+func (a *App) markFound(id string) {
+	a.foundTaskID, a.foundAt, a.foundScroll = id, time.Now(), true
 	time.AfterFunc(foundMark+50*time.Millisecond, a.InvalidateAll)
 }
 
@@ -131,13 +136,13 @@ func (a *App) renderSearch(c *ui.Context, p Palette) {
 	}
 	_, winH := c.Size()
 	var chosen *searchHit
-	ui.DialogBase(c, &s.open, func(back, panel ui.Element) {
+	ui.DialogBase(c.Key("search"), &s.open, func(back, panel ui.Element) {
 		back.Background(p.ModalBackdrop).Justify(ui.Start).Padding(64, 20, 20, 20)
 		panel.Width(560).MaxWidthPercent(100).MaxHeight(min(520, winH-84)).Radius(14).Clip().Background(p.Paper).
 			Border(1, p.Line).Shadow(0, 16, 40, 0, p.ElevatedShadow).Label("搜索任务")
 		ui.Row(c).FillWidth().Height(52).Shrink(0).Padding(0, 16).Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, IconSearch).Size(16, 16).TextColor(p.BlueDeep)
-			in := ui.TextInputBase(c.Key("search-in"), &s.query).Grow(1).MinWidth(0).FontSize(16).AutoFocus().
+			in := ui.TextInputBase(c.Key("search-in"), &s.query).Grow(1).MinWidth(0).FontSize(16).
 				Placeholder("搜索所有日子的任务和步骤").Label("搜索任务").Search()
 			if s.query != s.done {
 				s.hits, s.more = findTasks(a.Todo.Days(), s.query, searchLimit)

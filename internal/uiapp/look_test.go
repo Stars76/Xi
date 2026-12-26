@@ -39,13 +39,22 @@ func on(c, back ui.Color) ui.Color {
 
 func TestTextIsLegible(t *testing.T) {
 	white := ui.Hex("#FFFFFF")
-	for name, p := range map[string]Palette{"light": LightPalette, "dark": DarkPalette} {
-		check := func(what string, text, back ui.Color) {
+	for name, l := range map[string]look{"light": looks[0][0], "dark": looks[1][0], "strong light": looks[0][1], "strong dark": looks[1][1]} {
+		p, th := l.palette, l.theme
+		atLeast := func(want float64, what string, text, back ui.Color) {
 			t.Helper()
 			back = on(back, p.Paper)
-			if got := contrast(on(text, back), back); got < 4.5 {
+			if got := contrast(on(text, back), back); got < want {
 				t.Errorf("%s: %s has a contrast of %.2f", name, what, got)
 			}
+		}
+		enough := 4.5
+		if strings.HasPrefix(name, "strong") {
+			enough = 7
+		}
+		check := func(what string, text, back ui.Color) {
+			t.Helper()
+			atLeast(enough, what, text, back)
 		}
 		backs := map[string]ui.Color{"paper": p.Paper, "surface": p.Surface, "surface 2": p.Surface2, "accent": p.AccentSoft,
 			"timeline": p.TlBg, "chart": p.ChartBgB, "dock": p.TimerDockBg, "chip": p.TimerChipBg}
@@ -54,13 +63,21 @@ func TestTextIsLegible(t *testing.T) {
 				check(what+" on "+on, ink, back)
 			}
 		}
+		// What is no text still has to be seen: the box to check, and the ring around what has the keyboard.
+		for on, back := range map[string]ui.Color{"paper": p.Paper, "surface": p.Surface, "a line in use": p.AccentSoft} {
+			atLeast(3, "an empty check box on "+on, p.CheckBorder, back)
+			atLeast(3, "the focus ring on "+on, th.Focus, back)
+			if enough > 4.5 {
+				atLeast(3, "a line on "+on, p.Line, back)
+				atLeast(3, "a border on "+on, p.BorderMid, back)
+			}
+		}
 		check("the badge of what is done", p.DoneBadgeInk, p.DoneBadgeBg)
 		check("a carried-over task", p.RolledInk, p.RolledBg)
 		check("a warning", p.WarnInk, p.WarnBg)
 		check("a running round", p.Success, p.SuccessSoft)
 		check("a destructive action", p.Danger, p.DangerSoft)
 		check("a badge in grey", p.Ink2, p.CreditBg)
-		th, _ := BuildUITheme(p.Dark)
 		for what, fill := range map[string]ui.Color{"the top of a button": p.BtnA, "the bottom of a button": p.BtnB,
 			"the top of a hovered button": p.BtnHotA, "the bottom of a hovered button": p.BtnHotB,
 			"the accent": th.Accent, "the hovered accent": th.AccentHover, "the pressed accent": th.AccentPressed} {
@@ -84,7 +101,7 @@ func lookAppAt(t *testing.T, c *shotClock, theme, page string) (*App, Palette) {
 	seedShotData(a, c.wall)
 	a.Timer.SetPrefs(timer.PrefsPatch{Theme: &theme})
 	a.navigate(page)
-	_, p := BuildUITheme(theme == "dark")
+	_, p := BuildUITheme(theme == "dark", false)
 	return a, p
 }
 
@@ -162,7 +179,7 @@ func TestWhaleNextToTheTime(t *testing.T) {
 			}
 		}
 
-		digits, whale, p, see := look(9)
+		digits, whale, p, see := look(8)
 		row := whale.H / float32(len(artWhale))
 		bottom := whale.Y + 7*row // the rest is under water
 		if gap := digits.Y - bottom; gap < 0 || gap > 30 {
@@ -264,7 +281,7 @@ func TestOneButtonStandsOut(t *testing.T) {
 	a.navigate("settings")
 	tt = ui.NewTester(a.MainView, 1060, 2200)
 	tt.Frame()
-	if !filled(tt, "导出 JSON 备份", p) || filled(tt, "添加", p) || filled(tt, "保存模板", p) {
+	if !filled(tt, "导出备份", p) || filled(tt, "添加", p) || filled(tt, "保存模板", p) {
 		t.Error("in the settings, the backup stands out and nothing else")
 	}
 }
@@ -275,7 +292,7 @@ func TestTodayCountsItsTasksOnceInThePage(t *testing.T) {
 	tt.Frame()
 	wantTexts(t, tt, "02 / 05", "待机中 · 今日专注 75 分钟")
 	for _, s := range tt.Texts() {
-		if strings.Contains(s, "2/5") && s != "2/5" { // the sidebar's
+		if strings.Contains(s, "2/5") && s != "完成 2/5 项" { // the sidebar's
 			t.Errorf("another count of the tasks: %q", s)
 		}
 	}
@@ -339,7 +356,7 @@ func TestCalendarWeeksBeginOnMonday(t *testing.T) {
 		}
 		return r.X + r.W/2
 	}
-	for day, wd := range map[string]string{"2026-09-07": "一", "2026-09-09": "三", "2026-09-06": "日", "2026-09-01": "二"} {
+	for day, wd := range map[string]string{"7": "一", "9": "三", "6": "日", "1": "二"} {
 		if d := math.Abs(float64(middle(day) - middle(wd))); d > 2 {
 			t.Errorf("%s is not under %s", day, wd)
 		}

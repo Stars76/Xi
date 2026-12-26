@@ -13,6 +13,9 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// A test clicks as fast as nobody does.
+func init() { doubleClickTime = 0 }
+
 func newUITestApp(t *testing.T) *App {
 	t.Helper()
 	dir := t.TempDir()
@@ -70,7 +73,7 @@ func TestMainViewTodoAndPanels(t *testing.T) {
 	if !tt.HasText("+ 补录时段") {
 		t.Fatal("expected day timeline toolbar")
 	}
-	if err := tt.Click("返回统计"); err != nil {
+	if err := tt.Click("返回任务"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -319,7 +322,7 @@ func TestUnifiedFocusStageAndSubtaskSync(t *testing.T) {
 	a.Timer.StartTask(tk.ID, a.Todo.TodayKey(), false)
 
 	tt := ui.NewTester(a.MainView, 1120, 780)
-	if !tt.HasText("今日专注") || !tt.HasText("汐") {
+	if !tt.HasText("专注 0 分钟 · 0 轮") || !tt.HasText("汐") {
 		t.Fatalf("expected 汐 brand and sidebar focus card, got %v", tt.Texts())
 	}
 
@@ -485,7 +488,7 @@ func TestSeaScenePresetsEncountersAndYearlyHeatmap(t *testing.T) {
 	if b.W <= 0 {
 		t.Fatal("expected encounter bounds recorded during draw")
 	}
-	a.handleOceanClick(b.X+b.W/2, b.Y+b.H/2)
+	tt.ClickAt(b.X+b.W/2, b.Y+b.H/2)
 	if a.seaSceneSnapshot().FishCaught != 1 {
 		t.Fatalf("expected clicking angler boat to increment FishCaught=1, got %d", a.seaSceneSnapshot().FishCaught)
 	}
@@ -595,6 +598,7 @@ func TestP0FlowFixes(t *testing.T) {
 	}
 
 	// A round finishing while on Today (not the Focus Clock page) still surfaces the completion card.
+	a.Timer.Command("reset")
 	a.timerDoneEv = &timer.Event{Type: "done", Phase: "focus", PlannedMinutes: 25, Round: 1, TaskID: taskID, TaskTitle: "写周报", Day: today}
 	a.timerDoneVisible = true
 	tt.Frame()
@@ -668,7 +672,7 @@ func TestP1KeyboardMenuAndPersistedLayout(t *testing.T) {
 	if err := tt.RightClick("键盘 建的 任务"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("添加小步骤") || !tt.HasText("删除任务") {
+	if !tt.HasText("添加步骤") || !tt.HasText("删除任务") {
 		t.Fatalf("expected task context menu, texts=%v", tt.Texts())
 	}
 	if err := tt.Click("修改标题"); err != nil {
@@ -690,6 +694,7 @@ func TestP1KeyboardMenuAndPersistedLayout(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := NewApp(AppConfig{UserDataDir: a.Store.Dir(), Now: a.nowFn})
+	t.Cleanup(func() { _ = b.Store.Flush() })
 	if !b.sidebarCollapsed || !b.tlDrawerOpen {
 		t.Fatalf("expected layout restored, sidebarCollapsed=%v tlDrawerOpen=%v", b.sidebarCollapsed, b.tlDrawerOpen)
 	}
@@ -750,7 +755,7 @@ func TestP2ResponsiveShellAndYearDetail(t *testing.T) {
 	tt := ui.NewTester(a.MainView, 1060, 780)
 
 	// Wide window: full sidebar with the info-only summary card (pop-outs live on the Focus Clock).
-	if !slices.Contains(tt.Texts(), "今日专注") || tt.HasText("画中画") {
+	if !slices.Contains(tt.Texts(), "专注 50 分钟 · 1 轮") || tt.HasText("画中画") {
 		t.Fatalf("expected info-only sidebar summary on a wide window, texts=%v", tt.Texts())
 	}
 

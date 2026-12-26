@@ -80,8 +80,9 @@ func TestPickAnotherDay(t *testing.T) {
 	moved := func() string { return taskTitles(a.Todo.TasksForDay("2026-09-09")) }
 
 	open("甲")
-	if hasText(tt, "今天") || !hasText(tt, "明天") || !hasText(tt, "后天") || !hasText(tt, "下周一") {
-		t.Fatalf("the days offered are wrong: %q", tt.Texts())
+	offered := tt.Texts()[slices.Index(tt.Texts(), "改期"):]
+	if slices.Contains(offered, "今天") || !slices.Contains(offered, "明天") || !slices.Contains(offered, "后天") || !slices.Contains(offered, "下周一") {
+		t.Fatalf("the days offered are wrong: %q", offered)
 	}
 	clickAll(t, tt, "下周一")
 	if got := taskTitles(a.Todo.TasksForDay("2026-09-14")); got != "甲" || moved() != "做完的,乙,丙" || a.moveTaskID != "" {

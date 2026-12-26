@@ -93,7 +93,7 @@ func TestOpenOverMidnight(t *testing.T) {
 	c.advance(10 * time.Minute)
 	a.Timer.Tick()
 	tt.Frame()
-	wantTexts(t, tt, "本轮 25 分钟 · 今日第 1 轮")
+	wantTexts(t, tt, "本轮 25 分钟 · 今天第 1 轮")
 	clickAll(t, tt, "完成绑定任务")
 	if tasks := a.Todo.Tasks(); !tasks[0].Done {
 		t.Fatalf("the task was not checked off: %+v", tasks)
@@ -194,11 +194,11 @@ func TestCalendarAgreesWithStatistics(t *testing.T) {
 	total := 0
 	for _, s := range tt.Texts() {
 		var mins int
-		if n, _ := fmt.Sscanf(s, "%dm", &mins); n == 1 && s == fmt.Sprintf("%dm", mins) {
+		if n, _ := fmt.Sscanf(s, "%d分", &mins); n == 1 && s == fmt.Sprintf("%d分", mins) {
 			total += mins
 		}
 	}
-	wantTexts(t, tt, "45m", "25m")
+	wantTexts(t, tt, "45分", "25分")
 	month := stats.Summary(a.Store.History(), a.Todo.Days(), "month", c.wall)
 	if total != 70 || month.Minutes != total || a.Timer.Snapshot().Stats.Minutes != 25 {
 		t.Fatalf("calendar = %d minutes, statistics = %d, today = %d, want 70, 70 and 25", total, month.Minutes, a.Timer.Snapshot().Stats.Minutes)
@@ -271,24 +271,28 @@ func TestReplacingARunningRoundAsks(t *testing.T) {
 	}
 }
 
-func TestDoneCardAsksBeforeReplacingANewRound(t *testing.T) {
+// The card of a finished round offers what comes next. It has nothing to say once another round is on.
+func TestDoneCardGoesAsAnotherRoundBegins(t *testing.T) {
 	c := &shotClock{wall: time.Date(2026, 9, 9, 10, 0, 0, 0, time.Local)}
 	a := newClockApp(t, t.TempDir(), c)
 	tt := ui.NewTester(a.MainView, 1060, 780)
 	a.Timer.Command("start")
 	c.advance(25 * time.Minute)
 	a.Timer.Tick()
-	// Another round is started from the tray while the card is still showing.
+	tt.Frame()
+	wantTexts(t, tt, "专注完成！", "休息 5 分钟")
+	// It is started from the tray.
 	a.Timer.Command("start")
 	c.advance(3 * time.Minute)
 	a.Timer.Tick()
 	tt.Frame()
-	clickAll(t, tt, "休息 5 分钟")
-	wantTexts(t, tt, "放弃这一轮？")
-	if s := a.Timer.Snapshot().Timer; !s.Running || s.Phase != "focus" {
-		t.Fatalf("timer = %+v, want the round to go on until the question is answered", s)
+	if tt.HasText("专注完成！") || a.timerDoneVisible {
+		t.Fatal("the card of the round before is in the way")
 	}
-	clickAll(t, tt, "放弃并更换")
+	c.advance(22 * time.Minute)
+	a.Timer.Tick()
+	tt.Frame()
+	clickAll(t, tt, "休息 5 分钟")
 	if s := a.Timer.Snapshot().Timer; !s.Running || s.Phase != "short" {
 		t.Fatalf("timer = %+v, want the break", s)
 	}
@@ -388,6 +392,9 @@ func TestUnreadableDataFile(t *testing.T) {
 		return a
 	}
 
+	if msg := unreadableMessage(fmt.Errorf("%w：X:\\汐", store.ErrAway)); !strings.Contains(msg, "移动硬盘") || strings.Contains(msg, "继续：") {
+		t.Errorf("without the drive the app says %q", msg)
+	}
 	t.Run("quit", func(t *testing.T) {
 		t.Parallel()
 		dir, file := prepare(t)

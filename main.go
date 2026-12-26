@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/Stars76/Xi/internal/store"
 	"github.com/Stars76/Xi/internal/uiapp"
 	// The framework's own texts, such as the menu of a text field and the calendar, follow the app's.
 	_ "github.com/Stars76/Xi/locales"
@@ -28,17 +29,19 @@ func resolveUserDataDir(overrideData, configDir, defaultAppDir string) string {
 	if defaultAppDir == "" && configDir != "" {
 		defaultAppDir = filepath.Join(configDir, appDirName)
 	}
-	// The app has been renamed twice (Sisyphus, then 526Hz, now 汐 / Xi). Unless a store already
-	// exists under the current name, keep using the newest earlier directory that has one, so
-	// nobody's data is left behind by a rename.
-	if configDir != "" && defaultAppDir != "" {
-		if _, err := os.Stat(filepath.Join(defaultAppDir, "sisy-store.json")); os.IsNotExist(err) {
-			for _, name := range legacyAppDirNames {
-				legacyDir := filepath.Join(configDir, name)
-				if _, err := os.Stat(filepath.Join(legacyDir, "sisy-store.json")); err == nil {
-					return legacyDir
-				}
+	// The app has been renamed twice (Sisyphus, then 526Hz, now 汐 / Xi). The first start under the
+	// current name takes over the data of the newest earlier one, so nobody's data is left behind. It
+	// takes a copy: two versions of the app that write one file would undo each other's changes.
+	if configDir != "" && defaultAppDir != "" && !store.HasData(defaultAppDir) {
+		for _, name := range legacyAppDirNames {
+			legacyDir := filepath.Join(configDir, name)
+			if !store.HasData(legacyDir) {
+				continue
 			}
+			if store.Adopt(legacyDir, defaultAppDir) != nil {
+				return legacyDir // the next start tries again
+			}
+			break
 		}
 	}
 	return defaultAppDir

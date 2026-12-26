@@ -67,6 +67,8 @@ func (tc *TrayController) Create() {
 		})
 	} else {
 		tr.SetMenu(tc.buildMenu(tc.app.Timer.Snapshot()))
+		// Windows says so before it shows the menu, whose first line has the time left.
+		tr.OnRightClick(func() { tr.SetMenu(tc.buildMenu(tc.app.Timer.Snapshot())) })
 		tr.OnClick(func() { tc.app.OpenMainWindow() })
 	}
 	tc.Refresh(tc.app.Timer.Snapshot())

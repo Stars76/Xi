@@ -1,13 +1,9 @@
 package uiapp
 
 import (
-	"fmt"
-	"slices"
+	"path/filepath"
 
-	"github.com/Stars76/Xi/internal/notes"
-	"github.com/Stars76/Xi/internal/store"
 	"github.com/Stars76/Xi/internal/timer"
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,7 +14,7 @@ func (a *App) renderSettingsPanel(c *ui.Context, snap timer.Snapshot, p Palette)
 				plainTitle(c, "设置与备份", p)
 			})
 
-			ui.Scroll(c.Key("settings-scroll")).TrackScroll(&a.settingsScrl).Grow(1).MinHeight(0).Padding(4, 12, 4, 6).Gap(18).Children(func() {
+			ui.Scroll(c.Key("settings-scroll")).TrackScroll(&a.settingsScrl).Grow(1).MinHeight(0).Padding(4, 12, 4, 6).Margin(0, 0, 0, -6).Gap(18).Children(func() {
 			// 1) Theme
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(14).Children(func() {
 				ui.Column(c).Grow(1).Gap(3).Children(func() {
@@ -84,7 +80,9 @@ func (a *App) renderSettingsPanel(c *ui.Context, snap timer.Snapshot, p Palette)
 					{"Ctrl+N", "回到今日事并新建任务"},
 					{"Ctrl+F", "搜索所有日子的任务和步骤"},
 					{"Ctrl+1 … Ctrl+5", "切换 今日事 / 专注钟 / 日历 / 统计 / 设置"},
-					{"Esc", "关闭当前浮层或取消编辑"},
+					{"Ctrl+Z", "撤销上一步：删除、改期、补录、恢复默认……"},
+					{"Esc", "关闭当前浮层或取消编辑，再按一次回到今日事"},
+					{"Tab 到任务上", "空格勾选，F2 改标题，Delete 删除，Alt+↑ / Alt+↓ 调整顺序"},
 					{"右键任务", "开始专注、加步骤、设闹钟、改期、改标题、删除"},
 				} {
 					ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
@@ -99,134 +97,45 @@ func (a *App) renderSettingsPanel(c *ui.Context, snap timer.Snapshot, p Palette)
 			hairline(c, p.Line).FillWidth()
 
 			// 2) Daily tasks config
-			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				ui.Text(c, "重复任务").FontSize(16).FontWeight(700).TextColor(p.Navy)
-				ui.Text(c, "到了那天自动出现在今日事里；没做完会留在清单上，直到下一次出现。").FontSize(13).TextColor(p.Ink3)
-
-				cfg := a.Todo.DailyConfig()
-				for _, dt := range cfg.Tasks {
-					ruled(c.Key("dt-"+dt.ID), p).Children(func() {
-						a.renderDailyRow(c, dt, p)
-					})
-				}
-
-				ui.Row(c).FillWidth().Margin(6, 0, 0, 0).Gap(8).Children(func() {
-					di := ui.TextInput(c.Key("daily-new-in"), &a.newDailyDraft).Height(40).FontSize(14).Placeholder("例如：睡前读十分钟书").Grow(1).Label("新重复任务")
-					db := outlineBtn(c, "添加", 13, p).Height(40).Padding(0, 16)
-					if di.Submitted() || db.Clicked() {
-						if a.Todo.AddDaily(a.newDailyDraft, a.newDailyDays.weekdays()...) != nil {
-							a.newDailyDraft = ""
-							a.newDailyDays = repeatPick{}
-							a.markStatsDirty()
-						}
-					}
-				})
-				a.renderRepeatPicker(c.Key("daily-new-days"), &a.newDailyDays, p)
-			})
+			a.renderDailies(c, p)
 
 			hairline(c, p.Line).FillWidth()
 
 			// 3) Markdown Note Templates
-			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				ui.Text(c, "笔记模板（Obsidian / Notion）").FontSize(16).FontWeight(700).TextColor(p.Navy)
-				ui.Text(c, "用 {{变量}} 生成 Markdown 笔记：复制后直接粘贴，或存为 .md 文件。").FontSize(13).TextColor(p.Ink3)
-				ui.Segmented(c, &a.tplTab, "每日复盘", "单任务", "周报").Label("选择模板")
-				kinds := []string{"daily", "task", "weekly"}
-				curKind := kinds[a.tplTab]
-
-				ui.TextArea(c.Key("tpl-ed-"+curKind), &a.tplDraft[a.tplTab]).Font(FontMono).FontSize(12).Height(150).Label("模板内容")
-				ui.Row(c).Gap(8).Children(func() {
-					saveTpl := outlineBtn(c, "保存模板", 12, p).Height(28).Padding(0, 12)
-					if saveTpl.Clicked() {
-						var cur store.ExportTemplate
-						_ = a.Store.GetJSON(store.KeyExportTemplate, &cur)
-						if cur.Templates == nil {
-							cur.Templates = map[string]store.NoteTemplateEntry{}
-						}
-						defName := notes.DefaultTemplates[curKind].Name
-						cur.Templates[curKind] = store.NoteTemplateEntry{Name: defName, Text: a.tplDraft[a.tplTab]}
-						a.Store.SetJSON(store.KeyExportTemplate, cur)
-						c.Toast("模板已保存")
-					}
-					prevBtn := ui.Button(c, "预览").Height(28).Padding(0, 12).FontSize(12)
-					if prevBtn.Clicked() {
-						req := notes.BuildRequest{Kind: curKind, Day: a.Todo.TodayKey(), TemplateText: a.tplDraft[a.tplTab]}
-						if curKind == "task" {
-							req.TaskID = "preview-demo"
-							req.TaskDay = a.Todo.TodayKey()
-						}
-						res := notes.BuildNote(a.Store, req, a.now())
-						if res.OK {
-							a.tplPreview = res.Text
-						} else {
-							a.tplPreview = notes.Render(a.tplDraft[a.tplTab], notes.RenderData{
-								Vars: map[string]string{
-									"task_title":    "示例任务",
-									"date_cn":       "今天",
-									"task_minutes":  "50",
-									"focus_minutes": "50",
-								},
-								Lists: map[string][]map[string]string{
-									"timeline": {{"start": "09:00", "end": "09:50", "minutes": "50"}},
-								},
-							})
-						}
-						a.tplShowPrev = !a.tplShowPrev
-					}
-					rstBtn := ui.Button(c, "恢复默认").Height(28).Padding(0, 12).FontSize(12)
-					if rstBtn.Clicked() {
-						def := notes.DefaultTemplates[curKind]
-						a.tplDraft[a.tplTab] = def.Text
-						var cur store.ExportTemplate
-						if a.Store.GetJSON(store.KeyExportTemplate, &cur) && cur.Templates != nil {
-							delete(cur.Templates, curKind)
-							a.Store.SetJSON(store.KeyExportTemplate, cur)
-						}
-						a.tplShowPrev = false
-						c.Toast("已恢复默认模板")
-					}
-				})
-				if a.tplShowPrev && a.tplPreview != "" {
-					ui.Column(c).FillWidth().Padding(10).Radius(8).Background(p.Surface).Border(1, p.Line).Children(func() {
-						ui.Text(c, a.tplPreview).FontSize(12).TextColor(p.Ink2)
-					})
-				}
-			})
+			a.renderTemplates(c, p)
 
 			hairline(c, p.Line).FillWidth()
 
 			// 4) Data Backup & Diagnostics
 			ui.Column(c).FillWidth().Gap(8).Children(func() {
 				ui.Text(c, "数据备份").FontSize(16).FontWeight(700).TextColor(p.Navy)
-				ui.Text(c, "数据完全保存在本地磁盘，零网络上传。导入前会自动生成一份备份。").FontSize(13).TextColor(p.Ink3)
+				ui.Text(c, "数据都在这台电脑上，不会上传。换电脑时，把导出的文件在那边“从文件恢复”。").FontSize(13).TextColor(p.Ink3)
 				ui.Row(c).Gap(8).Wrap().Children(func() {
-					expB := primaryBtn(c, "导出 JSON 备份", 12.5, p).Padding(6, 12)
-					if expB.Clicked() {
+					if primaryBtn(c, "导出备份", 13, p).Clicked() {
 						a.LaunchExportDialog()
 					}
-					impB := ui.Button(c, "从备份导入").Padding(6, 12).FontSize(13)
-					if impB.Clicked() {
-						a.LaunchImportPicker(c)
+					if outlineBtn(c, "从文件恢复…", 13, p).Clicked() {
+						a.LaunchImportPicker()
 					}
-					bakDirB := ui.Button(c, "打开备份文件夹").Padding(6, 12).FontSize(13)
-					if bakDirB.Clicked() {
-						_ = mygo.Shell.OpenPath(a.Store.BackupDir())
-					}
-					logDirB := ui.Button(c, "打开日志").Padding(6, 12).FontSize(13)
-					if logDirB.Clicked() {
-						mygo.Shell.ShowItemInFolder(a.Log.Path())
-					}
-					clrB := ui.Button(c, "清空全部数据").Padding(6, 12).FontSize(13).TextColor(p.Danger)
-					if clrB.Clicked() {
+					if ui.Button(c, "清空全部数据…").Height(32).Padding(0, 14).Radius(9).FontSize(13).TextColor(p.Danger).Clicked() {
 						a.clearAskOpen = true
 					}
 				})
+				a.renderBackups(c, p)
 
-				rec := a.recoveryInfo()
-				ui.Column(c).FillWidth().Padding(12, 14).Radius(10).Background(p.Surface).Border(1, p.LineSoft).Gap(4).Children(func() {
-					ui.Textf(c, "数据文件：%s", a.Store.File()).Font(FontMono).FontSize(11).TextColor(p.Ink3)
-					ui.Textf(c, "备份目录：%s（滚动备份 %d 份 / 损坏保留 %d 份）", a.Store.BackupDir(), len(rec.Backups), len(rec.Corrupt)).Font(FontMono).FontSize(11).TextColor(p.Ink3)
-					ui.Textf(c, "日志文件：%s", a.Log.Path()).Font(FontMono).FontSize(11).TextColor(p.Ink3)
+				rec, _ := a.recoveryInfo()
+				ui.Column(c).FillWidth().Margin(6, 0, 0, 0).Padding(12, 14).Radius(10).Background(p.Surface).Border(1, p.LineSoft).Gap(8).Children(func() {
+					ui.Text(c, a.Store.Dir()).Font(FontMono).FontSize(12).TextColor(p.Ink3).Selectable()
+					if n := len(rec.Corrupt); n > 0 {
+						ui.Textf(c, "里面还留着 %d 份损坏过的数据，供找回内容用。", n).FontSize(12).TextColor(p.Ink3)
+					}
+					ui.Row(c).Gap(8).Wrap().Children(func() {
+						for _, dir := range [][2]string{{"打开数据文件夹", a.Store.Dir()}, {"打开备份文件夹", a.Store.BackupDir()}, {"打开日志文件夹", filepath.Dir(a.Log.Path())}} {
+							if ui.Button(c, dir[0]).Height(28).Padding(0, 12).FontSize(12).Clicked() {
+								a.openFolder(dir[1])
+							}
+						}
+					})
 				})
 			})
 
@@ -236,142 +145,4 @@ func (a *App) renderSettingsPanel(c *ui.Context, snap timer.Snapshot, p Palette)
 		})
 	})
 	})
-}
-
-func (a *App) renderDailyRow(c *ui.Context, dt store.DailyTemplate, p Palette) {
-	if a.editingDid == dt.ID {
-		ui.Column(c).FillWidth().Padding(10, 6).Radius(7).Background(p.AccentSoft).Gap(8).Children(func() {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-				in := ui.TextInput(c.Key("dted-"+dt.ID), &a.editingDVal).AutoFocus().Grow(1).Label("编辑重复任务")
-				okb := primaryBtn(c, "保存", 12, p).Padding(4, 10)
-				canb := ui.Button(c, "取消").Padding(4, 10).FontSize(12)
-				if in.Submitted() || okb.Clicked() {
-					a.saveDaily(dt)
-				} else if canb.Clicked() {
-					a.editingDid = ""
-				}
-			})
-			a.renderRepeatPicker(c.Key("dted-days"), &a.editingDDays, p)
-		})
-		return
-	}
-	drow := ui.Row(c).FillWidth().MinHeight(46).Padding(10, 6).Radius(7).
-		Transition(colorFadeFast).Gap(8).AlignItems(ui.Center)
-	dhov := drow.Hovered() || drow.FocusWithin()
-	if dhov {
-		drow.Background(p.AccentSoft)
-	}
-	drow.Children(func() {
-		ui.Text(c, dt.Title).FontSize(14).FontWeight(500).TextColor(p.Ink).Grow(1)
-		if dhov {
-			eb := iconBtn(c, IconEdit, "修改重复任务 "+dt.Title, "修改", p).Size(26, 26)
-			if eb.Clicked() {
-				a.editingDid = dt.ID
-				a.editingDVal = dt.Title
-				a.editingDDays = pickOf(dt.Weekdays)
-			}
-			db := iconBtn(c, IconDelete, "删除重复任务 "+dt.Title, "删除", p).Size(26, 26)
-			if db.Clicked() {
-				a.Todo.RemoveDaily(dt.ID)
-			}
-		}
-		badgeChip(c, repeatLabel(dt.Weekdays), p.AccentSoft, p.BlueDeep, ui.Transparent)
-	})
-}
-
-// saveDaily saves the repeating task being edited, dt, with the title and days in its fields.
-func (a *App) saveDaily(dt store.DailyTemplate) {
-	busy := ""
-	if ref := a.Timer.Snapshot().Timer.Task; ref != nil {
-		busy = ref.ID
-	}
-	if days := a.editingDDays.weekdays(); !slices.Equal(days, dt.Weekdays) {
-		a.Todo.SetDailyWeekdays(dt.ID, days, busy)
-	}
-	a.Todo.RenameDaily(dt.ID, a.editingDVal)
-	a.editingDid = ""
-	a.markStatsDirty()
-}
-
-func (a *App) renderImportModal(c *ui.Context, p Palette) {
-	if !a.importOpen || a.importSummary == nil {
-		return
-	}
-	s := a.importSummary
-	ui.Modal(c, &a.importOpen, func() {
-		ui.Column(c).Width(380).Gap(10).Children(func() {
-			ui.Text(c, "选择导入方式").FontSize(16).FontWeight(700).TextColor(p.Navy)
-			ui.Text(c, "导入前会自动备份当前数据（可随时从备份目录恢复）。请选择导入方式：").FontSize(13).TextColor(p.Ink2)
-			ui.Column(c).Padding(10, 12).Radius(9).Background(p.Surface).Border(1, p.Line).Gap(3).Children(func() {
-				ui.Textf(c, "包含：%d 天 / %d 条任务 / 重复任务 %d 条", s.Days, s.Tasks, s.DailyTemplates).FontSize(12).TextColor(p.Ink)
-				ui.Textf(c, "专注：%d 轮 / %d 分钟", s.TimerRounds, s.TimerMinutes).FontSize(12).TextColor(p.Ink2)
-			})
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if ui.Button(c, "取消").Clicked() {
-					a.importOpen = false
-					a.importBundle = nil
-				}
-				rep := ui.Button(c, "整体替换").TextColor(p.Danger)
-				if rep.Clicked() {
-					a.applyImportMode(c, "replace")
-				}
-				mrg := primaryBtn(c, "合并导入", 13, p)
-				if mrg.Clicked() {
-					a.applyImportMode(c, "merge")
-				}
-			})
-		})
-	})
-}
-
-func (a *App) applyImportMode(c *ui.Context, mode string) {
-	raw := a.importBundle
-	a.importOpen = false
-	a.importBundle = nil
-	res := a.Store.ImportAll(raw, mode)
-	if !res.OK {
-		c.Toast("导入失败：" + res.Error)
-		return
-	}
-	a.Todo.Init()
-	a.loadTemplateDrafts()
-	a.loadSeaScene()
-	a.Timer.ReloadFromStore()
-	a.followBoundTask()
-	a.markTotalsDirty()
-	a.mu.Lock()
-	a.recoveryDirty = true
-	a.mu.Unlock()
-	c.Toast("已导入数据")
-}
-
-func (a *App) renderClearAlert(c *ui.Context) {
-	if !a.clearAskOpen {
-		return
-	}
-	choice := ui.AlertDialog(c, &a.clearAskOpen,
-		"清空全部数据？",
-		"将清空今日事任务、重复任务、专注统计、专注历史与偏好设置。清空前会自动生成 pre-clear 备份。",
-		"取消", "确认清空",
-	)
-	if choice == 1 {
-		res := a.Store.Clear(nil)
-		if !res.OK {
-			c.Toast("清空失败：" + res.Error)
-			return
-		}
-		a.Todo.Init()
-		a.loadTemplateDrafts()
-		a.Timer.ReloadFromStore()
-		a.markTotalsDirty()
-		a.mu.Lock()
-		a.recoveryDirty = true
-		a.mu.Unlock()
-		preBak := res.PreBackup
-		c.ToastAction(fmt.Sprintf("已清空 %d 项数据", res.Removed), "打开备份", func() {
-			if preBak != "" {
-				mygo.Shell.ShowItemInFolder(preBak)
-			}
-		})
-	}
 }

@@ -136,7 +136,7 @@ var LightPalette = Palette{
 	Line:            ui.Hex("#DCE6EF"),
 	LineSoft:        ui.Hex("#E8EEF4"),
 	ProgressBg:      ui.Hex("#E6EFF7"),
-	CheckBorder:     ui.Hex("#A5BACB"),
+	CheckBorder:     ui.Hex("#738CA2"),
 	Strike:          ui.Hex("#B5C5D3"),
 	Scrollbar:       ui.Hex("#B6CADA"),
 	IdleDot:         ui.Hex("#8BA4B8"),
@@ -215,7 +215,7 @@ var DarkPalette = Palette{
 	Line:            ui.Hex("#243447"),
 	LineSoft:        ui.Hex("#1E2C3D"),
 	ProgressBg:      ui.Hex("#203042"),
-	CheckBorder:     ui.Hex("#4B647F"),
+	CheckBorder:     ui.Hex("#5F7A97"),
 	Strike:          ui.Hex("#586F87"),
 	Scrollbar:       ui.Hex("#354A63"),
 	IdleDot:         ui.Hex("#6D849C"),
@@ -259,17 +259,57 @@ var DarkPalette = Palette{
 	BtnHotB:         ui.Hex("#1B6FD0"),
 }
 
+// strong returns p with the text, the lines and the marks further from what they stand on, for who needs
+// more contrast: text at 7:1 or more, and at 3:1 or more the borders that tell one thing from the next.
+func strong(p Palette) Palette {
+	text := [...]*ui.Color{&p.Navy, &p.Ink, &p.TitleText, &p.Ink2, &p.Ink3, &p.Ink4, &p.BlueDeep,
+		&p.Success, &p.DoneBadgeInk, &p.Danger, &p.WarnInk, &p.RolledInk}
+	lines := [...]*ui.Color{&p.Line, &p.LineSoft, &p.BorderSubtle, &p.BorderMid, &p.TlBlockBorder, &p.CheckBorder, &p.AccentVeil,
+		&p.SuccessLine, &p.WarnLine, &p.TlWarnBorder, &p.DangerLine, &p.Scrollbar, &p.IdleDot, &p.Strike, &p.Warn, &p.Run}
+	inks := [len(text)]string{"#04182B", "#04182B", "#04182B", "#12293D", "#20384D", "#2B4459", "#00458C",
+		"#064A36", "#064A36", "#7A1015", "#5C3700", "#5C3700"}
+	marks := [len(lines)]string{"#5D7488", "#6B8296", "#6B8296", "#4F667A", "#5D7488", "#2B4459", "#0072EC",
+		"#0B6B4F", "#9A5B14", "#9A5B14", "#A4262C", "#5D7488", "#4F667A", "#4F667A", "#A86200", "#0B7A41"}
+	fills := [4]string{"#0054AB", "#0050A3", "#00458C", "#003B78"}
+	p.Blue, p.ChartGrid, p.TlGrid, p.TlGridMajor = ui.Hex("#0066D6"), ui.RGBA(0, 46, 88, 0.22), ui.RGBA(0, 46, 88, 0.16), ui.RGBA(0, 46, 88, 0.34)
+	if p.Dark {
+		inks = [len(text)]string{"#FFFFFF", "#FFFFFF", "#FFFFFF", "#E9F1FA", "#D3DFEC", "#C2D1E0", "#9CCDFF",
+			"#8BE8BD", "#8BE8BD", "#FFB3B8", "#FFD793", "#FFD793"}
+		marks = [len(lines)]string{"#6F88A3", "#6F88A3", "#6F88A3", "#7E97B2", "#7E97B2", "#C2D1E0", "#6BB2FF",
+			"#57D89E", "#F8C56E", "#F8C56E", "#F06A72", "#7E97B2", "#9FB4CA", "#9FB4CA", "#F8C56E", "#57D89E"}
+		fills = [4]string{"#0B4F9E", "#094A96", "#0F57AB", "#0B4F9E"}
+		p.Blue, p.ChartGrid, p.TlGrid, p.TlGridMajor = ui.Hex("#6BB2FF"), ui.RGBA(180, 210, 245, 0.26), ui.RGBA(180, 210, 245, 0.18), ui.RGBA(180, 210, 245, 0.36)
+	}
+	for i, hex := range inks {
+		*text[i] = ui.Hex(hex)
+	}
+	for i, hex := range marks {
+		*lines[i] = ui.Hex(hex)
+	}
+	p.BtnA, p.BtnB, p.BtnHotA, p.BtnHotB = ui.Hex(fills[0]), ui.Hex(fills[1]), ui.Hex(fills[2]), ui.Hex(fills[3])
+	return p
+}
+
+// look is a theme with the palette it is made of. There are four, made once: light and dark, each also with
+// more contrast.
+type look struct {
+	theme   *ui.Theme
+	palette Palette
+}
+
 var (
-	lightUITheme *ui.Theme
-	darkUITheme  *ui.Theme
+	looks [2][2]look // by dark, by contrast
 
 	nativeThemeMu   sync.Mutex
 	lastNativeTheme string
 )
 
 func init() {
-	lightUITheme = makeUITheme(false)
-	darkUITheme = makeUITheme(true)
+	for i, p := range []Palette{LightPalette, DarkPalette} {
+		for j, p := range []Palette{p, strong(p)} {
+			looks[i][j] = look{makeUITheme(p), p}
+		}
+	}
 }
 
 func ResolveDark(themeMode string, sysDark bool) bool {
@@ -283,56 +323,26 @@ func ResolveDark(themeMode string, sysDark bool) bool {
 	}
 }
 
-func makeUITheme(dark bool) *ui.Theme {
-	if dark {
-		p := DarkPalette
-		t := ui.DarkTheme()
-		t.Dark = true
-		t.Background = p.Paper
-		t.Surface = p.Surface2
-		t.SurfaceHover = ui.Hex("#202E41")
-		t.SurfacePressed = ui.Hex("#283950")
-		t.Border = p.Line
-		t.Text = p.Ink
-		t.TextMuted = p.Ink3
-		t.Accent = p.BtnA
-		t.AccentHover = p.BtnHotA
-		t.AccentPressed = p.BtnB
-		t.AccentText = ui.Hex("#FFFFFF")
-		t.InactiveAccent = p.BtnA
-		t.Danger = p.Danger
-		t.Warning = p.Warn
-		t.Success = p.Success
-		t.Selection = ui.Hex("#1F4B7A")
-		t.Focus = p.Blue.Alpha(0.65)
-		t.Scrollbar = p.Scrollbar
-		t.ScrollbarWidth = 6
-		t.Radius = 10
-		t.Spacing = 4
-		t.Font = FontSans
-		t.FontSize = 14
-		return t
-	}
-	p := LightPalette
+func makeUITheme(p Palette) *ui.Theme {
 	t := ui.LightTheme()
-	t.Dark = false
+	t.SurfaceHover, t.SurfacePressed, t.Selection = p.AccentSoft, ui.Hex("#DCEBFB"), ui.Hex("#CFE7FF")
+	t.Surface, t.Accent, t.AccentHover, t.AccentPressed = p.Surface, p.BtnB, p.BtnHotB, p.Navy
+	if p.Dark {
+		t = ui.DarkTheme()
+		t.SurfaceHover, t.SurfacePressed, t.Selection = ui.Hex("#202E41"), ui.Hex("#283950"), ui.Hex("#1F4B7A")
+		t.Surface, t.Accent, t.AccentHover, t.AccentPressed = p.Surface2, p.BtnA, p.BtnHotA, p.BtnB
+	}
+	t.Dark = p.Dark
 	t.Background = p.Paper
-	t.Surface = p.Surface
-	t.SurfaceHover = p.AccentSoft
-	t.SurfacePressed = ui.Hex("#DCEBFB")
 	t.Border = p.Line
 	t.Text = p.Ink
 	t.TextMuted = p.Ink3
-	t.Accent = p.BtnB
-	t.AccentHover = p.BtnHotB
-	t.AccentPressed = p.Navy
 	t.AccentText = ui.Hex("#FFFFFF")
-	t.InactiveAccent = p.BtnB
+	t.InactiveAccent = t.Accent
 	t.Danger = p.Danger
 	t.Warning = p.Warn
 	t.Success = p.Success
-	t.Selection = ui.Hex("#CFE7FF")
-	t.Focus = p.Blue.Alpha(0.6)
+	t.Focus = p.Blue
 	t.Scrollbar = p.Scrollbar
 	t.ScrollbarWidth = 6
 	t.Radius = 10
@@ -342,12 +352,16 @@ func makeUITheme(dark bool) *ui.Theme {
 	return t
 }
 
-// BuildUITheme returns a cached immutable *ui.Theme and Palette with zero per-frame allocations.
-func BuildUITheme(dark bool) (*ui.Theme, Palette) {
+// BuildUITheme returns one of the themes, with its palette. They are shared: don't change them.
+func BuildUITheme(dark, contrast bool) (*ui.Theme, Palette) {
+	i, j := 0, 0
 	if dark {
-		return darkUITheme, DarkPalette
+		i = 1
 	}
-	return lightUITheme, LightPalette
+	if contrast {
+		j = 1
+	}
+	return looks[i][j].theme, looks[i][j].palette
 }
 
 func SyncNativeThemeMode(mode string) {

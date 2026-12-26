@@ -44,7 +44,7 @@ func TestBreakCanEndSoonerOrLater(t *testing.T) {
 				t.Fatalf("timer = %+v, want 9 minutes left", s)
 			}
 			clickAll(t, tt, "暂停")
-			wantTexts(t, tt, "休息暂停", "跳过休息")
+			wantTexts(t, tt, "休息已暂停", "跳过休息")
 			clickAll(t, tt, "跳过休息")
 			if s := a.Timer.Snapshot().Timer; s.Phase != "focus" || !s.Running || s.LeftSec != 25*60 || s.Plan == nil || s.Plan.Index != 2 {
 				t.Fatalf("timer = %+v, want the second round of the plan", s)
@@ -74,8 +74,8 @@ func TestStateOfABreak(t *testing.T) {
 	}
 	a.Timer.Command("pause")
 	tt.Frame()
-	wantTexts(t, tt, "休息暂停 · 今日专注 25 分钟", "继续休息")
-	if got := trayTitle(a.Timer.Snapshot()); got != "休息暂停 4:00" {
+	wantTexts(t, tt, "休息已暂停 · 今日专注 25 分钟", "继续休息")
+	if got := trayTitle(a.Timer.Snapshot()); got != "休息已暂停 4:00" {
 		t.Errorf("the tray says %q", got)
 	}
 }
@@ -154,14 +154,14 @@ func TestSpaceInTheFloatingWindow(t *testing.T) {
 		a.Timer.Command("reset")
 		if pill {
 			// The main window's overlay is not in the pill's way.
-			a.timerShowSetup = true
+			a.openClockDialog(&a.timerShowSetup, false)
 			tt = ui.NewTester(a.TimerView, 264, 50)
 			if tt.Key(0, ui.KeySpace); state() != "专注中" {
 				t.Fatalf("Space does nothing in the pill while the main window shows the plans: %q", state())
 			}
 			continue
 		}
-		a.timerShowSet = true
+		a.openClockDialog(&a.timerShowSet, true)
 		tt = ui.NewTester(a.TimerView, 320, 430)
 		if tt.Key(0, ui.KeySpace); state() != "待机中" {
 			t.Fatalf("Space began a round behind the settings: %q", state())
@@ -189,7 +189,7 @@ func TestEditAPlan(t *testing.T) {
 			c := &shotClock{wall: time.Date(2026, 9, 9, 10, 0, 0, 0, time.Local)}
 			a := newClockApp(t, t.TempDir(), c)
 			a.navigate("focus")
-			a.timerShowSetup = true
+			a.openClockDialog(&a.timerShowSetup, pip)
 			tt := ui.NewTester(a.MainView, 1060, 780)
 			if pip {
 				tt = ui.NewTester(a.TimerView, 320, 640)
@@ -226,7 +226,7 @@ func TestEditAPlan(t *testing.T) {
 			}
 
 			// Escape leaves the form first, then the list, without a change.
-			a.timerShowSetup = true
+			a.openClockDialog(&a.timerShowSetup, pip)
 			tt.Frame()
 			clickAll(t, tt, "修改计划 写作")
 			fill("计划名称", "别的")
@@ -237,10 +237,14 @@ func TestEditAPlan(t *testing.T) {
 			if got := a.Timer.Prefs().Plans[1]; got != timer.DefaultPlans[1] {
 				t.Fatalf("plan = %+v, want the default", got)
 			}
-			// Closing the list leaves the form too.
-			clickAll(t, tt, "修改计划 标准番茄", "关闭计划选择")
-			if a.planEdit != nil {
-				t.Fatal("the form is kept for the next time")
+			// So do the buttons to close them.
+			clickAll(t, tt, "修改计划 标准番茄", "关闭修改计划")
+			if a.planEdit != nil || !a.timerShowSetup {
+				t.Fatal("closing the form did not go back to the plans")
+			}
+			clickAll(t, tt, "关闭选择专注计划")
+			if a.timerShowSetup {
+				t.Fatal("the plans are still shown")
 			}
 		})
 	}
@@ -261,7 +265,7 @@ func TestLengthsInSettings(t *testing.T) {
 		t.Fatalf("the clock stands at %d seconds, want 40 minutes", s.TotalSec)
 	}
 	a.navigate("focus")
-	a.timerShowSetup = true
+	a.openClockDialog(&a.timerShowSetup, false)
 	tt.Frame()
 	wantTexts(t, tt, "短休 8 分钟", "长休 20 分钟")
 	clickAll(t, tt, "短休 8 分钟")

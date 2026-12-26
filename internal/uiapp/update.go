@@ -12,8 +12,12 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// updateEvery is how often the app looks for a new version, if the user has turned that on.
-const updateEvery = 7 * 24 * time.Hour
+// updateEvery is how often the app looks for a new version, if the user has turned that on, and
+// updateRetry how long it waits after that didn't work.
+const (
+	updateEvery = 7 * 24 * time.Hour
+	updateRetry = 3 * time.Hour
+)
 
 // newVersion is the version found that is newer than this one, or "".
 func (a *App) newVersion() string {
@@ -45,6 +49,9 @@ func (a *App) checkForUpdate(asked bool) {
 
 		if err != nil && !errors.Is(err, release.ErrNoRelease) {
 			a.Log.Warn("检查更新失败", err)
+			a.mu.Lock()
+			a.updateDue = a.now().Add(updateRetry)
+			a.mu.Unlock()
 			if asked {
 				a.SetPendingAction("没有连上 GitHub，可以在浏览器里看看", "打开下载页", a.openDownloadPage)
 			}
@@ -67,8 +74,10 @@ func (a *App) checkForUpdate(asked bool) {
 
 // checkForUpdateIfDue is the weekly check.
 func (a *App) checkForUpdateIfDue() {
-	ap := a.appPrefsSnapshot()
-	if !ap.CheckUpdates {
+	a.mu.Lock()
+	ap, wait := a.appPrefs, a.now().Before(a.updateDue)
+	a.mu.Unlock()
+	if !ap.CheckUpdates || wait {
 		return
 	}
 	last, err := time.Parse(time.RFC3339, ap.CheckedAt)

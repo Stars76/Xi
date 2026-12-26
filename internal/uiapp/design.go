@@ -89,6 +89,39 @@ func outlineBtn(c *ui.Context, label string, fs float32, p Palette) ui.Element {
 	return b
 }
 
+// pipBar is the height of the floating window's title bar.
+const pipBar = 46
+
+// dialog shows a panel over the window while *open is true, for fn to fill. The keyboard goes to the panel
+// itself, so that a key meant for something else presses none of its buttons. Escape and a click beside the
+// panel close it. In the floating window the title bar stays free, to move the window by.
+func dialog(c *ui.Context, name string, open *bool, pip bool, p Palette, fn func(panel ui.Element)) {
+	_, winH := c.Size()
+	ui.DialogBase(c.Key(name), open, func(back, panel ui.Element) {
+		panel.Label(name).TabStop(false).AutoFocus().FocusRing(false).Radius(16).Background(p.Paper).Border(1, p.Line).
+			Shadow(0, 16, 40, 0, p.ElevatedShadow).Transition(timerOverlayMotion)
+		if pip {
+			back.Top(pipBar).Padding(2, 10, 10, 10).Background(p.TimerDoneBg)
+			panel.FillWidth().MaxHeight(winH - pipBar - 12).Padding(14).Gap(8)
+		} else {
+			back.Padding(24).Background(p.ModalBackdrop)
+			panel.Width(420).MaxWidthPercent(100).MaxHeight(min(480, winH-48)).Padding(18).Gap(10)
+		}
+		fn(panel)
+	})
+}
+
+// dialogTitle is the first line of a dialog, with a button to close it. That has no tooltip: with one, the
+// first Escape would be for it and not for the dialog.
+func dialogTitle(c *ui.Context, text string, p Palette, shut func()) {
+	ui.Row(c).FillWidth().Shrink(0).AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Text(c, text).FontSize(16).FontWeight(700).TextColor(p.Navy).Grow(1).SingleLine()
+		if timerBarBtn(c, IconClose, "关闭"+text, "", false, false, p).Size(26, 26).Clicked() {
+			shut()
+		}
+	})
+}
+
 // overScene keeps the digits on el readable while an encounter or the weather passes behind
 // them, which shows only faintly there. The water itself stays away: see dryPlace.
 func overScene(el ui.Element, p Palette) ui.Element {

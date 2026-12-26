@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -46,7 +47,7 @@ type App struct {
 
 	stageSea   *SeaState
 	miniSea    *SeaState
-	keepRunRel func()
+	awakeRel   func() // lets the computer sleep again, nil when it may
 	quitting   bool
 	trayHinted bool
 	nowFn      func() time.Time
@@ -59,6 +60,7 @@ type App struct {
 	doneGroupOpen    bool
 	collapsed        map[string]bool
 	calMonth         time.Time
+	calFocus         string // the day of the calendar to put the keyboard on, on the next frame
 	tlDrawerOpen     bool
 	checkRippleID    string
 	checkRippleAt    time.Time
@@ -75,15 +77,20 @@ type App struct {
 	editingSubVal  string
 	alarmTaskID    string
 	moveTaskID     string    // the task a new day is being chosen for
+	moveByKey      bool      // with the keyboard
 	moveDate       time.Time // the day chosen in its calendar
-	alarmTimeVal   time.Time
 	alarmInputStr  string
 	todoScroll     ui.ScrollState
 	search         taskSearch
 	foundTaskID    string // the task search opened, marked since foundAt
 	foundAt        time.Time
-	foundScroll    bool      // bring it into view on the next frame
-	focusNewTask   bool      // Ctrl+N: focus the new-task input on the next frame
+	foundScroll    bool   // bring it into view on the next frame
+	focusNewTask   bool   // Ctrl+N: focus the new-task input on the next frame
+	keyTaskID      string // the task whose line the keyboard is on
+	focusTaskID    string // the task to put it on, on the next frame
+	undos          []undoStep
+	mistake        mistake
+	toastFloor     float32   // what the messages stay above on this frame
 	stageBindAll   bool      // Focus Clock: quick-bind strip expanded to every open task
 	bindPickOpen   bool      // Today page: "which task is this round for?" picker
 	resetArmedAt   time.Time // first click on 重置 during an active round arms a confirm step
@@ -95,17 +102,22 @@ type App struct {
 	editingDid    string
 	editingDVal   string
 	editingDDays  repeatPick
-	tplTab        int // 0=daily, 1=task, 2=weekly
+	focusDaily    string // the repeating task to put the keyboard on, on the next frame
+	tplTab        int    // 0=daily, 1=task, 2=weekly
 	tplDraft      [3]string
+	tplSaved      [3]string // the drafts as they are stored
 	tplPreview    string
+	tplPreviewOf  string // what tplPreview was made of
 	tplShowPrev   bool
 	settingsScrl  ui.ScrollState
 
-	// Data import / clear dialogs
-	importOpen    bool
-	importSummary *store.ImportSummary
-	importBundle  []byte
-	clearAskOpen  bool
+	// The data itself: see safety.go.
+	notices      []notice
+	restore      restoreAsk
+	allBackups   bool // list every backup, not just the newest
+	clearAskOpen bool
+	askingQuit   bool // the question of askQuit is open
+	quitUnsaved  bool // the user said to end the app without what can't be saved
 
 	// Statistics & daily timeline
 	statsTab         int // 0=day, 1=week, 2=month
@@ -113,11 +125,8 @@ type App struct {
 	tlScroll         ui.ScrollState
 	tlScrolledDay    string
 	tlFormOpen       bool
-	tlFormMode       string // "add" | "edit"
-	tlEditKey        string
-	tlFormTitle      string
-	tlFormStart      string
-	tlFormEnd        string
+	tlForm           timeForm
+	tlFocusAdd       bool   // put the keyboard on 补录时段 on the next frame
 	tlActionKey      string // currently clicked block key for quick edit/hide/note
 	statsScroll      ui.ScrollState
 	cachedOverrides  store.TimelineOverrides
@@ -134,14 +143,17 @@ type App struct {
 	cachedYearSum    stats.YearSummary
 	yearDirty        bool
 	yearSelDay       string // year heatmap: day pinned by a click
-	yearHoverDay     string // year heatmap: day under the pointer at the last paint
+	focusRecord      string // the record to put the keyboard on, on the next frame
 	statsOnlyUnbound bool
 	statsShowAllRecs bool
 
 	// Compact timer window overlays & completion screen
 	timerMiniPill    bool
+	pillPlace        *unfolded // nil if the pill was not unfolded, or moved since
+	cardSize         mygo.Size // of the floating window before it became the pill
 	timerShowSetup   bool
 	timerShowSet     bool
+	clockDialogPip   bool // those two show in the floating window, not in the main one
 	timerCustomMin   string
 	planEdit         *timer.PlanPreset // the plan being edited in the setup overlay
 	timerDoneVisible bool
@@ -155,19 +167,20 @@ type App struct {
 	sceneCityDraft string
 	sceneSyncBusy  bool
 	sceneSyncErr   string
-	netStopCh      chan struct{}
+	weatherDue     time.Time // when to fetch the live weather next
+	weatherFails   int       // in a row
+	updateDue      time.Time // not to look for a new version before, after it failed
+	choresStop     chan struct{}
 
 	// Pending cross-thread notifications/toasts and frame caches
 	mu              sync.Mutex
-	pendingToast    string
-	pendingDo       func() // what the button of pendingToast does, nil for none
-	pendingLabel    string
-	pendingAt       time.Time
+	pending         []pendingToast
 	sysDark         bool
 	hasSysDark      bool
 	cachedTotals    map[string]int
 	totalsDirty     bool
 	cachedRecovery  store.RecoveryInfo
+	cachedBackups   []store.Backup
 	recoveryDirty   bool
 	lastMainChipSig string
 	lastTaskbar     mygo.ProgressBar
@@ -202,11 +215,16 @@ func NewApp(cfg AppConfig) *App {
 	logDir := filepath.Join(dir, "logs")
 	logger := store.NewLogger(logDir)
 	st := store.NewStore(dir, logger)
-	if !openStore(st, cfg.OnUnreadable) {
+	opened, ok := openStore(st, cfg.OnUnreadable)
+	if !ok {
 		return nil
 	}
 	logger.Info("汐", AppVersion, "存储文件:", st.File())
-	st.RollingBackup()
+	firstStart := st.Empty()
+	if !firstStart {
+		_ = st.Flush() // what loading it put right belongs in today's backup
+		st.RollingBackup()
+	}
 
 	customNow := cfg.Now != nil
 	nowFn := cfg.Now
@@ -226,7 +244,6 @@ func NewApp(cfg AppConfig) *App {
 		miniSea:        NewSeaState(),
 		nowFn:          nowFn,
 		customNow:      customNow,
-		collapsed:      map[string]bool{},
 		calMonth:       time.Date(nowFn().Year(), nowFn().Month(), 1, 12, 0, 0, 0, time.Local),
 		tlDayKey:       dateutil.TodayKey(nowFn()),
 		totalsDirty:    true,
@@ -239,18 +256,9 @@ func NewApp(cfg AppConfig) *App {
 
 	a.Todo = todo.NewService(st, logger, nowFn)
 	a.Todo.Init()
-	vp := a.Todo.ViewPrefs()
-	a.onlyOpen = vp.OnlyOpen
-	a.sidebarCollapsed = vp.SidebarCollapsed
-	a.tlDrawerOpen = vp.TimelineOpen
-	a.doneGroupOpen = vp.DoneGroupOpen
-	for _, id := range vp.Collapsed {
-		a.collapsed[id] = true
-	}
+	a.loadViewPrefs()
 	a.loadTemplateDrafts()
 	a.loadSeaScene()
-	firstStart := st.Empty()
-	before := a.loadAppPrefs()
 
 	a.Timer = timer.NewEngine(timer.Options{
 		Store: st,
@@ -267,12 +275,21 @@ func NewApp(cfg AppConfig) *App {
 			a.SendNotification(title, body, a.OpenMainWindow)
 		},
 	})
-	a.Alarm = timer.NewAlarmScheduler(st, logger, func(title, body string) {
-		a.SendNotification(title, body, a.openToday)
-	}, nowFn)
+	a.Alarm = timer.NewAlarmScheduler(st, logger, a.alarmDue, nowFn)
 
 	a.Timer.Init()
+	before := a.loadAppPrefs() // writes; the timer tells by an empty store that this is the first start
 	a.followBoundTask()
+	st.OnSaveState(a.saveStateChanged)
+
+	var backedUp time.Time
+	if info, err := os.Stat(opened.Backup); err == nil {
+		backedUp = info.ModTime()
+	}
+	if text := openedNotice(opened, backedUp, nowFn()); text != "" {
+		logger.Warn(text)
+		a.notices = append(a.notices, notice{text, "打开数据文件夹", func() { a.openFolder(st.Dir()) }})
+	}
 	if !firstStart && before != AppVersion && !release.Newer(before, AppVersion) {
 		a.SetPendingAction("汐已更新到 "+AppVersion, "看看变化", func() { a.openPage(release.Notes) })
 	}
@@ -310,15 +327,14 @@ func (a *App) loadSeaScene() {
 func (a *App) seaSceneSnapshot() store.SeaSceneConfig {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.seaSceneLocked()
+}
+
+// seaSceneLocked copies the scene, maps and all, for use without a.mu.
+func (a *App) seaSceneLocked() store.SeaSceneConfig {
 	cp := a.seaScene
-	cp.Sightings = make(map[string]int, len(a.seaScene.Sightings))
-	for k, v := range a.seaScene.Sightings {
-		cp.Sightings[k] = v
-	}
-	cp.LastSeen = make(map[string]string, len(a.seaScene.LastSeen))
-	for k, v := range a.seaScene.LastSeen {
-		cp.LastSeen[k] = v
-	}
+	cp.Sightings = maps.Clone(cp.Sightings)
+	cp.LastSeen = maps.Clone(cp.LastSeen)
 	return cp
 }
 
@@ -326,7 +342,7 @@ func (a *App) updateSeaScene(fn func(*store.SeaSceneConfig)) {
 	a.mu.Lock()
 	fn(&a.seaScene)
 	a.seaScene.Normalize()
-	cp := a.seaScene
+	cp := a.seaSceneLocked()
 	a.mu.Unlock()
 	a.Store.SetJSON(store.KeySeaScene, cp)
 	if a.Timer != nil {
@@ -344,8 +360,10 @@ func (a *App) syncAmbientAudio(snap timer.Snapshot) {
 	a.Ambient.Sync(wantPlay, a.effectiveWeather(), sc.AmbientVolume)
 }
 
-func (a *App) handleOceanClick(px, py float32) {
-	kind, snd, caught := a.stageSea.HandleOceanClick(px, py, a.now())
+// handleOceanClick answers a click at px, py in the box sea.
+func (a *App) handleOceanClick(sea ui.Element, px, py float32, pip bool) {
+	at := sea.LayoutBounds()
+	kind, snd, caught := a.stageSea.HandleOceanClick(at.X+px, at.Y+py, pip, a.now())
 	if kind == "" {
 		return
 	}
@@ -359,46 +377,6 @@ func (a *App) handleOceanClick(px, py float32) {
 	} else {
 		a.InvalidateAll()
 	}
-}
-
-func (a *App) applyFlowPreset(p store.FlowPreset) {
-	theme := p.Theme
-	if theme != "" {
-		a.Timer.SetPrefs(timer.PrefsPatch{Theme: &theme})
-	}
-	if p.FocusMin >= 1 && p.FocusMin <= 180 {
-		snap := a.Timer.Snapshot()
-		if snap.Timer.Idle {
-			a.Timer.Command("setDuration", timer.CmdPayload{Sec: p.FocusMin * 60})
-		}
-	}
-	a.updateSeaScene(func(sc *store.SeaSceneConfig) {
-		if p.WeatherMode != "" {
-			sc.WeatherMode = p.WeatherMode
-		}
-		sc.AmbientOn = p.AmbientOn
-		if p.AmbientVolume > 0 && p.AmbientVolume <= 1 {
-			sc.AmbientVolume = p.AmbientVolume
-		}
-	})
-}
-
-func (a *App) saveCustomFlowPreset() {
-	snap := a.Timer.Snapshot()
-	mins := (snap.Phases.Focus + 30) / 60
-	if mins < 1 {
-		mins = 25
-	}
-	a.updateSeaScene(func(sc *store.SeaSceneConfig) {
-		sc.CustomPreset = &store.FlowPreset{
-			Name:          "我的预设",
-			Theme:         snap.Prefs.Theme,
-			WeatherMode:   sc.WeatherMode,
-			FocusMin:      mins,
-			AmbientOn:     sc.AmbientOn,
-			AmbientVolume: sc.AmbientVolume,
-		}
-	})
 }
 
 func (a *App) effectiveWeather() string {
@@ -466,6 +444,8 @@ func (a *App) syncLiveWeatherAsync(city string, forceGeocode, byItself bool) {
 		a.Log.Warn("天气同步失败", err, errors.Unwrap(err))
 		a.mu.Lock()
 		a.sceneSyncBusy = false
+		a.weatherFails++
+		a.weatherDue = a.now().Add(min(weatherEvery, time.Minute<<min(a.weatherFails, 10)))
 		if !byItself {
 			a.sceneSyncErr = err.Error()
 		}
@@ -494,6 +474,8 @@ func (a *App) syncLiveWeatherAsync(city string, forceGeocode, byItself bool) {
 		a.mu.Lock()
 		a.sceneSyncBusy = false
 		a.sceneSyncErr = ""
+		a.weatherFails = 0
+		a.weatherDue = a.now().Add(weatherEvery)
 		if byItself && (a.seaScene.WeatherMode != "live" || a.seaScene.City != cachedCity) {
 			a.mu.Unlock() // the user has chosen another weather meanwhile
 			a.InvalidateAll()
@@ -504,82 +486,101 @@ func (a *App) syncLiveWeatherAsync(city string, forceGeocode, byItself bool) {
 		a.seaScene.Lat = lat
 		a.seaScene.Lon = lon
 		a.seaScene.LiveWeather = cur.Weather
+		a.seaScene.LiveCode = cur.WMOCode
 		a.seaScene.LiveTempC = &tempVal
 		a.seaScene.LiveUpdatedAt = cur.FetchedAt.UTC().Format(time.RFC3339)
 		a.seaScene.WeatherMode = "live"
 		a.seaScene.Normalize()
-		cp := a.seaScene
+		cp := a.seaSceneLocked()
 		a.mu.Unlock()
 
 		a.Store.SetJSON(store.KeySeaScene, cp)
 		a.InvalidateAll()
 		if !byItself {
-			a.SetPendingToast(fmt.Sprintf("已同步 %s 实况：%s %s", resolved, weather.WeatherLabel(cur.Weather), formatTemp(cur.TempC)), nil)
+			a.SetPendingToast(fmt.Sprintf("已同步 %s 实况：%s %s", resolved, weather.Sky(cur.WMOCode), formatTemp(cur.TempC)), nil)
 		}
 	}()
 }
 
-// startNetLoop fetches what the app fetches by itself, and only if the user has turned it on: the live
-// weather, and the weekly look for a new version.
-func (a *App) startNetLoop() {
+// weatherEvery is how often the live weather is fetched. After a failure it is tried again sooner, in 2
+// minutes, 4, 8 and so on.
+const weatherEvery = 45 * time.Minute
+
+// startChores has the app see to what comes up by the clock, once a minute.
+func (a *App) startChores() {
 	a.mu.Lock()
-	if a.netStopCh != nil {
+	if a.choresStop != nil {
 		a.mu.Unlock()
 		return
 	}
-	stopCh := make(chan struct{})
-	a.netStopCh = stopCh
+	stop := make(chan struct{})
+	a.choresStop = stop
 	a.mu.Unlock()
 
-	fetch := func() {
-		if sc := a.seaSceneSnapshot(); sc.WeatherMode == "live" && strings.TrimSpace(sc.City) != "" {
-			a.syncLiveWeatherAsync(sc.City, false, true)
-		}
-		a.checkForUpdateIfDue()
-	}
-	fetch()
+	a.chores()
 	go func() {
-		tk := time.NewTicker(45 * time.Minute)
+		tk := time.NewTicker(time.Minute)
 		defer tk.Stop()
 		for {
 			select {
-			case <-stopCh:
+			case <-stop:
 				return
 			case <-tk.C:
-				fetch()
+				a.chores()
 			}
 		}
 	}()
 }
 
-func (a *App) stopNetLoop() {
+func (a *App) stopChores() {
 	a.mu.Lock()
-	ch := a.netStopCh
-	a.netStopCh = nil
+	ch := a.choresStop
+	a.choresStop = nil
 	a.mu.Unlock()
 	if ch != nil {
 		close(ch)
 	}
 }
 
-func (a *App) loadTemplateDrafts() {
-	var stored store.ExportTemplate
-	has := a.Store.GetJSON(store.KeyExportTemplate, &stored)
-	var ptr *store.ExportTemplate
-	if has {
-		ptr = &stored
+// chores follows the computer into another time zone, and fetches what the app fetches by itself, only
+// if the user has turned that on: the live weather, and once a week the number of the newest version.
+func (a *App) chores() {
+	if zone, changed := followZone(); changed {
+		a.Log.Info("电脑换了时区", zone)
+		a.Timer.Tick()
+		a.Alarm.Tick()
+		a.markStatsDirty()
+		a.InvalidateAll()
 	}
-	kinds := []string{"daily", "task", "weekly"}
-	for i, k := range kinds {
-		a.tplDraft[i] = notes.Pick(ptr, k).Text
+	a.mu.Lock()
+	city := a.seaScene.City
+	fetch := a.seaScene.WeatherMode == "live" && strings.TrimSpace(city) != "" && !a.now().Before(a.weatherDue)
+	a.mu.Unlock()
+	if fetch {
+		a.syncLiveWeatherAsync(city, false, true)
+	}
+	a.checkForUpdateIfDue()
+}
+
+func (a *App) loadViewPrefs() {
+	vp := a.Todo.ViewPrefs()
+	a.onlyOpen = vp.OnlyOpen
+	a.sidebarCollapsed = vp.SidebarCollapsed
+	a.tlDrawerOpen = vp.TimelineOpen
+	a.doneGroupOpen = vp.DoneGroupOpen
+	a.collapsed = map[string]bool{}
+	for _, id := range vp.Collapsed {
+		a.collapsed[id] = true
 	}
 }
 
 func (a *App) saveTodoViewPrefs() {
-	col := make([]string, 0, len(a.collapsed))
-	for k, v := range a.collapsed {
-		if v {
-			col = append(col, k)
+	var col []string // of the tasks there still are
+	for _, day := range a.Todo.Days() {
+		for _, t := range day.Tasks {
+			if a.collapsed[t.ID] {
+				col = append(col, t.ID)
+			}
 		}
 	}
 	a.Todo.SaveViewPrefs(store.TodoViewPrefs{
@@ -591,7 +592,18 @@ func (a *App) saveTodoViewPrefs() {
 	})
 }
 
-// SendNotification shows a notification that calls onClick when the user clicks it.
+// alarmDue tells the user of a task's alarm, on any goroutine: with a sound, a notification, and a line in
+// the app for whoever has it open, as Windows may be holding notifications back.
+func (a *App) alarmDue(title, body string) {
+	if a.Timer.Prefs().Sound {
+		a.Sound.Play("warn")
+	}
+	a.SendNotification(title, body, a.openToday)
+	a.SetPendingAction(title, "去看看", a.openToday)
+}
+
+// SendNotification shows a notification that calls onClick when the user clicks it. It makes no sound:
+// the app plays its own.
 func (a *App) SendNotification(title, body string, onClick func()) {
 	if !mygo.App.IsReady() || !mygo.NotificationsSupported() {
 		return
@@ -607,17 +619,20 @@ func (a *App) SendNotification(title, body string, onClick func()) {
 	}()
 }
 
-func (a *App) updateKeepRunning(running bool) {
+// keepAwake keeps the computer from going to sleep by itself while the clock runs, which would stop it
+// and swallow the sound at its end. The screen may still turn off.
+func (a *App) keepAwake(running bool) {
 	if !mygo.App.IsReady() {
 		return
 	}
-	if running && a.keepRunRel == nil {
-		a.keepRunRel = mygo.Power.KeepRunning("汐 专注计时中")
-	} else if !running && a.keepRunRel != nil {
-		rel := a.keepRunRel
-		a.keepRunRel = nil
-		rel()
-	}
+	mygo.RunOnMain(func() {
+		if running && a.awakeRel == nil {
+			a.awakeRel = mygo.Power.KeepAwake("汐正在计时", false)
+		} else if !running && a.awakeRel != nil {
+			a.awakeRel()
+			a.awakeRel = nil
+		}
+	})
 }
 
 func (a *App) markTotalsDirty() {
@@ -638,21 +653,21 @@ func (a *App) markStatsDirty() {
 	a.mu.Unlock()
 }
 
-func (a *App) recoveryInfo() store.RecoveryInfo {
+// recoveryInfo lists what is kept of damaged files, and the backups, newest first.
+func (a *App) recoveryInfo() (store.RecoveryInfo, []store.Backup) {
 	a.mu.Lock()
 	if !a.recoveryDirty {
-		rec := a.cachedRecovery
-		a.mu.Unlock()
-		return rec
+		defer a.mu.Unlock()
+		return a.cachedRecovery, a.cachedBackups
 	}
 	a.mu.Unlock()
 
-	rec := a.Store.ListRecovery()
+	rec, backups := a.Store.ListRecovery(), a.Store.Backups()
 	a.mu.Lock()
-	a.cachedRecovery = rec
+	a.cachedRecovery, a.cachedBackups = rec, backups
 	a.recoveryDirty = false
 	a.mu.Unlock()
-	return rec
+	return rec, backups
 }
 
 func (a *App) taskTotals() map[string]int {
@@ -706,7 +721,7 @@ func (a *App) todayTideLevel(snap timer.Snapshot) (level float64, doneCount, tot
 }
 
 func (a *App) onTimerBroadcast(snap timer.Snapshot) {
-	a.updateKeepRunning(snap.Timer.Running)
+	a.keepAwake(snap.Timer.Running)
 	a.syncAmbientAudio(snap)
 	if a.Tray != nil {
 		a.Tray.Refresh(snap)
@@ -770,13 +785,14 @@ func (a *App) onTimerEvent(ev timer.Event) {
 	switch ev.Type {
 	case "await-plan":
 		mygo.RunOnMain(func() {
-			a.timerShowSetup = true
 			a.timerDoneVisible = false
 			if a.MainWin != nil && !a.MainWin.IsDestroyed() && a.MainWin.IsVisible() {
+				a.openClockDialog(&a.timerShowSetup, false)
 				a.activeOverlay = "focus"
 				a.MainWin.Focus()
 			} else {
-				a.OpenTimerWindow()
+				a.openClockDialog(&a.timerShowSetup, true)
+				a.showFloating(false)
 			}
 			a.InvalidateAll()
 		})
@@ -793,7 +809,11 @@ func (a *App) onTimerEvent(ev timer.Event) {
 		if ev.Phase == "focus" {
 			phaseWord = "专注"
 		}
-		a.SetPendingToast(fmt.Sprintf("%s · 第 %d/%d 段：%s %d 分钟", ev.Name, ev.Index+1, ev.Total, phaseWord, ev.Minutes), nil)
+		msg := fmt.Sprintf("%s · 第 %d/%d 段：%s %d 分钟", ev.Name, ev.Index+1, ev.Total, phaseWord, ev.Minutes)
+		if ev.Waiting {
+			msg += "，等你开始"
+		}
+		a.SetPendingToast(msg, nil)
 		a.InvalidateAll()
 	case "done":
 		a.markTotalsDirty()
@@ -816,9 +836,6 @@ func (a *App) onTimerEvent(ev timer.Event) {
 				a.timerDoneVisible = true
 				a.timerDoneDetail = false
 				a.confettiAt = time.Now()
-				if a.timerMiniPill {
-					a.SetTimerMiniPill(false)
-				}
 				a.InvalidateAll()
 			})
 		} else {
@@ -845,7 +862,11 @@ func (a *App) beginDay(prev string) {
 		now := a.now()
 		a.calMonth = time.Date(now.Year(), now.Month(), 1, 12, 0, 0, 0, time.Local)
 	}
+	_ = a.Store.Flush()
 	a.Store.RollingBackup()
+	a.mu.Lock()
+	a.recoveryDirty = true
+	a.mu.Unlock()
 	a.markTotalsDirty()
 	a.InvalidateAll()
 }
@@ -865,36 +886,42 @@ func (a *App) followBoundTask() {
 	}
 }
 
+// pendingToast is a message for the next frame of the main window, with a button that does something if do
+// is not nil.
+type pendingToast struct {
+	msg, label string
+	do         func()
+	at         time.Time
+}
+
 // SetPendingToast shows msg in the main window: from any goroutine, and only if the window is there to
 // show it now. The floating window has its controls where a message would go.
 func (a *App) SetPendingToast(msg string, undo func()) { a.SetPendingAction(msg, "撤销", undo) }
 
 // SetPendingAction is SetPendingToast with another button than 撤销.
 func (a *App) SetPendingAction(msg, label string, do func()) {
+	const most = 3 // that show at a time
 	a.mu.Lock()
-	a.pendingToast = msg
-	a.pendingLabel = label
-	a.pendingDo = do
-	a.pendingAt = a.now()
+	a.pending = append(a.pending, pendingToast{msg, label, do, a.now()})
+	a.pending = a.pending[max(0, len(a.pending)-most):]
 	a.mu.Unlock()
 	a.InvalidateAll()
 }
 
 func (a *App) consumePendingToast(c *ui.Context) {
+	const late = 10 * time.Second
 	a.mu.Lock()
-	msg := a.pendingToast
-	label, do := a.pendingLabel, a.pendingDo
-	late := a.now().Sub(a.pendingAt) > 10*time.Second
-	a.pendingToast = ""
-	a.pendingDo = nil
+	pending, now := a.pending, a.now()
+	a.pending = nil
 	a.mu.Unlock()
-	if msg == "" || late {
-		return
-	}
-	if do != nil {
-		c.ToastAction(msg, label, do)
-	} else {
-		c.Toast(msg)
+	for _, t := range pending {
+		switch {
+		case now.Sub(t.at) > late:
+		case t.do != nil:
+			c.ToastAction(t.msg, t.label, t.do)
+		default:
+			c.Toast(t.msg)
+		}
 	}
 }
 
@@ -915,9 +942,12 @@ func (a *App) paletteOf(c *ui.Context) (*ui.Theme, Palette) {
 	if !hasSys {
 		sysDark = c.Theme().Dark
 	}
-	mode := a.Timer.Prefs().Theme
-	dark := ResolveDark(mode, sysDark)
-	return BuildUITheme(dark)
+	return BuildUITheme(ResolveDark(a.Timer.Prefs().Theme, sysDark), a.highContrast(c))
+}
+
+// highContrast reports whether the user wants more contrast, by the app's own setting or by Windows'.
+func (a *App) highContrast(c *ui.Context) bool {
+	return a.Timer.Prefs().HighContrast || c.Preferences().HighContrast
 }
 
 func (a *App) windowBgCSS() string {
@@ -950,8 +980,8 @@ func (a *App) OpenMainWindow() {
 		Title:           "汐",
 		Width:           1060,
 		Height:          780,
-		MinWidth:        720,
-		MinHeight:       560,
+		MinWidth:        minMainWidth,
+		MinHeight:       minMainHeight,
 		BackgroundColor: a.windowBgCSS(),
 		StateKey:        "main",
 		TitleBarStyle:   mygo.TitleBarHidden,
@@ -995,66 +1025,8 @@ func (a *App) OpenMainWindow() {
 
 // openToday opens the main window on today's tasks.
 func (a *App) openToday() {
-	a.Todo.GoToday()
 	a.navigate("")
 	a.OpenMainWindow()
-}
-
-func (a *App) OpenTimerWindow() {
-	if a.TimerWin != nil && !a.TimerWin.IsDestroyed() {
-		if !a.TimerWin.IsVisible() {
-			a.TimerWin.Show()
-		}
-		a.TimerWin.Focus()
-		return
-	}
-	w := mygo.NewWindow(mygo.WindowOptions{
-		Title:             "专注钟",
-		Width:             320,
-		Height:            430,
-		MinWidth:          210,
-		MinHeight:         48,
-		Frameless:         true,
-		CornerRadius:      14,
-		AlwaysOnTop:       true,
-		SkipTaskbar:       true,
-		DisableMaximize:   true,
-		DisableMinimize:   true,
-		DisableFullScreen: true,
-		BackgroundColor:   a.windowBgCSS(),
-		StateKey:          "timer-compact",
-		Content:           ui.View(a.TimerView),
-	})
-	_ = w.SetIcon(assets.AppIconPNG)
-	if runtime.GOOS == "darwin" {
-		w.SetVisibleOnAllWorkspaces(true)
-	}
-	w.OnClosed(func() {
-		a.TimerWin = nil
-		a.timerMiniPill = false
-		if a.askingRound(true) {
-			a.roundAsk.open = false
-		}
-	})
-	a.TimerWin = w
-}
-
-// SetTimerMiniPill toggles the compact timer between full ocean card (320x430) and floating mini pill (264x50).
-func (a *App) SetTimerMiniPill(mini bool) {
-	a.timerMiniPill = mini
-	if mini {
-		a.timerShowSetup = false
-		a.timerShowSet = false
-		a.timerDoneVisible = false
-	}
-	if a.TimerWin != nil && !a.TimerWin.IsDestroyed() {
-		if mini {
-			a.TimerWin.SetSize(264, 50)
-		} else {
-			a.TimerWin.SetSize(320, 430)
-		}
-		a.TimerWin.Invalidate()
-	}
 }
 
 // StartDesktop opens what the command line asks for and joins the desktop: tray, taskbar, power events.
@@ -1081,7 +1053,7 @@ func (a *App) StartDesktop() {
 
 	a.Timer.StartTicker()
 	a.Alarm.Start()
-	a.startNetLoop()
+	a.startChores()
 
 	switch l := a.launch; {
 	case l.Compact:
@@ -1118,6 +1090,7 @@ func (a *App) StartDesktop() {
 	})
 	mygo.Power.OnResume(func() {
 		a.Log.Info("系统唤醒，重算计时")
+		a.chores() // the computer may have woken up somewhere else
 		a.Timer.ResumeAfterWake()
 		a.Alarm.Tick()
 	})
@@ -1145,17 +1118,20 @@ func (a *App) StartDesktop() {
 		}
 		mygo.App.Quit()
 	})
-	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
+	mygo.App.OnQuitCanceled(func() { a.quitting = false })
+	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+		if !a.savedForQuit(e.SessionEnding) {
+			e.PreventDefault()
+			return
+		}
 		a.quitting = true
-		a.updateKeepRunning(false)
-		a.stopNetLoop()
+		a.keepAwake(false)
+		a.stopChores()
 		if a.Ambient != nil {
 			a.Ambient.Close()
 		}
 		a.Timer.StopTicker()
 		a.Alarm.Stop()
-		a.Timer.Flush()
-		_ = a.Store.Flush()
 	})
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
 		a.Timer.Flush()
@@ -1168,29 +1144,36 @@ func (a *App) StartDesktop() {
 }
 
 // Quit ends the app, tray and all.
-func (a *App) Quit() {
-	mygo.RunOnMain(func() {
-		a.quitting = true
-		mygo.App.Quit()
-	})
+func (a *App) Quit() { quitApp() }
+
+// showTray adds the tray icon, or takes it away.
+func (a *App) showTray(on bool) {
+	switch {
+	case a.Tray == nil:
+	case on:
+		a.Tray.Create()
+	default:
+		a.Tray.Destroy()
+	}
 }
 
-// navigate switches the main-window page ("" = Today) and refreshes the caches that page reads.
+// navigate switches the main-window page ("" = Today, on today) and refreshes the caches that page reads.
 func (a *App) navigate(id string) {
 	switch id {
 	case "stats":
-		a.tlDayKey = a.Todo.TodayKey()
-		a.tlScrolledDay = ""
+		a.showDay(a.Todo.TodayKey())
 		a.statsShowAllRecs = false
 		a.markStatsDirty()
 	case "settings":
 		a.autostartLoaded = false
-		a.loadTemplateDrafts()
 		a.mu.Lock()
 		a.recoveryDirty = true
 		a.mu.Unlock()
 	}
-	a.bindPickOpen = false
+	a.leaveList()
+	if id == "" {
+		a.goDay(a.Todo.TodayKey())
+	}
 	a.activeOverlay = id
 }
 
@@ -1198,7 +1181,7 @@ func (a *App) navigate(id string) {
 // in which case global shortcuts stay out of the way. One left open on another page or day waits
 // there, and leaves them alone.
 func (a *App) overlayOpen() bool {
-	if a.importOpen || a.clearAskOpen || a.askingRound(false) || a.search.open || a.timerDoneVisible {
+	if a.restore.open || a.clearAskOpen || a.askingRound(false) || a.search.open || a.timerDoneVisible {
 		return true
 	}
 	switch a.activeOverlay {
@@ -1207,7 +1190,7 @@ func (a *App) overlayOpen() bool {
 		open := []string{a.editingTaskID, withStep, a.subAddTaskID, a.alarmTaskID, a.moveTaskID}
 		return slices.ContainsFunc(a.Todo.Tasks(), func(t store.Task) bool { return slices.Contains(open, t.ID) })
 	case "focus":
-		return a.sceneModalOpen || a.timerShowSet || a.timerShowSetup
+		return a.sceneModalOpen || a.clockDialogOpen(false)
 	case "stats":
 		return a.tlFormOpen
 	case "settings":
@@ -1234,15 +1217,29 @@ func (a *App) primaryTimerAction(snap timer.Snapshot, askTask bool) {
 func clockState(t timer.TimerView) string {
 	switch {
 	case t.Paused && t.Phase != "focus":
-		return "休息暂停"
+		return "休息已暂停"
 	case t.Paused:
 		return "已暂停"
+	case t.Phase != "focus" && t.Idle:
+		return t.PhaseLabel + "待开始"
 	case t.Phase != "focus":
 		return t.PhaseLabel
 	case t.Running:
 		return "专注中"
 	}
 	return "待机中"
+}
+
+// clockLook is how the state of the clock is coloured: quiet at rest, green while it runs, amber while it
+// is paused.
+func clockLook(t timer.TimerView, p Palette) (dot, bg, border, ink ui.Color) {
+	switch {
+	case t.Paused:
+		return p.Warn, p.WarnBg, p.WarnLine, p.WarnInk
+	case t.Running:
+		return p.Run, p.SuccessSoft, p.SuccessLine, p.Success
+	}
+	return p.IdleDot, p.TimerChipBg, p.BorderMid, p.Navy
 }
 
 // breakExtra is how much longer a break gets at a time.
@@ -1265,18 +1262,10 @@ func (a *App) hasOpenTaskToday() bool {
 	return false
 }
 
-// copyDailyReview copies the Markdown daily review of day to the clipboard.
-func (a *App) copyDailyReview(c *ui.Context, day string) {
-	res := notes.BuildNote(a.Store, notes.BuildRequest{Kind: "daily", Day: day}, a.now())
-	if !res.OK {
-		c.Toast("生成复盘失败")
-		return
-	}
-	c.WriteClipboard(res.Text)
-	c.Toast("已复制「" + res.Name + "」到剪贴板")
-}
-
 const resetConfirmWindow = 4 * time.Second
+
+// Tests click faster than people.
+var doubleClickTime = 500 * time.Millisecond
 
 // resetArmed reports whether the reset button is currently waiting for its confirming second click.
 func (a *App) resetArmed() bool {
@@ -1286,7 +1275,11 @@ func (a *App) resetArmed() bool {
 // requestReset resets immediately when no round is in progress. An in-progress round is recorded as
 // abandoned by a reset, so it needs a second click within resetConfirmWindow.
 func (a *App) requestReset(snap timer.Snapshot) {
-	if snap.Timer.StartedAt == "" || a.resetArmed() {
+	armed := a.resetArmed()
+	if armed && time.Since(a.resetArmedAt) < doubleClickTime {
+		return // the second click of a double click confirms nothing: the question was not there yet
+	}
+	if snap.Timer.StartedAt == "" || armed {
 		a.resetArmedAt = time.Time{}
 		a.Timer.Command("reset")
 		return
@@ -1344,57 +1337,55 @@ func (a *App) renderRoundAsk(c *ui.Context, pip bool) {
 		a.roundAsk.open = false // the round ended by itself, there is nothing left to give up
 		return
 	}
-	if ui.AlertDialog(c, &a.roundAsk.open, "放弃这一轮？", roundLoss(round), "继续本轮", "放弃并更换") == 1 {
+	// The last button has the focus, and Escape means it.
+	if ui.AlertDialog(c.Key("round-ask"), &a.roundAsk.open, "放弃这一轮？", roundLoss(round), "放弃并更换", "继续本轮") == 0 {
 		a.roundAsk.apply()
 	}
 }
 
-func (a *App) StartTaskFocus(c *ui.Context, t store.Task) {
-	// One click starts the round with the current duration/plan; the plan can still be changed from the Focus Clock.
-	res := a.Timer.StartTask(t.ID, a.Todo.ViewDay(), false)
-	if !res.OK {
+// focusOn starts a round on a task, or gives the task the one in progress if that has none. A round on
+// another task ends only if the user says so. then runs once the clock is on the task.
+func (a *App) focusOn(c *ui.Context, id, day string, then func()) {
+	res := a.Timer.StartTask(id, day, false)
+	switch {
+	case res.OK:
+		then()
+	case res.Code == "timer-busy":
+		a.changeRound(false, func() {
+			a.Timer.Command("reset")
+			if a.Timer.StartTask(id, day, false).OK {
+				then()
+			}
+		})
+	default:
 		c.Toast(res.Error)
-		return
-	}
-	a.timerShowSetup = false
-	a.bindPickOpen = false
-	a.timerDoneVisible = false
-	a.activeOverlay = "focus"
-	if a.TimerWin != nil && !a.TimerWin.IsDestroyed() {
-		a.TimerWin.Invalidate()
 	}
 }
 
-func (a *App) LaunchImportPicker(c *ui.Context) {
+// StartTaskFocus starts a round on a task of the list, with the length or the plan the clock is set to, and
+// shows the Focus Clock, where both can still be changed.
+func (a *App) StartTaskFocus(c *ui.Context, t store.Task) {
+	a.focusOn(c, t.ID, a.Todo.ViewDay(), func() {
+		a.closeClockDialogs(false)
+		a.bindPickOpen = false
+		a.timerDoneVisible = false
+		a.activeOverlay = "focus"
+		a.InvalidateAll()
+	})
+}
+
+// LaunchImportPicker has the user choose a file to restore from.
+func (a *App) LaunchImportPicker() {
 	parent := a.MainWin
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent:  parent,
-			Title:   "选择 汐 的备份文件",
+			Title:   "选择汐的备份文件",
 			Filters: []mygo.FileFilter{{Name: "JSON 备份", Extensions: []string{"json"}}},
 		})
-		if err != nil || len(paths) == 0 {
-			return
+		if err == nil && len(paths) > 0 {
+			a.readBackup(paths[0])
 		}
-		raw, rerr := os.ReadFile(paths[0])
-		if rerr != nil {
-			a.SetPendingToast("读取备份文件失败", nil)
-			return
-		}
-		val := store.ValidateBundle(raw)
-		if !val.OK {
-			msg := strings.Join(val.Errors, "；")
-			if len([]rune(msg)) > 120 {
-				msg = string([]rune(msg)[:120])
-			}
-			a.SetPendingToast("备份校验失败："+msg, nil)
-			return
-		}
-		runOnUI(parent, func() {
-			a.importBundle = raw
-			a.importSummary = val.Summary
-			a.importOpen = true
-		})
 	}()
 }
 
@@ -1411,7 +1402,7 @@ func (a *App) LaunchExportDialog() {
 		defPath := filepath.Join(docsDir, fmt.Sprintf("Xi-backup-%s.json", a.now().Format("2006-01-02")))
 		dest, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
 			Parent:      parent,
-			Title:       "导出 汐 的备份",
+			Title:       "导出汐的备份",
 			DefaultPath: defPath,
 			Filters:     []mygo.FileFilter{{Name: "JSON 文件", Extensions: []string{"json"}}},
 		})
@@ -1419,7 +1410,8 @@ func (a *App) LaunchExportDialog() {
 			return
 		}
 		if werr := os.WriteFile(dest, raw, 0o644); werr != nil {
-			a.SetPendingToast("导出保存失败："+werr.Error(), nil)
+			a.Log.Warn("导出备份失败", dest, werr)
+			a.SetPendingToast("没有导出："+saveTrouble(werr), nil)
 			return
 		}
 		a.Log.Info("已导出备份到", dest)
@@ -1446,7 +1438,8 @@ func (a *App) SaveNoteToFile(req notes.BuildRequest) {
 			return
 		}
 		if werr := os.WriteFile(dest, []byte(res.Text), 0o644); werr != nil {
-			a.SetPendingToast("导出笔记失败："+werr.Error(), nil)
+			a.Log.Warn("导出笔记失败", dest, werr)
+			a.SetPendingToast("没有导出："+saveTrouble(werr), nil)
 			return
 		}
 		a.Log.Info("已导出笔记到", dest)
