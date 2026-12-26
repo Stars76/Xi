@@ -238,6 +238,27 @@ func TestStatisticsLabelsStayDry(t *testing.T) {
 	}
 }
 
+func TestFiguresAreEquallyHigh(t *testing.T) {
+	a, p := lookApp(t, "light", "stats")
+	tt := ui.NewTester(func(c *ui.Context) {
+		a.renderFigures(c, 1555, "专注分钟", []figure{{45, "完成轮次"}, {2, "完成任务"}, {1, "连续天数"}}, p)
+	}, 760, 200)
+	tt.Frame()
+	img := tt.Image()
+	var feet [4]int // of the cards: where the border ends and their shadow begins
+	for i := range feet {
+		x := 760 * (2*i + 1) / 8
+		for y := 198; y > 0 && feet[i] == 0; y-- {
+			if int(img.RGBAAt(x, y+1).R)-int(img.RGBAAt(x, y).R) > 8 {
+				feet[i] = y
+			}
+		}
+	}
+	if feet[0] < 80 || feet[1] != feet[0] || feet[2] != feet[0] || feet[3] != feet[0] {
+		t.Errorf("the cards end at %v", feet)
+	}
+}
+
 func TestTaskLinesAreStraight(t *testing.T) {
 	a, p := lookApp(t, "light", "")
 	tt := ui.NewTester(a.MainView, 1060, 780)

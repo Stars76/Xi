@@ -187,15 +187,22 @@ func (tc *TrayController) endRound(cmd string, p timer.CmdPayload) {
 
 func (tc *TrayController) buildMenu(snap timer.Snapshot) *mygo.Menu {
 	t := snap.Timer
-	toggleLabel := "▶ 开始"
-	if t.Running {
-		toggleLabel = "⏸ 暂停"
+	toggleLabel := "继续"
+	switch {
+	case t.Running:
+		toggleLabel = "暂停"
+	case t.Idle:
+		toggleLabel = "开始"
 	}
-	mark := func(active bool) string {
-		if active {
-			return "● "
+	phase := func(name, id string, sec int) *mygo.MenuItem {
+		return &mygo.MenuItem{
+			Label:   fmt.Sprintf("%s %d 分钟", name, (sec+30)/60),
+			Type:    mygo.MenuItemRadio,
+			Checked: t.Phase == id,
+			Click: func(*mygo.MenuItem, *mygo.Window) {
+				tc.endRound("setPhase", timer.CmdPayload{Phase: id})
+			},
 		}
-		return "○ "
 	}
 	items := []*mygo.MenuItem{
 		{
@@ -214,46 +221,32 @@ func (tc *TrayController) buildMenu(snap timer.Snapshot) *mygo.Menu {
 			},
 		},
 		{
-			Label: "↺ 重置本轮",
+			Label:    "重置本轮",
+			Disabled: t.Idle,
 			Click: func(*mygo.MenuItem, *mygo.Window) {
 				tc.endRound("reset", timer.CmdPayload{})
 			},
 		},
 		mygo.Separator(),
-		{
-			Label: fmt.Sprintf("%s专注 %d 分钟", mark(t.Phase == "focus"), (snap.Phases.Focus+30)/60),
-			Click: func(*mygo.MenuItem, *mygo.Window) {
-				tc.endRound("setPhase", timer.CmdPayload{Phase: "focus"})
-			},
-		},
-		{
-			Label: fmt.Sprintf("%s短休息 %d 分钟", mark(t.Phase == "short"), (snap.Phases.Short+30)/60),
-			Click: func(*mygo.MenuItem, *mygo.Window) {
-				tc.endRound("setPhase", timer.CmdPayload{Phase: "short"})
-			},
-		},
-		{
-			Label: fmt.Sprintf("%s长休息 %d 分钟", mark(t.Phase == "long"), (snap.Phases.Long+30)/60),
-			Click: func(*mygo.MenuItem, *mygo.Window) {
-				tc.endRound("setPhase", timer.CmdPayload{Phase: "long"})
-			},
-		},
+		phase("专注", "focus", snap.Phases.Focus),
+		phase("短休息", "short", snap.Phases.Short),
+		phase("长休息", "long", snap.Phases.Long),
 		mygo.Separator(),
 		{
-			Label: "⏱ 打开专注钟小窗",
+			Label: "打开专注钟小窗",
 			Click: func(*mygo.MenuItem, *mygo.Window) {
 				tc.app.OpenTimerWindow()
 			},
 		},
 		{
-			Label: "🧠 显示主窗口",
+			Label: "显示主窗口",
 			Click: func(*mygo.MenuItem, *mygo.Window) {
 				tc.app.OpenMainWindow()
 			},
 		},
 		mygo.Separator(),
 		{
-			Label: "退出 汐",
+			Label: "退出",
 			Click: func(*mygo.MenuItem, *mygo.Window) {
 				tc.app.Quit()
 			},
@@ -262,8 +255,8 @@ func (tc *TrayController) buildMenu(snap timer.Snapshot) *mygo.Menu {
 	if onBreak(t) {
 		const afterToggle = 3
 		items = slices.Insert(items, afterToggle,
-			&mygo.MenuItem{Label: "⏭ 跳过休息", Click: func(*mygo.MenuItem, *mygo.Window) { tc.app.skipBreak() }},
-			&mygo.MenuItem{Label: "＋ 延长 5 分钟", Click: func(*mygo.MenuItem, *mygo.Window) { tc.app.extendBreak() }},
+			&mygo.MenuItem{Label: "跳过休息", Click: func(*mygo.MenuItem, *mygo.Window) { tc.app.skipBreak() }},
+			&mygo.MenuItem{Label: "延长 5 分钟", Click: func(*mygo.MenuItem, *mygo.Window) { tc.app.extendBreak() }},
 		)
 	}
 	return mygo.NewMenu(items)

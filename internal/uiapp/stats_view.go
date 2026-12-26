@@ -237,18 +237,17 @@ type figure struct {
 func (a *App) renderFigures(c *ui.Context, minutes int, label string, others []figure, p Palette) {
 	roll := ui.ContentTransition{Numeric: true}
 	ui.Grid(c).Columns(4).Gap(12).FillWidth().Children(func() {
-		hero := ui.Box(c).Radius(14).Height(92).
+		// As high as the others, whatever the font.
+		hero := ui.Row(c).Radius(14).MinHeight(92).
 			LinearGradient(ui.LinearGradient{From: p.Paper, To: p.StatHeroB, Angle: 165, Oklab: true}).
 			Border(1, p.AccentVeil).Shadow(0, 4, 16, 0, p.CardShadow).Clip()
 		hero.Children(func() {
 			a.drawCardTide(c, p)
-			ui.Row(c).Absolute().Top(0).Right(0).Bottom(0).Left(0).ZIndex(1).Children(func() {
-				ui.Box(c).Width(3).FillHeight().Background(p.Blue)
-				ui.Column(c).Padding(14, 16).Gap(4).Children(func() {
-					ui.Textf(c, "%d", minutes).Font(FontNum).FontSize(34).FontWeight(700).
-						FontFeatures("tnum").TextColor(p.BlueDeep).ContentTransition(roll)
-					ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(p.Ink2)
-				})
+			ui.Box(c).Width(3).FillHeight().ZIndex(1).Background(p.Blue)
+			ui.Column(c).ZIndex(1).Padding(14, 16).Gap(4).Children(func() {
+				ui.Textf(c, "%d", minutes).Font(FontNum).FontSize(34).FontWeight(700).
+					FontFeatures("tnum").TextColor(p.BlueDeep).ContentTransition(roll)
+				ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(p.Ink2)
 			})
 		})
 		for _, f := range others {

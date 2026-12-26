@@ -80,6 +80,38 @@ func TestStateOfABreak(t *testing.T) {
 	}
 }
 
+func TestTrayMenu(t *testing.T) {
+	a, _ := newBreakApp(t)
+	menu := func() string {
+		var list []string
+		for _, m := range NewTray(a).buildMenu(a.Timer.Snapshot()).Items()[1:] { // after the title
+			label := m.Label
+			if m.Type == mygo.MenuItemRadio && m.Checked {
+				label += "*"
+			}
+			if m.Disabled {
+				label = "(" + label + ")"
+			}
+			if label != "" {
+				list = append(list, label)
+			}
+		}
+		return strings.Join(list, "|")
+	}
+	const phases, rest = "|专注 25 分钟|短休息 5 分钟*|长休息 15 分钟", "|打开专注钟小窗|显示主窗口|退出"
+	if got := menu(); got != "暂停|跳过休息|延长 5 分钟|重置本轮"+phases+rest {
+		t.Errorf("during a break: %s", got)
+	}
+	a.Timer.Command("pause")
+	if got := menu(); got != "继续|跳过休息|延长 5 分钟|重置本轮"+phases+rest {
+		t.Errorf("during a paused break: %s", got)
+	}
+	a.Timer.Command("reset")
+	if got := menu(); got != "开始|(重置本轮)|专注 25 分钟*|短休息 5 分钟|长休息 15 分钟"+rest {
+		t.Errorf("before a round: %s", got)
+	}
+}
+
 func TestTrayOffersToSkipABreak(t *testing.T) {
 	a, _ := newBreakApp(t)
 	item := func(label string) *mygo.MenuItem {

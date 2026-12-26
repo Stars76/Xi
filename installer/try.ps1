@@ -44,16 +44,31 @@ function Start-Xi([string[]]$arguments) {
   $p
 }
 
-# Presses a button of a window by its name, as a screen reader does.
+# Finds a window of the app, and presses a button in one, by their names, as a screen reader does.
+$element = [Windows.Automation.AutomationElement]
+function Find-Window($p, [string]$name) {
+  $its = [Windows.Automation.PropertyCondition]::new($element::ProcessIdProperty, $p.Id)
+  $window = $element::RootElement.FindAll("Children", $its) | Where-Object { $_.Current.Name -eq $name } | Select-Object -First 1
+  if (-not $window) { throw "there is no window $name" }
+  $window
+}
+
 function Press-Button($p, [string]$window, [string]$name) {
-  $element = [Windows.Automation.AutomationElement]
-  $where = { param($property, $value) [Windows.Automation.PropertyCondition]::new($property, $value) }
-  $win = $element::RootElement.FindAll("Children", (& $where $element::ProcessIdProperty $p.Id)) |
-    Where-Object { $_.Current.Name -eq $window } | Select-Object -First 1
-  $button = if ($win) { $win.FindFirst("Descendants", (& $where $element::NameProperty $name)) }
+  $named = [Windows.Automation.PropertyCondition]::new($element::NameProperty, $name)
+  $button = (Find-Window $p $window).FindFirst("Descendants", $named)
   if (-not $button) { throw "there is no $name in the window $window" }
   $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
   Start-Sleep 2
+}
+
+# The screen of a build machine is smaller than the main window would like to be.
+function Assert-OnScreen($p) {
+  $screen = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+  $r = (Find-Window $p "汐").Current.BoundingRectangle
+  Write-Host "the window is at $r, the screen has $screen"
+  if ($r.Left -lt $screen.Left - 8 -or $r.Top -lt $screen.Top -or $r.Right -gt $screen.Right + 8 -or $r.Bottom -gt $screen.Bottom + 8) {
+    throw "the window is not on the screen as a whole"
+  }
 }
 
 function Save-Picture([string]$name) {
@@ -72,10 +87,11 @@ try {
 
   $p = Start-Xi
   Write-Host "started: window '$($p.MainWindowTitle)', $([int]($p.WorkingSet64 / 1MB)) MB"
+  Assert-OnScreen $p
   $null = $shell.AppActivate($p.Id)
   [Windows.Forms.SendKeys]::SendWait("^n")
   Start-Sleep 1
-  [Windows.Forms.SendKeys]::SendWait("写周报 16:30{ENTER}")
+  [Windows.Forms.SendKeys]::SendWait("整理 README 截图 16:30{ENTER}")
   Start-Sleep 1
 
   # A second start reaches the app that runs, and starts a round.
@@ -105,13 +121,14 @@ try {
   if (-not $p.HasExited) { throw "the installer left the old version running" }
   if ($p.ExitCode) { throw "the old version ended with $($p.ExitCode)" }
   $saved = Get-Content "$data\sisy-store.json" -Raw -Encoding utf8 | ConvertFrom-Json
-  if ("$($saved.data.'sisy-focus-state-v2' | ConvertTo-Json -Depth 20)" -notmatch "写周报") { throw "the task is not saved" }
+  if ("$($saved.data.'sisy-focus-state-v2' | ConvertTo-Json -Depth 20)" -notmatch "整理 README 截图") { throw "the task is not saved" }
   if (-not $saved.data.'sisy-timer-state'.running) { throw "the round is not saved" }
   Write-Host "updated while it ran, with the task and the round saved"
 
   # New users have the theme of Windows.
   Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize AppsUseLightTheme 0
   $p = Start-Xi
+  Assert-OnScreen $p
   Save-Picture "after-update"
   Set-Content "$dir\mine.txt" "not of the installer"
   Start-Process "$dir\Uninstall.exe" "/S"

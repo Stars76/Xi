@@ -116,7 +116,7 @@ func (a *App) MainView(c *ui.Context) {
 
 	ui.Column(c).Fill().Background(p.Paper).Children(func() {
 		// Sleek 48px studio titlebar
-		tb := ui.Row(c).Height(48).Padding(0, 0, 0, 0).AlignItems(ui.Center).
+		tb := ui.Row(c).Height(titleBarHeight).Padding(0, 0, 0, 0).AlignItems(ui.Center).
 			Background(p.Surface).BorderWidth(0, 0, 1, 0).BorderColor(p.Line).DragWindow()
 		if runtime.GOOS != "darwin" && tb.WindowDoubleClicked() && a.MainWin != nil {
 			a.MainWin.ToggleMaximize()

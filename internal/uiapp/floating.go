@@ -125,13 +125,6 @@ func (a *App) shapeFloating(w *mygo.Window) {
 	}
 }
 
-// within moves r into area, as far as it fits.
-func within(r, area mygo.Rectangle) mygo.Rectangle {
-	r.X = max(area.X, min(r.X, area.X+area.Width-r.Width))
-	r.Y = max(area.Y, min(r.Y, area.Y+area.Height-r.Height))
-	return r
-}
-
 // pinFloating keeps the floating window above the others, or no longer, from now on.
 func (a *App) pinFloating(on bool) {
 	if a.TimerWin != nil {

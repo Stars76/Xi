@@ -976,10 +976,11 @@ func (a *App) OpenMainWindow() {
 		return
 	}
 
+	size := roomFor(mygo.Size{Width: mainWidth, Height: mainHeight}, mygo.Screen.PrimaryDisplay().WorkArea)
 	opts := mygo.WindowOptions{
 		Title:           "汐",
-		Width:           1060,
-		Height:          780,
+		Width:           size.Width,
+		Height:          size.Height,
 		MinWidth:        minMainWidth,
 		MinHeight:       minMainHeight,
 		BackgroundColor: a.windowBgCSS(),
@@ -993,6 +994,8 @@ func (a *App) OpenMainWindow() {
 		opts.HideWindowButtons = true
 	}
 	w := mygo.NewWindow(opts)
+	keepReachable(w) // where it was the last time
+	w.OnUnmaximize(func() { keepReachable(w) })
 	_ = w.SetIcon(assets.AppIconPNG)
 	w.OnClose(func(e *mygo.CloseEvent) {
 		if a.quitting {

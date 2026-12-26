@@ -27,6 +27,47 @@ func TestCardStaysOnTheScreen(t *testing.T) {
 	}
 }
 
+func TestMainWindowFitsTheScreen(t *testing.T) {
+	for _, tc := range []struct{ width, height, wantWidth, wantHeight int }{
+		{1920, 1032, 1060, 780}, // 1920 × 1080
+		{1536, 816, 1060, 768},  // at 125 %
+		{1280, 672, 1060, 624},  // at 150 %
+		{1097, 569, 1049, 560},  // at 175 %
+		{0, 0, 1060, 780},       // unknown
+	} {
+		got := roomFor(mygo.Size{Width: mainWidth, Height: mainHeight}, mygo.Rectangle{Width: tc.width, Height: tc.height})
+		if got != (mygo.Size{Width: tc.wantWidth, Height: tc.wantHeight}) {
+			t.Errorf("on a screen of %d × %d it opens with %v", tc.width, tc.height, got)
+		}
+	}
+}
+
+func TestMainWindowCanBeReached(t *testing.T) {
+	big, right := mygo.Rectangle{Width: 1920, Height: 1032}, mygo.Rectangle{X: 1920, Y: 100, Width: 1920, Height: 1032}
+	notebook := mygo.Rectangle{Width: 1280, Height: 672}
+	for name, tc := range map[string]struct {
+		r, area mygo.Rectangle
+		areas   []mygo.Rectangle
+		want    mygo.Rectangle
+	}{
+		"in the middle":               {mygo.Rectangle{X: 430, Y: 126, Width: 1060, Height: 780}, big, nil, mygo.Rectangle{X: 430, Y: 126, Width: 1060, Height: 780}},
+		"snapped to the left":         {mygo.Rectangle{X: -7, Y: 0, Width: 974, Height: 1039}, big, nil, mygo.Rectangle{X: -7, Y: 0, Width: 974, Height: 1039}},
+		"snapped to the right":        {mygo.Rectangle{X: 953, Y: 0, Width: 974, Height: 1039}, big, nil, mygo.Rectangle{X: 953, Y: 0, Width: 974, Height: 1039}},
+		"its foot below the screen":   {mygo.Rectangle{X: 430, Y: 700, Width: 1060, Height: 780}, big, nil, mygo.Rectangle{X: 430, Y: 700, Width: 1060, Height: 780}},
+		"on two screens":              {mygo.Rectangle{X: 1400, Y: 200, Width: 1060, Height: 780}, right, []mygo.Rectangle{big, right}, mygo.Rectangle{X: 1400, Y: 200, Width: 1060, Height: 780}},
+		"its title above the screen":  {mygo.Rectangle{X: 110, Y: -54, Width: 1060, Height: 780}, notebook, nil, mygo.Rectangle{X: 110, Y: 0, Width: 1060, Height: 672}},
+		"its buttons past the screen": {mygo.Rectangle{X: 700, Y: 40, Width: 1060, Height: 600}, notebook, nil, mygo.Rectangle{X: 220, Y: 40, Width: 1060, Height: 600}},
+		"from a bigger screen":        {mygo.Rectangle{X: 466, Y: 40, Width: 1500, Height: 1300}, notebook, nil, mygo.Rectangle{X: 0, Y: 0, Width: 1280, Height: 672}},
+	} {
+		if tc.areas == nil {
+			tc.areas = []mygo.Rectangle{tc.area}
+		}
+		if got := reachable(tc.r, tc.area, tc.areas); got != tc.want {
+			t.Errorf("%s: %v goes to %v, want %v", name, tc.r, got, tc.want)
+		}
+	}
+}
+
 // clockApp opens the app with a task of today and both windows; the tests move its clock.
 func clockApp(t *testing.T) (a *App, c *shotClock, main, pip *ui.Tester) {
 	t.Helper()
