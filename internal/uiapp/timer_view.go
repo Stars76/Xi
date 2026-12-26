@@ -103,6 +103,7 @@ func (a *App) TimerView(c *ui.Context) {
 		// Layer 0: Shared 1:1 interactive character sea canvas (synced with Focus Clock)
 		sc := a.seaSceneSnapshot()
 		seaBox := ui.Box(c).Absolute().Top(0).Right(0).Bottom(0).Left(0).ZIndex(0).PassThrough()
+		var dry ui.Element // the countdown, built further down
 		a.stageSea.Draw(c, seaBox, SeaView{
 			RemainRatio:  remainRatio,
 			RemainSec:    t.LeftSec,
@@ -124,6 +125,7 @@ func (a *App) TimerView(c *ui.Context) {
 			Now:          a.liveNow(),
 			OnEncounter:  a.recordNaturalEncounter,
 			MaxFPS:       frameCap(c, restPipFPS),
+			Dry:          dryPlace{Box: func() ui.Rect { return dry.LayoutBounds() }, Radius: 32, Reach: 40},
 		})
 
 		// Layer 2: Main foreground column (explicit Absolute + ZIndex(2) so it ALWAYS sits cleanly ABOVE the sea & veils)
@@ -172,7 +174,8 @@ func (a *App) TimerView(c *ui.Context) {
 				if prefs.HighContrast {
 					numWrap.Radius(16).Background(p.TimerHCBack).Border(1, p.Line)
 				} else {
-					clearing(numWrap, 32, 20, p)
+					dry = numWrap
+					overScene(numWrap, p)
 				}
 				numWrap.Children(func() {
 					if t.Task != nil && t.Task.Title != "" {

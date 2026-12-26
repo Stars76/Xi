@@ -1,6 +1,7 @@
 package uiapp
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"math"
@@ -75,7 +76,10 @@ func TestTextIsLegible(t *testing.T) {
 
 // lookApp is an app with a day's worth of data in one of the themes, on one of the pages.
 func lookApp(t *testing.T, theme, page string) (*App, Palette) {
-	c := &shotClock{wall: time.Date(2026, 9, 9, 13, 5, 0, 0, time.Local)}
+	return lookAppAt(t, &shotClock{wall: time.Date(2026, 9, 9, 13, 5, 0, 0, time.Local)}, theme, page)
+}
+
+func lookAppAt(t *testing.T, c *shotClock, theme, page string) (*App, Palette) {
 	a := newClockApp(t, t.TempDir(), c)
 	seedShotData(a, c.wall)
 	a.Timer.SetPrefs(timer.PrefsPatch{Theme: &theme})
@@ -122,6 +126,64 @@ func TestSeaKeepsClearOfText(t *testing.T) {
 			} else if name == "the Focus Clock" {
 				t.Errorf("%s: no tasks to choose from", theme)
 			}
+		}
+	}
+}
+
+// A whale that surfaces above the countdown is whole, though the water keeps away there. One
+// that surfaces behind the digits leaves them readable.
+func TestWhaleNextToTheTime(t *testing.T) {
+	for _, theme := range []string{"light", "dark"} {
+		// The countdown and what is to be seen in r, a whale having come up after so many minutes.
+		look := func(minutes int) (digits, whale ui.Rect, p Palette, see func(r ui.Rect, fn func(ui.Color))) {
+			c := &shotClock{wall: time.Date(2026, 9, 9, 13, 5, 0, 0, time.Local)}
+			a, p := lookAppAt(t, c, theme, "focus")
+			a.Timer.Command("start")
+			c.advance(time.Duration(minutes) * time.Minute)
+			a.Timer.Tick()
+			tt := ui.NewTester(a.MainView, 720, 560)
+			tt.Frame()
+			a.stageSea.TriggerEncounter(EncounterWhale, c.wall.Add(-5*time.Second), false)
+			a.stageSea.scene.active.dir = -1
+			tt.Advance(time.Millisecond)
+			tt.Frame()
+			digits, ok := tt.Find(fmt.Sprintf("%d:00", 25-minutes))
+			if !ok {
+				t.Fatal("no countdown")
+			}
+			img := tt.Image()
+			return digits, a.stageSea.scene.active.bounds, p, func(r ui.Rect, fn func(ui.Color)) {
+				for y := int(r.Y); y < int(r.Y+r.H); y++ {
+					for x := int(r.X); x < int(r.X+r.W); x++ {
+						q := img.RGBAAt(x, y)
+						fn(ui.Color{R: q.R, G: q.G, B: q.B, A: 255})
+					}
+				}
+			}
+		}
+
+		digits, whale, p, see := look(9)
+		row := whale.H / float32(len(artWhale))
+		bottom := whale.Y + 7*row // the rest is under water
+		if gap := digits.Y - bottom; gap < 0 || gap > 30 {
+			t.Fatalf("%s: the whale is %v above the digits", theme, gap)
+		}
+		var most, last float64
+		see(whale, func(q ui.Color) { most = max(most, contrast(q, p.Paper)) })
+		see(ui.Rect{X: whale.X, Y: bottom - row, W: whale.W, H: row}, func(q ui.Color) { last = max(last, contrast(q, p.Paper)) })
+		if last < 0.9*most {
+			t.Errorf("%s: the whale fades out towards the digits, from a contrast of %.1f to %.1f", theme, most, last)
+		}
+
+		digits, whale, p, see = look(12)
+		over := ui.Rect{X: digits.X, Y: digits.Y + 12, W: whale.X + whale.W - digits.X, H: 8} // the digits begin below
+		if whale.Y > over.Y || whale.Y+5*row < over.Y+over.H {
+			t.Fatalf("%s: the whale at %v is not behind the digits at %v", theme, whale, digits)
+		}
+		least, there := math.Inf(1), false
+		see(over, func(q ui.Color) { least, there = min(least, contrast(p.Navy, q)), there || q != p.Paper })
+		if least < 4.5 || !there {
+			t.Errorf("%s: the digits have a contrast of %.1f with a whale behind them, which shows: %v", theme, least, there)
 		}
 	}
 }

@@ -54,6 +54,7 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 	}
 	root.Children(func() {
 		seaBox := ui.Box(c).Absolute().Top(0).Right(0).Bottom(0).Left(0).ZIndex(0).PassThrough()
+		var dry ui.Element // the countdown, built further down
 		a.stageSea.Draw(c, seaBox, SeaView{
 			RemainRatio:  remainRatio,
 			RemainSec:    t.LeftSec,
@@ -75,6 +76,7 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 			Now:          a.liveNow(),
 			OnEncounter:  a.recordNaturalEncounter,
 			MaxFPS:       frameCap(c, restFPS),
+			Dry:          dryPlace{Box: func() ui.Rect { return dry.LayoutBounds() }, Radius: 44, Reach: 68},
 		})
 
 		// Layer 2: Foreground immersive stage
@@ -140,7 +142,8 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 				if prefs.HighContrast {
 					numWrap.Radius(20).Background(p.TimerHCBack).Border(1, p.Line)
 				} else {
-					clearing(numWrap, 44, 34, p)
+					dry = numWrap
+					overScene(numWrap, p)
 				}
 				numWrap.Children(func() {
 					weight := 600

@@ -278,6 +278,37 @@ type SeaView struct {
 
 	MaxFPS float32 // the most frames a second to paint, 0 = as many as the motion needs
 	Shore  float32 // how much of a tide ribbon's left end stays dry, for a text there
+	Dry    dryPlace
+}
+
+// dryPlace is where the water stays away from, as around the countdown: it fades out towards
+// the box over Reach. What swims in the sea does not.
+type dryPlace struct {
+	Box    func() ui.Rect // asked when the sea is painted, as it is built before what lies over it
+	Radius float32        // of the box's corners
+	Reach  float32
+}
+
+// water returns how much of the water there is at x, y, from 0 to 1, for a dry place in r.
+func (d dryPlace) water(r ui.Rect) func(x, y float64) float64 {
+	var box ui.Rect
+	if d.Box != nil {
+		box = d.Box()
+	}
+	if box.W <= 0 || d.Reach <= 0 {
+		return func(x, y float64) float64 { return 1 }
+	}
+	rad, reach := float64(d.Radius), float64(d.Reach)
+	x0, x1 := float64(box.X-r.X)+rad, float64(box.X+box.W-r.X)-rad
+	y0, y1 := float64(box.Y-r.Y)+rad, float64(box.Y+box.H-r.Y)-rad
+	return func(x, y float64) float64 {
+		dx := math.Max(0, math.Max(x0-x, x-x1))
+		dy := math.Max(0, math.Max(y0-y, y-y1))
+		if dx > rad+reach || dy > rad+reach {
+			return 1
+		}
+		return smoothstep01((math.Hypot(dx, dy) - rad) / reach)
+	}
 }
 
 func (s *SeaState) Draw(c *ui.Context, box ui.Element, v SeaView) {
@@ -420,6 +451,7 @@ func (s *SeaState) Draw(c *ui.Context, box ui.Element, v SeaView) {
 		if light.strength > 0 {
 			s.lit.of(colors, light.col)
 		}
+		water := v.Dry.water(r)
 		flash := stormFlash(v, tt)
 		flashStep := -2 // on paper, light is less ink
 		if v.Dark {
@@ -466,6 +498,10 @@ func (s *SeaState) Draw(c *ui.Context, box ui.Element, v SeaView) {
 				if H > 1 {
 					H = 1
 				}
+				left := water(x, y)
+				if left < 0.03 {
+					continue
+				}
 				depth := (H - seaSurfaceH) / (1 - seaSurfaceH) // 0 at the waterline .. 1 in deep water
 				idx := seaBodyGlyphs[min(2, int(depth*3))]
 				ci := min(len(colors)-1, 2+int(math.Round(depth*float64(len(colors)-3))))
@@ -503,7 +539,7 @@ func (s *SeaState) Draw(c *ui.Context, box ui.Element, v SeaView) {
 				if alpha > 1 {
 					alpha = 1
 				}
-				alpha = math.Round(alpha*16) / 16
+				alpha = math.Round(alpha*left*16) / 16
 				yOff := waveSin * cellF * 0.16
 				gx := r.X + float32(x) - advances[idx]/2
 				gy := r.Y + float32(y-half+yOff) + ascents[idx] + float32(cellF-float64(ascents[idx]))*0.18

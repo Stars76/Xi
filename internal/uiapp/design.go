@@ -89,7 +89,13 @@ func outlineBtn(c *ui.Context, label string, fs float32, p Palette) ui.Element {
 	return b
 }
 
-// clearing keeps the sea off the digits on el: the water fades out around it over some reach.
-func clearing(el ui.Element, radius, reach float32, p Palette) ui.Element {
-	return el.Radius(radius).Background(p.Paper).Shadow(0, 0, reach, reach, p.Paper)
+// overScene keeps the digits on el readable while an encounter or the weather passes behind
+// them, which shows only faintly there. The water itself stays away: see dryPlace.
+func overScene(el ui.Element, p Palette) ui.Element {
+	veil := p.Paper.Alpha(0.72)
+	return el.Draw(func(pt *ui.Painter, r ui.Rect) {
+		r = ui.Rect{X: r.X + 14, Y: r.Y + 22, W: r.W - 28, H: r.H - 36}
+		pt.Fill(r, veil, 22)
+		pt.Shadow(r, 22, 0, 0, 8, 4, veil)
+	})
 }
