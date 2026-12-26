@@ -46,9 +46,13 @@ function Start-Xi([string[]]$arguments) {
 
 # Finds a window of the app, and presses a button in one, by their names, as a screen reader does.
 $element = [Windows.Automation.AutomationElement]
-function Find-Window($p, [string]$name) {
+function Get-Window($p, [string]$name) {
   $its = [Windows.Automation.PropertyCondition]::new($element::ProcessIdProperty, $p.Id)
-  $window = $element::RootElement.FindAll("Children", $its) | Where-Object { $_.Current.Name -eq $name } | Select-Object -First 1
+  $element::RootElement.FindAll("Children", $its) | Where-Object { $_.Current.Name -eq $name } | Select-Object -First 1
+}
+
+function Find-Window($p, [string]$name) {
+  $window = Get-Window $p $name
   if (-not $window) { throw "there is no window $name" }
   $window
 }
@@ -59,6 +63,15 @@ function Press-Button($p, [string]$window, [string]$name) {
   if (-not $button) { throw "there is no $name in the window $window" }
   $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
   Start-Sleep 2
+}
+
+# Starts the app that runs once more, which has it show the little window to write a task down in.
+function Open-NewTask($p) {
+  (Start-Process "$dir\Xi.exe" "--new-task" -PassThru).WaitForExit()
+  Wait-Until "the little window for a new task is there" { Get-Window $p "记一件事" }
+  Start-Sleep 1
+  $null = Find-Window $p "记一件事"
+  $null = $shell.AppActivate("记一件事")
 }
 
 # The screen of a build machine is smaller than the main window would like to be.
@@ -117,17 +130,38 @@ try {
     }
   }
 
+  # From another program: the little window comes over it, keeps what is in it while the user is elsewhere,
+  # and is gone as soon as the task is written down.
+  $other = Start-Process notepad -PassThru
+  Wait-Until "the other program shows a window" { $other.Refresh(); $other.MainWindowHandle -ne 0 }
+  Open-NewTask $p
+  [Windows.Forms.SendKeys]::SendWait("买牛奶")
+  Start-Sleep 1
+  Save-Picture "new-task"
+  $null = $shell.AppActivate($other.Id)
+  Wait-Until "the little window makes way for another program" { -not (Get-Window $p "记一件事") }
+  Open-NewTask $p
+  [Windows.Forms.SendKeys]::SendWait("和面包{ENTER}")
+  Wait-Until "the little window is gone with the task" { -not (Get-Window $p "记一件事") }
+  $other.Kill()
+
   Install
   if (-not $p.HasExited) { throw "the installer left the old version running" }
   if ($p.ExitCode) { throw "the old version ended with $($p.ExitCode)" }
   $saved = Get-Content "$data\sisy-store.json" -Raw -Encoding utf8 | ConvertFrom-Json
-  if ("$($saved.data.'sisy-focus-state-v2' | ConvertTo-Json -Depth 20)" -notmatch "整理 README 截图") { throw "the task is not saved" }
+  foreach ($task in "整理 README 截图", "买牛奶和面包") {
+    if ("$($saved.data.'sisy-focus-state-v2' | ConvertTo-Json -Depth 20)" -notmatch $task) { throw "the task $task is not saved" }
+  }
   if (-not $saved.data.'sisy-timer-state'.running) { throw "the round is not saved" }
-  Write-Host "updated while it ran, with the task and the round saved"
+  Write-Host "updated while it ran, with the tasks and the round saved"
 
   # New users have the theme of Windows.
   Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize AppsUseLightTheme 0
-  $p = Start-Xi
+  $p = Start-Xi "--new-task"
+  $null = Find-Window $p "记一件事" # it does not take the start of the app for the user turning away
+  (Start-Process "$dir\Xi.exe" -PassThru).WaitForExit()
+  Wait-Until "the main window is there" { Get-Window $p "汐" }
+  Start-Sleep 2
   Assert-OnScreen $p
   Save-Picture "after-update"
   Set-Content "$dir\mine.txt" "not of the installer"

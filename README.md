@@ -28,6 +28,10 @@
 | :---: | :---: |
 | ![深海夜蓝灯塔](docs/screenshots/focus-night-dark.png) | ![年度热力图](docs/screenshots/stats-heatmap.png) |
 
+| 日历 · 旁边就是那天的安排 | 每周统计 · 每天多少分钟，时间花在哪 |
+| :---: | :---: |
+| ![日历](docs/screenshots/calendar.png) | ![每周统计](docs/screenshots/stats-week.png) |
+
 ---
 
 ## 核心特性

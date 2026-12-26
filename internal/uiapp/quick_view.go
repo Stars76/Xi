@@ -3,6 +3,7 @@ package uiapp
 import (
 	"cmp"
 	"strings"
+	"time"
 
 	"github.com/Stars76/Xi/internal/assets"
 	"github.com/Stars76/Xi/internal/dateutil"
@@ -14,6 +15,10 @@ import (
 // is, or they turn to something else.
 
 const quickWidth, quickHeight = 580, 104
+
+// quickSettles is how long after it opens the little window may lose the keyboard without the user having
+// turned away: the app itself is still starting, or the menu they chose it from is still closing.
+const quickSettles = 600 * time.Millisecond
 
 // openNewTask has the user write a new task: in the main window if they are in it, or else in the little one.
 func (a *App) openNewTask() {
@@ -44,7 +49,19 @@ func (a *App) openNewTask() {
 		Content:           ui.View(a.QuickView),
 	})
 	_ = w.SetIcon(assets.AppIconPNG)
-	w.OnBlur(w.Close)
+	opened := time.Now()
+	w.OnBlur(func() {
+		if time.Since(opened) > quickSettles {
+			w.Close()
+		}
+	})
+	time.AfterFunc(quickSettles, func() {
+		mygo.RunOnMain(func() {
+			if !w.IsDestroyed() && !w.IsFocused() {
+				w.Focus()
+			}
+		})
+	})
 	w.OnClosed(func() { a.quickWin = nil })
 	a.quickWin = w
 	w.Focus()

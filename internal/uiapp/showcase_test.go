@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Stars76/Xi/internal/dateutil"
 	"github.com/Stars76/Xi/internal/store"
 	"github.com/Stars76/Xi/internal/timer"
 	"github.com/egoist/mygo/ui"
@@ -72,7 +73,8 @@ func seedShotData(a *App, day time.Time) {
 		}
 		past := day.AddDate(0, 0, -d)
 		for k := 0; k < 1+int(h*4); k++ {
-			add(past, 9+k*2, []int{25, 45, 25, 50}[k%4], "深度工作", "")
+			title := []string{"写季度总结", "读论文", "改设计稿", "练口语", "深度工作"}[int(cellHash(d, k)*5)]
+			add(past, 9+k*2, []int{25, 45, 25, 50}[k%4], title, "")
 		}
 	}
 	add(day, 9, 50, ts[2].Title, ts[2].ID)
@@ -128,6 +130,30 @@ func TestShowcaseShots(t *testing.T) {
 		a.stageSea.TriggerEncounter(EncounterAngler, c.wall, false)
 		c.advance(9 * time.Second)
 		saveShot(t, tt, c, dir, "showcase", 60)
+	}
+
+	// README: the Calendar with a day ahead beside it, and the week in Stats.
+	{
+		c := &shotClock{wall: time.Date(2026, 11, 27, 14, 5, 0, 0, time.Local)}
+		a := newShotApp(t, c)
+		seedShotData(a, c.wall)
+		for _, of := range [][3]string{
+			{"2026-11-28", "爬山，带上相机", "08:00"}, {"2026-11-29", "整理照片", ""},
+			{"2026-11-30", "提交季度总结", "10:00"}, {"2026-11-30", "和设计师过一遍新图标", "15:30"}, {"2026-11-30", "取快递", ""},
+			{dateutil.Someday, "学一首吉他曲", ""}, {dateutil.Someday, "给阳台换几盆花", ""},
+		} {
+			a.Todo.AddTaskOn(of[0], of[1], of[2])
+		}
+		tt := ui.NewTester(a.MainView, 1060, 780)
+		tt.SetScale(2)
+		tt.Key(ui.Ctrl, ui.Key3)
+		a.goDay("2026-11-30")
+		saveShot(t, tt, c, dir, "calendar", 6)
+
+		tt.Key(ui.Ctrl, ui.Key4)
+		a.statsTab = 1
+		a.weeksBack = 1
+		saveShot(t, tt, c, dir, "stats-week", 6)
 	}
 
 	// README: Today, the Focus Clock with a whale by day, and the year in Stats.
