@@ -279,7 +279,7 @@ type SeaView struct {
 	MaxFPS float32 // the most frames a second to paint, 0 = as many as the motion needs
 	Shore  float32 // how much of a tide ribbon's left end stays dry, for a text there
 	Sky    float32 // how much of the sea's top stays free of water, for the title bar there
-	Dry    dryPlace
+	Dry    *dryPlace
 	Pip    bool // this is the sea of the floating window
 }
 
@@ -291,33 +291,50 @@ func seaLevel(remain float64) float64 {
 	return math.Min(remain, even+(remain-even)*(full-even)/(1-even))
 }
 
-// dryPlace is where the water stays away from, as around the countdown: it fades out towards
-// the box over Reach. What swims in the sea does not.
+// dryPlace is the text that stands in the sea, as the countdown does: the water leaves dryGap free around
+// it, and comes back over dryReach. What swims in the sea does not stay away.
 type dryPlace struct {
-	Box    func() ui.Rect // asked when the sea is painted, as it is built before what lies over it
-	Radius float32        // of the box's corners
-	Reach  float32
+	boxes []func() ui.Rect // asked when the sea is painted, as it is built before what lies over it
 }
 
-// water returns how much of the water there is at x, y, from 0 to 1, for a dry place in r.
-func (d dryPlace) water(r ui.Rect) func(x, y float64) float64 {
-	var box ui.Rect
-	if d.Box != nil {
-		box = d.Box()
-	}
-	if box.W <= 0 || d.Reach <= 0 {
-		return func(x, y float64) float64 { return 1 }
-	}
-	rad, reach := float64(d.Radius), float64(d.Reach)
-	x0, x1 := float64(box.X-r.X)+rad, float64(box.X+box.W-r.X)-rad
-	y0, y1 := float64(box.Y-r.Y)+rad, float64(box.Y+box.H-r.Y)-rad
-	return func(x, y float64) float64 {
-		dx := math.Max(0, math.Max(x0-x, x-x1))
-		dy := math.Max(0, math.Max(y0-y, y-y1))
-		if dx > rad+reach || dy > rad+reach {
-			return 1
+const dryGap, dryReach = 4, 10
+
+// hold has the water stay away from the text on el, and keeps it readable while an encounter or the weather
+// passes behind it, which shows only faintly there. ink is where in the box of el the text is.
+func (d *dryPlace) hold(el ui.Element, p Palette, ink func(ui.Rect) ui.Rect) {
+	d.boxes = append(d.boxes, func() ui.Rect { return ink(el.LayoutBounds()) })
+	veil := p.Paper.Alpha(0.72)
+	el.Draw(func(pt *ui.Painter, r ui.Rect) {
+		r = ink(r)
+		const more = 6
+		r = ui.Rect{X: r.X - more, Y: r.Y - more, W: r.W + 2*more, H: r.H + 2*more}
+		pt.Fill(r, veil, 10)
+		pt.Shadow(r, 10, 0, 0, 6, 0, veil)
+	})
+}
+
+// water returns how much there is, from 0 to 1, of a glyph of the water in the middle of x, y that reaches
+// half to every side, in a sea at r.
+func (d *dryPlace) water(r ui.Rect, half float64) func(x, y float64) float64 {
+	var boxes []ui.Rect
+	if d != nil {
+		for _, box := range d.boxes {
+			if b := box(); b.W > 0 {
+				boxes = append(boxes, b)
+			}
 		}
-		return smoothstep01((math.Hypot(dx, dy) - rad) / reach)
+	}
+	return func(x, y float64) float64 {
+		left := 1.0
+		for _, b := range boxes {
+			x0, y0 := float64(b.X-r.X), float64(b.Y-r.Y)
+			dx := math.Max(0, math.Max(x0-x, x-x0-float64(b.W))-half)
+			dy := math.Max(0, math.Max(y0-y, y-y0-float64(b.H))-half)
+			if dx < dryGap+dryReach && dy < dryGap+dryReach {
+				left = math.Min(left, smoothstep01((math.Hypot(dx, dy)-dryGap)/dryReach))
+			}
+		}
+		return left
 	}
 }
 
@@ -457,7 +474,7 @@ func (s *SeaState) Draw(c *ui.Context, box ui.Element, v SeaView) {
 		if light.strength > 0 {
 			s.lit.of(colors, light.col)
 		}
-		water := v.Dry.water(r)
+		water := v.Dry.water(r, cellF*0.3)
 		flash := stormFlash(v, tt)
 		flashStep := -2 // on paper, light is less ink
 		if v.Dark {
@@ -504,7 +521,8 @@ func (s *SeaState) Draw(c *ui.Context, box ui.Element, v SeaView) {
 				if H > 1 {
 					H = 1
 				}
-				left := water(x, y)
+				yOff := waveSin * cellF * 0.16
+				left := water(x, y+yOff)
 				if v.Sky > 0 {
 					left *= smoothstep01((y - float64(v.Sky)) / 48)
 				}
@@ -549,7 +567,6 @@ func (s *SeaState) Draw(c *ui.Context, box ui.Element, v SeaView) {
 					alpha = 1
 				}
 				alpha = math.Round(alpha*left*16) / 16
-				yOff := waveSin * cellF * 0.16
 				gx := r.X + float32(x) - advances[idx]/2
 				gy := r.Y + float32(y-half+yOff) + ascents[idx] + float32(cellF-float64(ascents[idx]))*0.18
 				p.Glyphs(glyphs[idx], gx, gy, col.Alpha(float32(alpha)))

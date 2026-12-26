@@ -54,7 +54,7 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 	}
 	root.Children(func() {
 		seaBox := ui.Box(c).Absolute().Top(0).Right(0).Bottom(0).Left(0).ZIndex(0).PassThrough()
-		var dry ui.Element // the countdown, built further down
+		var dry dryPlace // for the countdown, built further down
 		a.stageSea.Draw(c, seaBox, SeaView{
 			RemainRatio:  remainRatio,
 			RemainSec:    t.LeftSec,
@@ -77,7 +77,7 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 			OnEncounter:  a.recordNaturalEncounter,
 			MaxFPS:       frameCap(c, restFPS),
 			Sky:          PagePadTop + 36,
-			Dry:          dryPlace{Box: func() ui.Rect { return dry.LayoutBounds() }, Radius: 44, Reach: 68},
+			Dry:          &dry,
 		})
 
 		// Layer 2: Foreground immersive stage
@@ -122,23 +122,26 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 			// Center floating numeral + primary controls
 			ui.Column(c).Grow(1).FillWidth().Center().Gap(16).Children(func() {
 				timeStr := dateutil.FmtDuration(t.LeftSec, prefs.ShowSeconds)
-				numWrap := ui.Column(c).Center().Gap(6).Padding(14, 30)
-				if a.highContrast(c) {
-					numWrap.Radius(20).Background(p.TimerHCBack).Border(1, p.Line)
-				} else {
-					dry = numWrap
-					overScene(numWrap, p)
+				winW, winH := c.Size()
+				size := countdownFor(winW*0.115, winH*0.155, 92, 168)
+				numWrap := ui.Column(c).Center().Gap(6)
+				strong, weight := a.highContrast(c), 600
+				if strong {
+					numWrap.Padding(14, 30).Radius(20).Background(p.TimerHCBack).Border(1, p.Line)
+					weight = 800
 				}
 				numWrap.Children(func() {
-					weight := 600
-					if a.highContrast(c) {
-						weight = 800
-					}
-					rollDigits(c, ui.Text(c, timeStr).Font(FontNum).FontSize(92).FontWeight(weight).
+					digits := rollDigits(c, ui.Text(c, timeStr).Font(FontNum).FontSize(float32(size)).LineHeight(1).FontWeight(weight).
 						FontFeatures("tnum").TextColor(p.Navy).SingleLine(), prefs.Motion)
+					if !strong {
+						dry.hold(digits, p, size.ink)
+					}
 					if t.Plan != nil {
-						ui.Textf(c, "%s · 第 %d / %d 段", t.Plan.Name, t.Plan.Index+1, t.Plan.Total).
+						line := ui.Textf(c, "%s · 第 %d / %d 段", t.Plan.Name, t.Plan.Index+1, t.Plan.Total).
 							FontSize(13).FontWeight(700).TextColor(p.BlueDeep)
+						if !strong {
+							dry.hold(line, p, wholeLine)
+						}
 					}
 				})
 

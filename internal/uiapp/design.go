@@ -13,7 +13,7 @@ import "github.com/egoist/mygo/ui"
 //   - There is one primary button, and a page has it once: for the thing most people come to do.
 //     The other actions get an outline (outlineBtn).
 //   - Text has a contrast of 4.5:1 or more to what it stands on, in both themes. Nothing moves
-//     behind it: the sea keeps clear of the countdown (clearing).
+//     behind it: the sea keeps clear of the countdown (dryPlace).
 //   - The Calendar and Stats pages keep their own established layout and chart style.
 //
 // Type scale. Text is set at one of these sizes and nothing in between:
@@ -122,13 +122,23 @@ func dialogTitle(c *ui.Context, text string, p Palette, shut func()) {
 	})
 }
 
-// overScene keeps the digits on el readable while an encounter or the weather passes behind
-// them, which shows only faintly there. The water itself stays away: see dryPlace.
-func overScene(el ui.Element, p Palette) ui.Element {
-	veil := p.Paper.Alpha(0.72)
-	return el.Draw(func(pt *ui.Painter, r ui.Rect) {
-		r = ui.Rect{X: r.X + 14, Y: r.Y + 22, W: r.W - 28, H: r.H - 36}
-		pt.Fill(r, veil, 22)
-		pt.Shadow(r, 22, 0, 0, 8, 4, veil)
-	})
+// countdown is the size of the digits that stand in the sea. They grow with the window.
+type countdown float32
+
+// countdownFor returns the size for a window: that share of its width or height which is less, within bounds.
+// It goes in steps, for the digits not to be made anew at every pixel of a window being resized.
+func countdownFor(w, h, least, most float32) countdown {
+	const step = 4
+	return countdown(min(most, max(least, step*float32(int(min(w, h)/step)))))
 }
+
+// ink is where the digits show in the line of text they are, which is a good deal higher.
+func (size countdown) ink(line ui.Rect) ui.Rect {
+	const above, below = 0.72, 0.03 // the baseline, of a digit; the round ones reach below
+	m := ui.Font{Family: FontNum, Size: float32(size)}.Metrics()
+	base := line.Y + (line.H-m.Ascent-m.Descent)/2 + m.Ascent
+	return ui.Rect{X: line.X, Y: base - above*float32(size), W: line.W, H: (above + below) * float32(size)}
+}
+
+// wholeLine is the ink of small text, as dryPlace.hold wants it.
+func wholeLine(line ui.Rect) ui.Rect { return line }
