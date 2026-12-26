@@ -13,8 +13,9 @@ import (
 
 const (
 	TickInterval   = 250 * time.Millisecond
-	PersistEvery   = 5 * time.Second
 	ClockJumpLimit = 5 * time.Second
+	// endDriftLimit is how far the end of a running round may move before it is saved again.
+	endDriftLimit = 2 * time.Second
 )
 
 type PlanPreset struct {
@@ -171,6 +172,7 @@ type Event struct {
 	Day            string `json:"day,omitempty"`
 	Prev           string `json:"prev,omitempty"`
 	TaskID         string `json:"taskId,omitempty"`
+	TaskDay        string `json:"taskDay,omitempty"`
 	TaskTitle      string `json:"taskTitle,omitempty"`
 	Name           string `json:"name,omitempty"`
 	Key            string `json:"key,omitempty"`
@@ -222,7 +224,7 @@ type Engine struct {
 	stats         store.TimerStats
 	st            *runtimeState
 	revision      int
-	lastPersist   int64
+	savedEndAtMs  int64 // when the running round ends, as last saved
 	lastWallMs    int64
 	lastMonoMs    int64
 	clockJumpAt   int64
@@ -347,42 +349,23 @@ func (e *Engine) Prefs() Prefs {
 	return e.prefs
 }
 
+// History returns every focus record, oldest first. The slice is shared: don't change it.
 func (e *Engine) History() []store.HistoryEntry {
-	var list []store.HistoryEntry
-	if e.store.GetJSON(store.KeyTimerHistory, &list) && list != nil {
-		return list
-	}
-	return []store.HistoryEntry{}
+	return e.store.History()
 }
 
-// DeleteHistoryByIndices permanently removes specific history entries, recalculates today's stats, and returns removed items for undo.
-func (e *Engine) DeleteHistoryByIndices(indices []int) []store.HistoryEntry {
-	if len(indices) == 0 {
+// DeleteHistoryEntries permanently removes history entries, recalculates today's stats, and returns removed items for undo.
+func (e *Engine) DeleteHistoryEntries(entries []store.HistoryEntry) []store.HistoryEntry {
+	if len(entries) == 0 {
 		return nil
 	}
-	drop := make(map[int]bool, len(indices))
-	for _, idx := range indices {
-		drop[idx] = true
-	}
-
 	e.mu.Lock()
-	var list []store.HistoryEntry
-	_ = e.store.GetJSON(store.KeyTimerHistory, &list)
-	kept := make([]store.HistoryEntry, 0, len(list))
-	removed := make([]store.HistoryEntry, 0, len(indices))
-	for i, item := range list {
-		if drop[i] {
-			removed = append(removed, item)
-		} else {
-			kept = append(kept, item)
-		}
-	}
+	removed := e.store.DeleteHistory(entries)
 	if len(removed) == 0 {
 		e.mu.Unlock()
 		return nil
 	}
-	_ = e.store.SetJSON(store.KeyTimerHistory, kept)
-	e.recomputeTodayStatsFromHistoryLocked(kept)
+	e.recomputeTodayStatsLocked()
 	snap, bcb := e.prepareBroadcastLocked()
 	e.mu.Unlock()
 
@@ -392,20 +375,14 @@ func (e *Engine) DeleteHistoryByIndices(indices []int) []store.HistoryEntry {
 	return removed
 }
 
-// RestoreHistoryEntries re-appends previously deleted history entries (for undo) and recalculates today's stats.
+// RestoreHistoryEntries puts previously deleted history entries back (for undo) and recalculates today's stats.
 func (e *Engine) RestoreHistoryEntries(entries []store.HistoryEntry) {
 	if len(entries) == 0 {
 		return
 	}
 	e.mu.Lock()
-	var list []store.HistoryEntry
-	_ = e.store.GetJSON(store.KeyTimerHistory, &list)
-	list = append(list, entries...)
-	if len(list) > store.HistoryMax {
-		list = list[len(list)-store.HistoryMax:]
-	}
-	_ = e.store.SetJSON(store.KeyTimerHistory, list)
-	e.recomputeTodayStatsFromHistoryLocked(list)
+	e.addHistoryLocked(entries...)
+	e.recomputeTodayStatsLocked()
 	snap, bcb := e.prepareBroadcastLocked()
 	e.mu.Unlock()
 
@@ -414,10 +391,10 @@ func (e *Engine) RestoreHistoryEntries(entries []store.HistoryEntry) {
 	}
 }
 
-func (e *Engine) recomputeTodayStatsFromHistoryLocked(list []store.HistoryEntry) {
+func (e *Engine) recomputeTodayStatsLocked() {
 	today := e.todayKey()
 	rounds, minutes := 0, 0
-	for _, h := range list {
+	for _, h := range e.store.History() {
 		if h.Day == today && h.Phase == "focus" && (h.Result == "done" || h.Result == "recovered" || h.Result == "") {
 			rounds++
 			minutes += max(0, h.PlannedMinutes)
@@ -482,8 +459,18 @@ func (e *Engine) SetPrefs(patch PrefsPatch) Snapshot {
 	return snap
 }
 
+// ReloadFromStore re-reads everything after an import or a clear. Today's counters are counted anew,
+// because an imported file brings those of the day it was made.
 func (e *Engine) ReloadFromStore() Snapshot {
-	return e.Init()
+	e.Init()
+	e.mu.Lock()
+	e.recomputeTodayStatsLocked()
+	snap, cb := e.prepareBroadcastLocked()
+	e.mu.Unlock()
+	if cb != nil {
+		cb(snap)
+	}
+	return snap
 }
 
 func (e *Engine) phaseDurationLocked(phase string) int {
@@ -669,9 +656,15 @@ func (e *Engine) loadStateLocked() {
 			t.running = false
 			t.leftMs = 0
 			e.st = t
+			if e.recordedLocked(t.startedAt) {
+				// An imported backup made during a round that has long been finished here.
+				e.st = e.newTimerLocked(t.phase)
+				e.persistLocked(true)
+				return
+			}
 			var evs []Event
 			var notes [][2]string
-			e.completeLocked(true, &evs, &notes)
+			e.completeLocked(time.UnixMilli(raw.EndAt), true, &evs, &notes)
 			// Fire silent recovered event asynchronously via caller? Init doesn't suppress silent done event, fire directly
 			for _, ev := range evs {
 				if e.onEvent != nil {
@@ -699,21 +692,22 @@ func (e *Engine) loadStateLocked() {
 	e.st = t
 }
 
+// persistLocked saves the timer. Without force it does so only when the end of the running round has
+// moved: that is all a restart needs to pick the round up again.
 func (e *Engine) persistLocked(force bool) {
-	t0 := e.nowMs()
-	if !force && t0-e.lastPersist < PersistEvery.Milliseconds() {
+	t := e.st
+	var endAt int64
+	if t.running {
+		endAt = t.endAtMs
+	}
+	if moved := endAt - e.savedEndAtMs; !force && max(moved, -moved) < endDriftLimit.Milliseconds() {
 		return
 	}
-	e.lastPersist = t0
-	t := e.st
+	e.savedEndAtMs = endAt
 	var startedPtr *string
 	if t.startedAt != "" {
 		s := t.startedAt
 		startedPtr = &s
-	}
-	var endAt int64
-	if t.running {
-		endAt = t.endAtMs
 	}
 	ps := store.PersistedTimerState{
 		Phase:          t.phase,
@@ -753,16 +747,17 @@ func (e *Engine) persistStatsLocked() {
 	}
 }
 
-func (e *Engine) appendHistoryLocked(entry store.HistoryEntry) {
-	var list []store.HistoryEntry
-	_ = e.store.GetJSON(store.KeyTimerHistory, &list)
-	list = append(list, entry)
-	if len(list) > store.HistoryMax {
-		list = list[len(list)-store.HistoryMax:]
-	}
-	if r := e.store.SetJSON(store.KeyTimerHistory, list); !r.OK && e.log != nil {
+func (e *Engine) addHistoryLocked(entries ...store.HistoryEntry) {
+	if r := e.store.AddHistory(entries...); !r.OK && e.log != nil {
 		e.log.Warn("保存专注历史失败", r.Error)
 	}
+}
+
+// recordedLocked reports whether the round begun at startedAt is already in the history.
+func (e *Engine) recordedLocked(startedAt string) bool {
+	return startedAt != "" && slices.ContainsFunc(e.store.History(), func(h store.HistoryEntry) bool {
+		return h.StartedAt == startedAt
+	})
 }
 
 func (e *Engine) currentLeftMsLocked() int64 {
@@ -944,7 +939,9 @@ func (e *Engine) setRunningLocked(on bool) {
 	e.persistLocked(true)
 }
 
-func (e *Engine) completeLocked(silent bool, evs *[]Event, notes *[][2]string) {
+// completeLocked ends the round, which was over at finishedAt. That can be well before now: when the
+// computer slept or the app was closed, the round still belongs to the day and time it ended.
+func (e *Engine) completeLocked(finishedAt time.Time, silent bool, evs *[]Event, notes *[][2]string) {
 	if e.finishing {
 		e.rejectLocked("complete", "重入被拦截")
 		return
@@ -953,30 +950,23 @@ func (e *Engine) completeLocked(silent bool, evs *[]Event, notes *[][2]string) {
 	defer func() { e.finishing = false }()
 
 	t := e.st
-	finishedAt := e.now()
 	t.running = false
 	t.endAtMs = 0
-	if t.pauseStartedAt > 0 {
-		t.pausedMs += max(0, finishedAt.UnixMilli()-t.pauseStartedAt)
-		t.pauseStartedAt = 0
-	}
 
 	plannedSec := t.totalSec
-	actualMs := int64(plannedSec) * 1000
-	if t.startedAt != "" {
-		if stTime, err := time.Parse(time.RFC3339Nano, t.startedAt); err == nil {
-			actualMs = max(0, finishedAt.Sub(stTime).Milliseconds())
-		}
-	}
+	actualMs := int64(plannedSec) * 1000 // the countdown stands still during a pause
 	phase := t.phase
 	activeTask := t.task
+	day := dateutil.TodayKey(finishedAt)
 	credited := 0
 	if phase == "focus" {
 		e.rollDayIfNeededLocked(true, evs)
 		credited = (plannedSec + 30) / 60
-		e.stats.Rounds++
-		e.stats.Minutes += credited
-		e.persistStatsLocked()
+		if day == e.stats.Day {
+			e.stats.Rounds++
+			e.stats.Minutes += credited
+			e.persistStatsLocked()
+		}
 	}
 
 	var taskID, taskDay, taskTitle string
@@ -1004,8 +994,9 @@ func (e *Engine) completeLocked(silent bool, evs *[]Event, notes *[][2]string) {
 		PausedMs:       t.pausedMs,
 		StartedAt:      t.startedAt,
 		FinishedAt:     finishedISO,
-		Day:            e.stats.Day,
+		Day:            day,
 		TaskID:         taskID,
+		TaskDay:        taskDay,
 		TaskTitle:      taskTitle,
 	}
 
@@ -1034,7 +1025,7 @@ func (e *Engine) completeLocked(silent bool, evs *[]Event, notes *[][2]string) {
 		nt.running = true
 		e.st = nt
 		e.persistLocked(true)
-		e.appendHistoryLocked(store.HistoryEntry{
+		e.addHistoryLocked(store.HistoryEntry{
 			Day:            payload.Day,
 			Phase:          phase,
 			StartedAt:      payload.StartedAt,
@@ -1081,7 +1072,7 @@ func (e *Engine) completeLocked(silent bool, evs *[]Event, notes *[][2]string) {
 	if silent {
 		resKind = "recovered"
 	}
-	e.appendHistoryLocked(store.HistoryEntry{
+	e.addHistoryLocked(store.HistoryEntry{
 		Day:            payload.Day,
 		Phase:          phase,
 		StartedAt:      payload.StartedAt,
@@ -1101,6 +1092,9 @@ func (e *Engine) completeLocked(silent bool, evs *[]Event, notes *[][2]string) {
 		if phase == "focus" {
 			title = "🎉 专注完成"
 			body = fmt.Sprintf("本轮 %d 分钟 · 今日第 %d 轮 · 累计 %d 分钟", plannedMin, e.stats.Rounds, e.stats.Minutes)
+			if day != e.stats.Day {
+				body = fmt.Sprintf("本轮 %d 分钟 · 计入%s", plannedMin, dateutil.DayLabel(day, e.now().Year()))
+			}
 		} else {
 			title = "☕ 休息结束"
 			body = fmt.Sprintf("该回到专注了 · 今日已专注 %d 分钟", e.stats.Minutes)
@@ -1124,11 +1118,10 @@ func (e *Engine) abandonLocked(evs *[]Event) {
 	phase := t.phase
 	activeTask := t.task
 	plannedMin := (t.totalSec + 30) / 60
-	var actualMs int64
-	if t.startedAt != "" {
-		if stTime, err := time.Parse(time.RFC3339Nano, t.startedAt); err == nil {
-			actualMs = max(0, e.now().Sub(stTime).Milliseconds())
-		}
+	actualMs := int64(t.totalSec)*1000 - e.currentLeftMsLocked()
+	if t.pauseStartedAt > 0 {
+		t.pausedMs += max(0, e.nowMs()-t.pauseStartedAt)
+		t.pauseStartedAt = 0
 	}
 	abandonedISO := e.now().UTC().Format(time.RFC3339Nano)
 	var taskID, taskDay, taskTitle string
@@ -1156,7 +1149,7 @@ func (e *Engine) abandonLocked(evs *[]Event) {
 	e.st.plan = nil
 	e.st.round = e.stats.Rounds + 1
 	e.persistLocked(true)
-	e.appendHistoryLocked(store.HistoryEntry{
+	e.addHistoryLocked(store.HistoryEntry{
 		Day:            e.todayKey(),
 		Phase:          phase,
 		StartedAt:      payload.StartedAt,
@@ -1283,12 +1276,12 @@ func (e *Engine) Command(cmd string, p ...CmdPayload) Snapshot {
 			if def == nil {
 				e.rejectLocked("applyPlan", "未知计划 "+pl.Plan)
 			} else {
+				bound := e.st.task
 				if (e.st.running || e.st.startedAt != "") && !e.rejecting {
 					e.rejecting = true
 					e.abandonLocked(&evs)
 					e.rejecting = false
 				}
-				bound := e.st.task
 				steps := ExpandPlan(*def)
 				e.st = e.newTimerLocked(steps[0].Phase)
 				e.st.totalSec = steps[0].Sec
@@ -1419,11 +1412,12 @@ func (e *Engine) tickLocked(evs *[]Event, notes *[][2]string) (bool, Snapshot, f
 
 	prevSec := int((t.leftMs + 999) / 1000)
 	left := e.currentLeftMsLocked()
+	end := min(wall, t.endAtMs)
 	t.leftMs = left
 	t.endAtMs = wall + left
 	nowSec := int((left + 999) / 1000)
 	if left <= 0 {
-		e.completeLocked(false, evs, notes)
+		e.completeLocked(time.UnixMilli(end), false, evs, notes)
 		snap, cb := e.prepareBroadcastLocked()
 		return true, snap, cb
 	}
@@ -1506,6 +1500,22 @@ func (e *Engine) StartTask(id, day string, noStart bool) StartTaskResult {
 		}
 	}
 	return StartTaskResult{OK: true, Snapshot: snap}
+}
+
+// MoveTask tells the engine that task id is now listed under day, so the round bound to it follows.
+func (e *Engine) MoveTask(id, day string) {
+	e.mu.Lock()
+	if e.st == nil || e.st.task == nil || e.st.task.ID != id || e.st.task.Day == day {
+		e.mu.Unlock()
+		return
+	}
+	e.st.task.Day = day
+	e.persistLocked(true)
+	snap, cb := e.prepareBroadcastLocked()
+	e.mu.Unlock()
+	if cb != nil {
+		cb(snap)
+	}
 }
 
 func (e *Engine) ClearAwaitPlan() {

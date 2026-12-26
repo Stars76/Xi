@@ -2,6 +2,7 @@ package todo
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,7 +69,7 @@ func TestRolloverDailyAndSubtasks(t *testing.T) {
 	if svc.SyncDaily() {
 		t.Fatal("dismissed daily task must not reappear today")
 	}
-	svc.RestoreTask(removed, idx)
+	svc.RestoreTask("2026-09-10", removed, idx)
 
 	// Subtask auto-completes parent task and unchecks on revert
 	sub := svc.AddSubtask("today1", "第一步")
@@ -82,5 +83,83 @@ func TestRolloverDailyAndSubtasks(t *testing.T) {
 	_, allDone2, _ := svc.ToggleSubtask("today1", sub.ID)
 	if allDone2 {
 		t.Fatal("unchecking subtask should revert parent task")
+	}
+}
+
+// openDays starts a Service on 2026-09-10 with one unfinished task a day.
+func openDays(t *testing.T, now *time.Time, viewDay string, days ...string) (*Service, *store.Store) {
+	t.Helper()
+	dir := t.TempDir()
+	st := store.NewStore(dir, store.NewLogger(filepath.Join(dir, "logs")))
+	t.Cleanup(func() { _ = st.Flush() })
+	st.Load()
+	state := store.FocusState{ViewDay: viewDay, Days: map[string]*store.DayBucket{}}
+	for _, d := range days {
+		state.Days[d] = &store.DayBucket{
+			Tasks:          []store.Task{{ID: "t" + d, Title: "任务 " + d, Subtasks: []store.Subtask{}}},
+			DismissedDaily: map[string]bool{},
+		}
+	}
+	st.SetJSON(store.KeyStateV2, state)
+	svc := NewService(st, nil, func() time.Time { return *now })
+	svc.Init()
+	return svc, st
+}
+
+func titles(tasks []store.Task) string {
+	var out []string
+	for _, t := range tasks {
+		out = append(out, t.Title)
+	}
+	return strings.Join(out, ",")
+}
+
+func TestOpensOnToday(t *testing.T) {
+	now := time.Date(2026, 9, 10, 8, 0, 0, 0, time.Local)
+	svc, _ := openDays(t, &now, "2026-09-09", "2026-09-09")
+	if !svc.IsToday() || titles(svc.Tasks()) != "任务 2026-09-09" {
+		t.Fatalf("opened on %s with %q, want today with yesterday's unfinished task", svc.ViewDay(), titles(svc.Tasks()))
+	}
+}
+
+func TestBeginDay(t *testing.T) {
+	now := time.Date(2026, 9, 10, 23, 59, 0, 0, time.Local)
+	svc, _ := openDays(t, &now, "2026-09-10", "2026-09-10")
+	svc.AddDaily("喝水")
+
+	now = now.Add(2 * time.Minute)
+	svc.BeginDay("2026-09-10")
+	if svc.ViewDay() != "2026-09-11" || titles(svc.Tasks()) != "任务 2026-09-10,喝水" {
+		t.Fatalf("the new day shows %s with %q", svc.ViewDay(), titles(svc.Tasks()))
+	}
+	if left := titles(svc.TasksForDay("2026-09-10")); left != "喝水" {
+		t.Fatalf("yesterday is left with %q, want only its daily task", left)
+	}
+
+	// Whoever is looking at another day stays there.
+	svc.SetViewDay("2026-09-20")
+	now = now.AddDate(0, 0, 1)
+	svc.BeginDay("2026-09-11")
+	if svc.ViewDay() != "2026-09-20" || titles(svc.TasksForDay("2026-09-12")) != "任务 2026-09-10,喝水" {
+		t.Fatalf("view = %s, today = %q", svc.ViewDay(), titles(svc.TasksForDay("2026-09-12")))
+	}
+}
+
+func TestRestoreTaskReturnsToItsDay(t *testing.T) {
+	now := time.Date(2026, 9, 10, 8, 0, 0, 0, time.Local)
+	svc, _ := openDays(t, &now, "2026-09-10", "2026-09-10", "2026-09-11")
+	svc.SetViewDay("2026-09-11")
+	svc.AddTask("明天第二件") // goes to the top
+	removed, idx, ok := svc.DeleteTask("t2026-09-11")
+	if !ok || idx != 1 {
+		t.Fatalf("DeleteTask = %v at %d", ok, idx)
+	}
+	svc.GoToday()
+	svc.RestoreTask("2026-09-11", removed, idx)
+	if got := titles(svc.Tasks()); got != "任务 2026-09-10" {
+		t.Fatalf("today = %q, the restored task does not belong there", got)
+	}
+	if got := titles(svc.TasksForDay("2026-09-11")); got != "明天第二件,任务 2026-09-11" {
+		t.Fatalf("its day = %q, want the task back at its place", got)
 	}
 }

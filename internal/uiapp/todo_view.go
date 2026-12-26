@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Stars76/Xi/internal/dateutil"
+	"github.com/Stars76/Xi/internal/stats"
 	"github.com/Stars76/Xi/internal/store"
 	"github.com/Stars76/Xi/internal/timer"
 	"github.com/egoist/mygo/ui"
@@ -573,19 +574,15 @@ func (a *App) renderTaskCard(c *ui.Context, idx int, task store.Task, isToday bo
 		a.editingTaskVal = task.Title
 	}
 	deleteTask := func() {
+		day := a.Todo.ViewDay()
 		removed, rIdx, ok := a.Todo.DeleteTask(task.ID)
 		if !ok {
 			return
 		}
-		a.lastUndoTask = &removed
-		a.lastUndoIndex = rIdx
 		a.markStatsDirty()
 		c.ToastAction("已删除任务", "撤销", func() {
-			if a.lastUndoTask != nil {
-				a.Todo.RestoreTask(*a.lastUndoTask, a.lastUndoIndex)
-				a.lastUndoTask = nil
-				a.markStatsDirty()
-			}
+			a.Todo.RestoreTask(day, removed, rIdx)
+			a.markStatsDirty()
 		})
 	}
 
@@ -891,17 +888,11 @@ func (a *App) renderCalendarOverlay(c *ui.Context, p Palette) {
 	nowDate := a.now()
 	isCurrentMonth := y == nowDate.Year() && m == nowDate.Month()
 
-	// Collect per-day focus minutes in this month for rich calendar badges
+	// Collect per-day focus minutes in this month for rich calendar badges, counted as in the statistics
 	monthPrefix := fmt.Sprintf("%04d-%02d-", y, int(m))
 	dayFocusMin := map[string]int{}
-	for _, h := range a.historyCached() {
-		if h.Result == "done" && (h.Phase == "" || h.Phase == "focus") && strings.HasPrefix(h.Day, monthPrefix) {
-			mins := h.ActualMinutes
-			if mins <= 0 {
-				mins = h.PlannedMinutes
-			}
-			dayFocusMin[h.Day] += mins
-		}
+	for _, h := range a.Store.HistoryBetween(monthPrefix+"01", monthPrefix+"31") {
+		dayFocusMin[h.Day] += stats.FocusMinutes(h)
 	}
 
 	ui.Column(c).Fill().Center().Padding(24).Gap(16).Background(p.Surface).Children(func() {

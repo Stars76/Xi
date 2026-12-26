@@ -302,16 +302,9 @@ func migrateHistory(data map[string]json.RawMessage, changes *[]string) {
 	if !ok || strings.TrimSpace(string(raw)) == "null" {
 		return
 	}
-	arr, aok := decodeArray(raw)
-	if !aok {
+	if _, aok := decodeArray(raw); !aok {
 		delete(data, KeyTimerHistory)
 		*changes = append(*changes, "M5 非法历史已移除")
-		return
-	}
-	if len(arr) > HistoryMax {
-		trimmed := arr[len(arr)-HistoryMax:]
-		data[KeyTimerHistory] = mustMarshal(trimmed)
-		*changes = append(*changes, fmt.Sprintf("M5 历史裁剪到最近 %d 条", HistoryMax))
 	}
 }
 

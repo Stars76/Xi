@@ -73,12 +73,11 @@ type App struct {
 	alarmTimeVal   time.Time
 	alarmInputStr  string
 	todoScroll     ui.ScrollState
-	lastUndoTask   *store.Task
-	lastUndoIndex  int
 	focusNewTask   bool      // Ctrl+N: focus the new-task input on the next frame
 	stageBindAll   bool      // Focus Clock: quick-bind strip expanded to every open task
 	bindPickOpen   bool      // Today page: "which task is this round for?" picker
 	resetArmedAt   time.Time // first click on 重置 during an active round arms a confirm step
+	roundAsk       roundAsk
 
 	// Settings view
 	newDailyDraft string
@@ -122,13 +121,10 @@ type App struct {
 	cachedYearDay    string
 	cachedYearSum    stats.YearSummary
 	yearDirty        bool
-	cachedHistory    []store.HistoryEntry
-	historyDirty     bool
 	yearSelDay       string // year heatmap: day pinned by a click
 	yearHoverDay     string // year heatmap: day under the pointer at the last paint
 	statsOnlyUnbound bool
 	statsShowAllRecs bool
-	lastUndoHistory  []store.HistoryEntry
 
 	// Compact timer window overlays & completion screen
 	timerMiniPill    bool
@@ -167,15 +163,21 @@ type AppConfig struct {
 	// Mono overrides the timer's monotonic clock; tests and screenshot generation use it to put a
 	// round at an exact point. Nil means the real clock.
 	Mono func() time.Duration
+	// OnUnreadable decides what to do when the data file is there but can't be read, see AskUnreadable.
+	OnUnreadable func(error) UnreadableChoice
 }
 
+// NewApp opens the data and sets up the app. It returns nil when the data file can't be read and
+// cfg.OnUnreadable chose to quit.
 func NewApp(cfg AppConfig) *App {
 	dir := cfg.UserDataDir
 	logDir := filepath.Join(dir, "logs")
 	logger := store.NewLogger(logDir)
 	st := store.NewStore(dir, logger)
-	loadRes := st.Load()
-	logger.Info("存储文件:", st.File(), loadRes.Loaded)
+	if !openStore(st, cfg.OnUnreadable) {
+		return nil
+	}
+	logger.Info("存储文件:", st.File())
 	st.RollingBackup()
 
 	customNow := cfg.Now != nil
@@ -203,7 +205,6 @@ func NewApp(cfg AppConfig) *App {
 		tlCacheDirty:   true,
 		summaryDirty:   true,
 		yearDirty:      true,
-		historyDirty:   true,
 	}
 
 	a.Todo = todo.NewService(st, logger, nowFn)
@@ -239,6 +240,7 @@ func NewApp(cfg AppConfig) *App {
 	}, nowFn)
 
 	a.Timer.Init()
+	a.followBoundTask()
 	return a
 }
 
@@ -571,7 +573,6 @@ func (a *App) markTotalsDirty() {
 	a.tlCacheDirty = true
 	a.summaryDirty = true
 	a.yearDirty = true
-	a.historyDirty = true
 	a.mu.Unlock()
 }
 
@@ -581,25 +582,7 @@ func (a *App) markStatsDirty() {
 	a.tlCacheDirty = true
 	a.summaryDirty = true
 	a.yearDirty = true
-	a.historyDirty = true
 	a.mu.Unlock()
-}
-
-func (a *App) historyCached() []store.HistoryEntry {
-	a.mu.Lock()
-	if !a.historyDirty {
-		h := a.cachedHistory
-		a.mu.Unlock()
-		return h
-	}
-	a.mu.Unlock()
-
-	h := a.Timer.History()
-	a.mu.Lock()
-	a.cachedHistory = h
-	a.historyDirty = false
-	a.mu.Unlock()
-	return h
 }
 
 func (a *App) recoveryInfo() store.RecoveryInfo {
@@ -628,9 +611,7 @@ func (a *App) taskTotals() map[string]int {
 	}
 	a.mu.Unlock()
 
-	var hist []store.HistoryEntry
-	_ = a.Store.GetJSON(store.KeyTimerHistory, &hist)
-	totals := stats.TaskTotals(hist)
+	totals := stats.TaskTotals(a.Store.History())
 
 	a.mu.Lock()
 	a.cachedTotals = totals
@@ -718,6 +699,7 @@ func (a *App) onTimerEvent(ev timer.Event) {
 			}
 			a.Sound.Play(chime)
 		}
+		a.markTotalsDirty()
 		phaseWord := "休息"
 		if ev.Phase == "focus" {
 			phaseWord = "专注"
@@ -740,7 +722,7 @@ func (a *App) onTimerEvent(ev timer.Event) {
 				a.recordNaturalEncounter(kind)
 			}
 			evCopy := ev
-			mygo.RunOnMain(func() {
+			runOnUI(a.MainWin, func() {
 				a.timerDoneEv = &evCopy
 				a.timerDoneVisible = true
 				a.timerDoneDetail = false
@@ -753,9 +735,44 @@ func (a *App) onTimerEvent(ev timer.Event) {
 		} else {
 			a.InvalidateAll()
 		}
-	case "abandoned", "day-rollover":
+	case "abandoned":
 		a.markTotalsDirty()
 		a.InvalidateAll()
+	case "day-rollover":
+		runOnUI(a.MainWin, func() { a.beginDay(ev.Prev) })
+	}
+}
+
+// beginDay moves the app on to today when the date changes while it is open: unfinished tasks come
+// along, daily tasks appear, and pages that showed prev, the day that was today, follow.
+func (a *App) beginDay(prev string) {
+	a.Todo.BeginDay(prev)
+	a.followBoundTask()
+	if a.tlDayKey == prev {
+		a.tlDayKey = a.Todo.TodayKey()
+		a.tlScrolledDay = ""
+	}
+	if strings.HasPrefix(prev, a.calMonth.Format("2006-01")) {
+		now := a.now()
+		a.calMonth = time.Date(now.Year(), now.Month(), 1, 12, 0, 0, 0, time.Local)
+	}
+	a.Store.RollingBackup()
+	a.markTotalsDirty()
+	a.InvalidateAll()
+}
+
+// followBoundTask keeps the current round with its task when that has moved on to today.
+func (a *App) followBoundTask() {
+	ref := a.Timer.Snapshot().Timer.Task
+	if ref == nil {
+		return
+	}
+	today := a.Todo.TodayKey()
+	for _, t := range a.Todo.TasksForDay(today) {
+		if t.ID == ref.ID {
+			a.Timer.MoveTask(ref.ID, today)
+			return
+		}
 	}
 }
 
@@ -907,6 +924,9 @@ func (a *App) OpenTimerWindow() {
 	w.OnClosed(func() {
 		a.TimerWin = nil
 		a.timerMiniPill = false
+		if a.askingRound(true) {
+			a.roundAsk.open = false
+		}
 	})
 	a.TimerWin = w
 }
@@ -1045,7 +1065,7 @@ func (a *App) navigate(id string) {
 // overlayOpen reports whether an in-page overlay or inline editor currently owns the keyboard,
 // in which case global shortcuts stay out of the way.
 func (a *App) overlayOpen() bool {
-	return a.importOpen || a.clearAskOpen || a.sceneModalOpen || a.timerShowSet || a.timerShowSetup ||
+	return a.importOpen || a.clearAskOpen || a.askingRound(false) || a.sceneModalOpen || a.timerShowSet || a.timerShowSetup ||
 		a.timerDoneVisible || a.tlFormOpen || a.editingTaskID != "" || a.editingSubKey != "" ||
 		a.subAddTaskID != "" || a.alarmTaskID != "" || a.editingDid != ""
 }
@@ -1101,6 +1121,60 @@ func (a *App) requestReset(snap timer.Snapshot) {
 	}
 	a.resetArmedAt = time.Now()
 	time.AfterFunc(resetConfirmWindow+50*time.Millisecond, a.InvalidateAll)
+}
+
+// roundAsk is a change to the timer that waits for the user to give up the round in progress.
+type roundAsk struct {
+	open    bool
+	pip     bool   // asked in the floating window instead of the main one
+	started string // when the round asked about began
+	apply   func()
+}
+
+// roundLoss says what is lost when the round in progress is given up. It is empty when nothing is: no
+// round has begun, or it is just a break.
+func roundLoss(t timer.TimerView) string {
+	switch {
+	case t.StartedAt == "":
+		return ""
+	case t.Plan != nil:
+		return fmt.Sprintf("「%s」正进行到第 %d/%d 段。放弃后整个计划到此为止，这一段会记为中断。", t.Plan.Name, t.Plan.Index+1, t.Plan.Total)
+	case t.Phase == "focus":
+		if mins := (int64(t.TotalSec)*1000 - t.LeftMs) / 60_000; mins > 0 {
+			return fmt.Sprintf("这一轮已经专注了 %d 分钟。放弃后会记为中断，不计入专注时长。", mins)
+		}
+		return "这一轮刚开始。放弃后会记为中断。"
+	}
+	return ""
+}
+
+// changeRound runs apply, which replaces the current round, after asking when that loses something.
+func (a *App) changeRound(pip bool, apply func()) {
+	round := a.Timer.Snapshot().Timer
+	if roundLoss(round) == "" {
+		apply()
+		return
+	}
+	a.roundAsk = roundAsk{open: true, pip: pip, started: round.StartedAt, apply: apply}
+}
+
+// askingRound reports whether the question of changeRound is showing in the given window.
+func (a *App) askingRound(pip bool) bool {
+	return a.roundAsk.open && a.roundAsk.pip == pip
+}
+
+func (a *App) renderRoundAsk(c *ui.Context, pip bool) {
+	if !a.askingRound(pip) {
+		return
+	}
+	round := a.Timer.Snapshot().Timer
+	if round.StartedAt != a.roundAsk.started {
+		a.roundAsk.open = false // the round ended by itself, there is nothing left to give up
+		return
+	}
+	if ui.AlertDialog(c, &a.roundAsk.open, "放弃这一轮？", roundLoss(round), "继续本轮", "放弃并更换") == 1 {
+		a.roundAsk.apply()
+	}
 }
 
 func (a *App) StartTaskFocus(c *ui.Context, t store.Task) {

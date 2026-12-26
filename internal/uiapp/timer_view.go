@@ -61,7 +61,9 @@ func (a *App) TimerView(c *ui.Context) {
 	a.consumePendingToast(c)
 
 	if c.Shortcut(0, ui.KeyEscape) {
-		if a.timerShowSet {
+		if a.askingRound(true) {
+			a.roundAsk.open = false
+		} else if a.timerShowSet {
 			a.timerShowSet = false
 		} else if a.timerShowSetup {
 			a.timerShowSetup = false
@@ -204,9 +206,10 @@ func (a *App) TimerView(c *ui.Context) {
 			a.renderTimerSettingsOverlay(c, snap, p, false)
 		}
 		if a.timerDoneVisible && a.timerDoneEv != nil {
-			a.renderTimerDoneOverlay(c, p)
+			a.renderTimerDoneOverlay(c, p, true)
 		}
 	})
+	a.renderRoundAsk(c, true)
 }
 
 // renderTimerMiniPill renders the sleek compact 264x50 floating capsule mode.
@@ -408,6 +411,17 @@ func (a *App) renderTimerSetupOverlay(c *ui.Context, snap timer.Snapshot, p Pale
 	t := snap.Timer
 	wasAwaitPlan := t.AwaitPlan
 
+	// pick closes the overlay and applies a choice. When a task was waiting for it, the focus starts.
+	pick := func(cmd string, choice timer.CmdPayload) {
+		a.timerShowSetup = false
+		a.changeRound(!inStage, func() {
+			a.Timer.Command(cmd, choice)
+			if wasAwaitPlan && cmd != "setPhase" {
+				a.Timer.Command("start")
+			}
+		})
+	}
+
 	renderBody := func(card ui.Element) {
 		card.Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
@@ -440,11 +454,7 @@ func (a *App) renderTimerSetupOverlay(c *ui.Context, snap timer.Snapshot, p Pale
 							})
 						})
 						if pc.Clicked() {
-							a.Timer.Command("applyPlan", timer.CmdPayload{Plan: pl.Key})
-							if wasAwaitPlan {
-								a.Timer.Command("start")
-							}
-							a.timerShowSetup = false
+							pick("applyPlan", timer.CmdPayload{Plan: pl.Key})
 						}
 					}
 				})
@@ -457,11 +467,7 @@ func (a *App) renderTimerSetupOverlay(c *ui.Context, snap timer.Snapshot, p Pale
 							b.Background(p.AccentSoft).Border(1, p.Blue)
 						}
 						if b.Clicked() {
-							a.Timer.Command("setDuration", timer.CmdPayload{Sec: mins * 60})
-							if wasAwaitPlan {
-								a.Timer.Command("start")
-							}
-							a.timerShowSetup = false
+							pick("setDuration", timer.CmdPayload{Sec: mins * 60})
 						}
 					}
 				})
@@ -469,13 +475,11 @@ func (a *App) renderTimerSetupOverlay(c *ui.Context, snap timer.Snapshot, p Pale
 				ui.Row(c).Gap(6).FillWidth().Children(func() {
 					sBtn := ui.Button(c, "短休 5 分钟").Grow(1).Padding(7, 0).FontSize(13)
 					if sBtn.Clicked() {
-						a.Timer.Command("setPhase", timer.CmdPayload{Phase: "short"})
-						a.timerShowSetup = false
+						pick("setPhase", timer.CmdPayload{Phase: "short"})
 					}
 					lBtn := ui.Button(c, "长休 15 分钟").Grow(1).Padding(7, 0).FontSize(13)
 					if lBtn.Clicked() {
-						a.Timer.Command("setPhase", timer.CmdPayload{Phase: "long"})
-						a.timerShowSetup = false
+						pick("setPhase", timer.CmdPayload{Phase: "long"})
 					}
 				})
 
@@ -488,11 +492,7 @@ func (a *App) renderTimerSetupOverlay(c *ui.Context, snap timer.Snapshot, p Pale
 						if err != nil || m < 1 || m > 180 {
 							c.Toast("请输入 1–180 的整数分钟")
 						} else {
-							a.Timer.Command("setDuration", timer.CmdPayload{Sec: m * 60})
-							if wasAwaitPlan {
-								a.Timer.Command("start")
-							}
-							a.timerShowSetup = false
+							pick("setDuration", timer.CmdPayload{Sec: m * 60})
 						}
 					}
 				})
@@ -620,7 +620,7 @@ func (a *App) renderTimerPrefRows(c *ui.Context, snap timer.Snapshot, p Palette,
 	boolRow("关闭主窗时留在托盘", prefs.CloseToTray, func(v bool) { a.Timer.SetPrefs(timer.PrefsPatch{CloseToTray: &v}) })
 }
 
-func (a *App) renderTimerDoneOverlay(c *ui.Context, p Palette) {
+func (a *App) renderTimerDoneOverlay(c *ui.Context, p Palette, pip bool) {
 	backdrop := ui.Column(c.Key("timer-done-backdrop")).Absolute().Top(0).Right(0).Bottom(0).Left(0).ZIndex(10).
 		Background(p.TimerDoneBg).Center().Padding(16)
 
@@ -659,14 +659,14 @@ func (a *App) renderTimerDoneOverlay(c *ui.Context, p Palette) {
 		ui.Column(c.Key("timer-done-card")).FillWidth().MaxWidth(290).Padding(20, 18).Radius(16).Background(p.Paper).
 			Border(1, p.Line).Shadow(0, 12, 28, 0, p.ElevatedShadow).
 			Transition(timerDoneCardMotion).Center().Gap(10).Children(func() {
-			a.renderTimerDoneBody(c, p, "返回专注钟")
+			a.renderTimerDoneBody(c, p, "返回专注钟", pip)
 		})
 	})
 }
 
 // renderTimerDoneBody renders the round-finished summary and next-step actions. It is shared by the
 // Focus Clock / PiP overlay and by the main-window modal shown on every other page.
-func (a *App) renderTimerDoneBody(c *ui.Context, p Palette, closeLabel string) {
+func (a *App) renderTimerDoneBody(c *ui.Context, p Palette, closeLabel string, pip bool) {
 	ev := a.timerDoneEv
 	if ev == nil {
 		return
@@ -674,6 +674,9 @@ func (a *App) renderTimerDoneBody(c *ui.Context, p Palette, closeLabel string) {
 	emoji := "🎉"
 	title := "专注完成！"
 	sub := fmt.Sprintf("本轮 %d 分钟 · 今日第 %d 轮", ev.PlannedMinutes, ev.Round)
+	if ev.Day != "" && ev.Day != a.Todo.TodayKey() {
+		sub = fmt.Sprintf("本轮 %d 分钟 · 计入%s", ev.PlannedMinutes, dateutil.DayLabel(ev.Day, a.now().Year()))
+	}
 	if ev.Phase != "focus" {
 		emoji = "☕"
 		title = "休息结束"
@@ -685,15 +688,13 @@ func (a *App) renderTimerDoneBody(c *ui.Context, p Palette, closeLabel string) {
 
 	// Close-loop: allow checking off bound todo task directly upon finishing focus!
 	if ev.Phase == "focus" && ev.TaskID != "" {
-		taskDay := ev.Day
-		if taskDay == "" {
-			taskDay = a.Todo.TodayKey()
-		}
-		var boundPending bool
-		for _, tk := range a.Todo.TasksForDay(taskDay) {
-			if tk.ID == ev.TaskID && !tk.Done {
-				boundPending = true
-				break
+		// The task is where it was during the round, or has moved on to today.
+		taskDay, boundPending := "", false
+		for _, day := range []string{a.Todo.TodayKey(), ev.TaskDay} {
+			for _, tk := range a.Todo.TasksForDay(day) {
+				if tk.ID == ev.TaskID {
+					taskDay, boundPending = day, !tk.Done
+				}
 			}
 		}
 		if boundPending {
@@ -733,19 +734,22 @@ func (a *App) renderTimerDoneBody(c *ui.Context, p Palette, closeLabel string) {
 		})
 	}
 
+	start := func(phase string) {
+		a.timerDoneVisible = false
+		a.changeRound(pip, func() {
+			a.Timer.Command("setPhase", timer.CmdPayload{Phase: phase})
+			a.Timer.Command("start")
+		})
+	}
 	ui.Column(c).FillWidth().Gap(6).Children(func() {
 		again := primaryBtn(c, "再来一轮", 13, p).FillWidth().Height(34).Radius(999)
 		if again.Clicked() {
-			a.timerDoneVisible = false
-			a.Timer.Command("setPhase", timer.CmdPayload{Phase: "focus"})
-			a.Timer.Command("start")
+			start("focus")
 		}
 		if ev.Phase == "focus" {
 			brk := ui.Button(c, "休息 5 分钟").FillWidth().Height(34).Radius(999)
 			if brk.Clicked() {
-				a.timerDoneVisible = false
-				a.Timer.Command("setPhase", timer.CmdPayload{Phase: "short"})
-				a.Timer.Command("start")
+				start("short")
 			}
 		}
 		ret := ui.Button(c, closeLabel).FillWidth().Height(34).Radius(999)

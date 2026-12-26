@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Stars76/Xi/internal/dateutil"
 )
@@ -19,7 +20,7 @@ const (
 	MaxKeyLen      = 128
 	MaxValueBytes  = 5 * 1024 * 1024
 	MaxBundleBytes = 32 * 1024 * 1024
-	HistoryMax     = 300
+	HistoryMax     = 300 // records kept in KeyTimerHistory; older ones are archived by month (history.go)
 	MaxTemplateLen = 32 * 1024
 )
 
@@ -383,7 +384,7 @@ func IsCorruptKey(k string) bool {
 }
 
 func IsKnownKey(k string) bool {
-	return slices.Contains(KnownKeys, k)
+	return slices.Contains(KnownKeys, k) || isHistoryKey(k)
 }
 
 func RandID(prefix string) string {
@@ -528,8 +529,12 @@ func ValidateValue(key string, raw json.RawMessage) ValidationResult {
 		return res
 	}
 
+	kind := key
+	if isHistoryKey(key) {
+		kind = KeyTimerHistory
+	}
 	var errs, repaired []string
-	switch key {
+	switch kind {
 	case KeyTodoView:
 		m, ok := decodeObject(raw)
 		if !ok {
@@ -609,7 +614,7 @@ func ValidateValue(key string, raw json.RawMessage) ValidationResult {
 		}
 
 	case KeyTimerHistory:
-		hist := validateTimerHistory(raw, &errs, &repaired)
+		hist := validateTimerHistory(key, raw, &errs, &repaired)
 		if len(errs) == 0 {
 			res.Raw = mustMarshal(hist)
 		}
@@ -1276,15 +1281,21 @@ func checkPlan(raw json.RawMessage, label string, repaired *[]string) *PlanState
 	return &PlanState{Key: key, Name: name, Steps: steps, Index: idx}
 }
 
-func validateTimerHistory(raw json.RawMessage, errs, repaired *[]string) []HistoryEntry {
+func validateTimerHistory(key string, raw json.RawMessage, errs, repaired *[]string) []HistoryEntry {
+	// Records the app wrote itself need no repair. Reading them in one go keeps a history of years
+	// quick to check; anything unusual goes field by field below.
+	var clean []HistoryEntry
+	if json.Unmarshal(raw, &clean) == nil && clean != nil && !slices.ContainsFunc(clean, needsHistoryRepair) {
+		return clean
+	}
 	arr, ok := decodeArray(raw)
 	if !ok {
-		*errs = append(*errs, KeyTimerHistory+"：必须是数组")
+		*errs = append(*errs, key+"：必须是数组")
 		return nil
 	}
 	out := make([]HistoryEntry, 0, len(arr))
 	for i, item := range arr {
-		hl := fmt.Sprintf("%s[%d]", KeyTimerHistory, i)
+		hl := fmt.Sprintf("%s[%d]", key, i)
 		hm, hok := decodeObject(item)
 		if !hok {
 			*errs = append(*errs, hl+"：历史条目必须是对象")
@@ -1361,11 +1372,17 @@ func validateTimerHistory(raw json.RawMessage, errs, repaired *[]string) []Histo
 		}
 		out = append(out, entry)
 	}
-	if len(out) > HistoryMax {
-		*repaired = append(*repaired, fmt.Sprintf("%s：超出上限，仅保留最近 %d 条", KeyTimerHistory, HistoryMax))
-		out = out[len(out)-HistoryMax:]
-	}
+	*repaired = append(*repaired, key+"：专注记录已规范化")
 	return out
+}
+
+// needsHistoryRepair reports whether validateTimerHistory would change or reject h.
+func needsHistoryRepair(h HistoryEntry) bool {
+	count := func(n int) bool { return n >= 0 && n <= 1_000_000 }
+	return !h.storable() ||
+		!count(h.PlannedMinutes) || !count(h.ActualMinutes) || !count(h.PauseCount) || !count(h.PausedMinutes) ||
+		len(h.TaskID) > 128 || (h.TaskDay != "" && !dateutil.IsValidKey(h.TaskDay)) ||
+		utf8.RuneCountInString(h.TaskTitle) > 500
 }
 
 func validateTimelineOverrides(raw json.RawMessage, errs, repaired *[]string) *TimelineOverrides {
@@ -1597,9 +1614,7 @@ func Summarize(data map[string]json.RawMessage, recoveryCount int, exportedAt, a
 		s.TimerMinutes = st.Minutes
 		s.TimerRounds = st.Rounds
 	}
-	var hist []HistoryEntry
-	if r, ok := data[KeyTimerHistory]; ok && json.Unmarshal(r, &hist) == nil {
-		s.HistoryEntries = len(hist)
-	}
+	hist, _ := decodeHistory(data)
+	s.HistoryEntries = len(hist)
 	return s
 }

@@ -31,6 +31,17 @@ func (s *Service) Init() {
 	s.SyncDaily()
 }
 
+// BeginDay moves on to today after the date has changed while the app was open. A view of prev, the
+// day that was today, follows.
+func (s *Service) BeginDay(prev string) {
+	if s.state.ViewDay == prev {
+		s.SetViewDay(s.TodayKey())
+	}
+	s.RolloverOpenTasks()
+	s.SyncDaily()
+}
+
+// Load reads the tasks and opens on today, whichever day was in view last time.
 func (s *Service) Load() {
 	var raw store.FocusState
 	days := map[string]*store.DayBucket{}
@@ -46,9 +57,6 @@ func (s *Service) Load() {
 				}
 				days[k] = b
 			}
-		}
-		if dateutil.IsValidKey(raw.ViewDay) {
-			viewDay = raw.ViewDay
 		}
 	}
 	if days[viewDay] == nil {
@@ -358,8 +366,9 @@ func (s *Service) DeleteTask(id string) (store.Task, int, bool) {
 	return removed, idx, true
 }
 
-func (s *Service) RestoreTask(task store.Task, idx int) bool {
-	dd := s.day(s.state.ViewDay)
+// RestoreTask puts a deleted task back at idx on day, where it was deleted.
+func (s *Service) RestoreTask(day string, task store.Task, idx int) bool {
+	dd := s.day(day)
 	if task.DailyID != "" {
 		delete(dd.DismissedDaily, task.DailyID)
 	}

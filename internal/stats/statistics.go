@@ -25,26 +25,35 @@ type PeriodSummary struct {
 }
 
 type TimelineBlock struct {
-	Key            string
-	ID             string
-	TaskID         string
-	TaskDay        string
-	Title          string
-	Result         string // done | recovered | abandoned | manual
-	Segments       int
-	Minutes        int
-	StartMin       int
-	EndMin         int
-	Edited         bool
-	Hidden         bool
-	Col            int
-	Cols           int
-	HistoryIndices []int
-	endTime        time.Time
+	Key      string
+	ID       string
+	TaskID   string
+	TaskDay  string
+	Title    string
+	Result   string // done | recovered | abandoned | manual
+	Segments int
+	Minutes  int
+	StartMin int
+	EndMin   int
+	Edited   bool
+	Hidden   bool
+	Col      int
+	Cols     int
+	Records  []store.HistoryEntry // the history entries the block stands for
+	endTime  time.Time
 }
 
 func isCompletedFocus(h store.HistoryEntry) bool {
 	return h.Phase == "focus" && (h.Result == "done" || h.Result == "recovered")
+}
+
+// FocusMinutes returns the minutes h adds to the focus time: those of a completed round, 0 for breaks
+// and interrupted rounds.
+func FocusMinutes(h store.HistoryEntry) int {
+	if !isCompletedFocus(h) {
+		return 0
+	}
+	return max(0, h.PlannedMinutes)
 }
 
 func Summary(history []store.HistoryEntry, days map[string]*store.DayBucket, period string, now time.Time) PeriodSummary {
@@ -249,13 +258,12 @@ func deriveDayBlocks(history []store.HistoryEntry, day string) []TimelineBlock {
 		return nil
 	}
 	type seg struct {
-		idx   int
 		h     store.HistoryEntry
 		start time.Time
 		end   time.Time
 	}
 	var segs []seg
-	for i, h := range history {
+	for _, h := range history {
 		if h.Day != day {
 			continue
 		}
@@ -267,7 +275,7 @@ func deriveDayBlocks(history []store.HistoryEntry, day string) []TimelineBlock {
 		if !sok {
 			st = fin.Add(-time.Duration(max(0, h.ActualMinutes)) * time.Minute)
 		}
-		segs = append(segs, seg{idx: i, h: h, start: st, end: fin})
+		segs = append(segs, seg{h: h, start: st, end: fin})
 	}
 	sort.Slice(segs, func(i, j int) bool {
 		if !segs[i].start.Equal(segs[j].start) {
@@ -290,7 +298,7 @@ func deriveDayBlocks(history []store.HistoryEntry, day string) []TimelineBlock {
 		if !merged {
 			flush()
 			b := makeBlock(s.h, s.start, s.end, focus)
-			b.HistoryIndices = []int{s.idx}
+			b.Records = []store.HistoryEntry{s.h}
 			blocks = append(blocks, b)
 			continue
 		}
@@ -306,13 +314,13 @@ func deriveDayBlocks(history []store.HistoryEntry, day string) []TimelineBlock {
 					open.Segments++
 					open.Minutes += max(0, s.h.PlannedMinutes)
 				}
-				open.HistoryIndices = append(open.HistoryIndices, s.idx)
+				open.Records = append(open.Records, s.h)
 				continue
 			}
 		}
 		flush()
 		b := makeBlock(s.h, s.start, s.end, focus)
-		b.HistoryIndices = []int{s.idx}
+		b.Records = []store.HistoryEntry{s.h}
 		open = &b
 	}
 	flush()

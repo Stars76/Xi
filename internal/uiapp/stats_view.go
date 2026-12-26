@@ -66,7 +66,7 @@ func (a *App) dayTimelineCached(dayKey string) ([]stats.TimelineBlock, []string)
 	}
 	a.mu.Unlock()
 
-	history := a.historyCached()
+	history := a.Store.History()
 	ov := a.loadOverrides()
 	blocks := stats.LayoutTimelineWithMinSpan(stats.DayTimeline(history, dayKey, &ov), tlMinVisualMin)
 	hidden := stats.HiddenTimelineKeys(history, dayKey, &ov)
@@ -90,7 +90,7 @@ func (a *App) rangeSummaryCached(period string) stats.PeriodSummary {
 	}
 	a.mu.Unlock()
 
-	history := a.historyCached()
+	history := a.Store.History()
 	days := a.Todo.Days()
 	sum := stats.Summary(history, days, period, a.now())
 
@@ -113,7 +113,7 @@ func (a *App) yearSummaryCached() stats.YearSummary {
 	}
 	a.mu.Unlock()
 
-	history := a.historyCached()
+	history := a.Store.History()
 	days := a.Todo.Days()
 	ys := stats.YearlySummary(history, days, a.now())
 
@@ -180,12 +180,11 @@ func (a *App) renderStatsPanel(c *ui.Context, p Palette) {
 	})
 }
 
-func (a *App) deleteFocusHistory(c *ui.Context, indices []int, label string) {
-	removed := a.Timer.DeleteHistoryByIndices(indices)
+func (a *App) deleteFocusHistory(c *ui.Context, records []store.HistoryEntry, label string) {
+	removed := a.Timer.DeleteHistoryEntries(records)
 	if len(removed) == 0 {
 		return
 	}
-	a.lastUndoHistory = removed
 	a.tlActionKey = ""
 	a.markTotalsDirty()
 	a.markStatsDirty()
@@ -194,12 +193,9 @@ func (a *App) deleteFocusHistory(c *ui.Context, indices []int, label string) {
 		msg = fmt.Sprintf("已删除 %d 条专注记录（%s）", len(removed), label)
 	}
 	c.ToastAction(msg, "撤销", func() {
-		if len(a.lastUndoHistory) > 0 {
-			a.Timer.RestoreHistoryEntries(a.lastUndoHistory)
-			a.lastUndoHistory = nil
-			a.markTotalsDirty()
-			a.markStatsDirty()
-		}
+		a.Timer.RestoreHistoryEntries(removed)
+		a.markTotalsDirty()
+		a.markStatsDirty()
 	})
 }
 
@@ -389,7 +385,7 @@ func (a *App) renderDayTimelineTab(c *ui.Context, p Palette) {
 										}
 									}
 
-									if cardHov && (bCopy.Result == "manual" || len(bCopy.HistoryIndices) > 0) {
+									if cardHov && (bCopy.Result == "manual" || len(bCopy.Records) > 0) {
 										ui.Row(c).FillHeight().Padding(0, 5, 0, 0).AlignItems(ui.Center).Children(func() {
 											delMini := ui.ButtonBase(c.Key(fmt.Sprintf("tldel-%d-%s", idx, bCopy.Key))).
 												Size(20, 20).Radius(5).Center().
@@ -414,8 +410,8 @@ func (a *App) renderDayTimelineTab(c *ui.Context, p Palette) {
 													a.saveOverrides(ov2)
 													a.tlActionKey = ""
 													c.Toast("已删除补录时段")
-												} else if len(bCopy.HistoryIndices) > 0 {
-													a.deleteFocusHistory(c, bCopy.HistoryIndices, bCopy.Title)
+												} else if len(bCopy.Records) > 0 {
+													a.deleteFocusHistory(c, bCopy.Records, bCopy.Title)
 												}
 											}
 										})
@@ -469,10 +465,10 @@ func (a *App) renderDayTimelineTab(c *ui.Context, p Palette) {
 							a.saveOverrides(ov2)
 							a.tlActionKey = ""
 						}
-						if len(sel.HistoryIndices) > 0 {
+						if len(sel.Records) > 0 {
 							delRec := ui.Button(c, "删除记录").Padding(4, 10).FontSize(12).TextColor(p.Danger)
 							if delRec.Clicked() {
-								a.deleteFocusHistory(c, sel.HistoryIndices, sel.Title)
+								a.deleteFocusHistory(c, sel.Records, sel.Title)
 							}
 						}
 					} else {
@@ -565,10 +561,10 @@ func (a *App) renderDayTimelineTab(c *ui.Context, p Palette) {
 		}
 
 		// Collect unbound focus indices for 1-click day cleanup
-		var dayUnboundIdx []int
+		var dayUnbound []store.HistoryEntry
 		for _, b := range blocks {
-			if b.TaskID == "" && b.Result != "manual" && len(b.HistoryIndices) > 0 {
-				dayUnboundIdx = append(dayUnboundIdx, b.HistoryIndices...)
+			if b.TaskID == "" && b.Result != "manual" && len(b.Records) > 0 {
+				dayUnbound = append(dayUnbound, b.Records...)
 			}
 		}
 
@@ -584,7 +580,7 @@ func (a *App) renderDayTimelineTab(c *ui.Context, p Palette) {
 				a.tlFormStart = "09:00"
 				a.tlFormEnd = "09:30"
 			}
-			if len(dayUnboundIdx) > 0 {
+			if len(dayUnbound) > 0 {
 				clrUb := ui.ButtonBase(c).Height(34).Padding(0, 12).Radius(9).
 					Background(p.DangerSoft).Border(1, p.DangerLine).Transition(colorFadeFast).
 					Cursor(ui.CursorPointer).Label("清空当日未定任务").Tooltip("删除当日所有未定任务的专注记录（可撤销）")
@@ -592,10 +588,10 @@ func (a *App) renderDayTimelineTab(c *ui.Context, p Palette) {
 					clrUb.Border(1, p.Danger)
 				}
 				clrUb.Children(func() {
-					ui.Textf(c, "清空未定 (%d)", len(dayUnboundIdx)).FontSize(12).FontWeight(600).TextColor(p.Danger).SingleLine()
+					ui.Textf(c, "清空未定 (%d)", len(dayUnbound)).FontSize(12).FontWeight(600).TextColor(p.Danger).SingleLine()
 				})
 				if clrUb.Clicked() {
-					a.deleteFocusHistory(c, dayUnboundIdx, "当日全部未定任务")
+					a.deleteFocusHistory(c, dayUnbound, "当日全部未定任务")
 				}
 			}
 			if len(hiddenKeys) > 0 {
@@ -763,29 +759,29 @@ func (a *App) renderRangeStatsTab(c *ui.Context, sum stats.PeriodSummary, p Pale
 			})
 		})
 
-		// Focus Records Detail List (cached history, quick "仅未定任务" filter, batch cleanup & 1-click delete with Undo!)
-		history := a.historyCached()
+		// Focus Records Detail List (quick "仅未定任务" filter, batch cleanup & 1-click delete with Undo!)
+		history := a.Store.HistoryBetween(sum.Since, sum.Until)
 		type recItem struct {
 			idx   int
 			entry store.HistoryEntry
 		}
 		var matched []recItem
-		var unboundIndices []int
+		var unbound []store.HistoryEntry
 		for i := len(history) - 1; i >= 0; i-- {
 			h := history[i]
-			if h.Phase != "focus" || h.Day < sum.Since || h.Day > sum.Until {
+			if h.Phase != "focus" {
 				continue
 			}
 			isUnbound := h.TaskID == ""
 			if isUnbound {
-				unboundIndices = append(unboundIndices, i)
+				unbound = append(unbound, h)
 			}
 			if a.statsOnlyUnbound && !isUnbound {
 				continue
 			}
 			matched = append(matched, recItem{idx: i, entry: h})
 		}
-		unboundCount := len(unboundIndices)
+		unboundCount := len(unbound)
 
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Textf(c, "专注记录明细（%d 条）", len(matched)).FontSize(14).FontWeight(700).TextColor(p.Navy).SingleLine()
@@ -800,7 +796,7 @@ func (a *App) renderRangeStatsTab(c *ui.Context, sum stats.PeriodSummary, p Pale
 					ui.Textf(c, "清空未定 (%d)", unboundCount).FontSize(11.5).FontWeight(600).TextColor(p.Danger).SingleLine()
 				})
 				if clrAll.Clicked() {
-					a.deleteFocusHistory(c, unboundIndices, "范围内全部未定任务")
+					a.deleteFocusHistory(c, unbound, "范围内全部未定任务")
 				}
 			}
 			ubLabel := fmt.Sprintf("仅未定任务 (%d)", unboundCount)
@@ -887,7 +883,7 @@ func (a *App) renderRangeStatsTab(c *ui.Context, sum stats.PeriodSummary, p Pale
 						})
 					})
 					if delB.Clicked() {
-						a.deleteFocusHistory(c, []int{origIdx}, title)
+						a.deleteFocusHistory(c, []store.HistoryEntry{h}, title)
 					}
 				})
 			}

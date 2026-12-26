@@ -89,6 +89,8 @@ func (a *App) MainView(c *ui.Context) {
 			a.importOpen = false
 		case a.clearAskOpen:
 			a.clearAskOpen = false
+		case a.askingRound(false):
+			a.roundAsk.open = false
 		case a.sceneModalOpen:
 			a.sceneModalOpen = false
 		case a.timerShowSet:
@@ -275,12 +277,13 @@ func (a *App) MainView(c *ui.Context) {
 
 	a.renderImportModal(c, p)
 	a.renderClearAlert(c)
+	a.renderRoundAsk(c, false)
 	// The Focus Clock page draws its own completion overlay; every other page gets it as a modal
 	// so a finished round is never silent while the user is on Today / Stats / Settings.
 	if a.timerDoneVisible && a.timerDoneEv != nil && a.activeOverlay != "focus" {
 		ui.Modal(c, &a.timerDoneVisible, func() {
 			ui.Column(c.Key("shell-done-card")).Width(290).Center().Gap(10).Children(func() {
-				a.renderTimerDoneBody(c, p, "知道了")
+				a.renderTimerDoneBody(c, p, "知道了", false)
 			})
 		})
 	}

@@ -301,6 +301,7 @@ func (a *App) applyImportMode(c *ui.Context, mode string) {
 	a.loadTemplateDrafts()
 	a.loadSeaScene()
 	a.Timer.ReloadFromStore()
+	a.followBoundTask()
 	a.markTotalsDirty()
 	a.mu.Lock()
 	a.recoveryDirty = true

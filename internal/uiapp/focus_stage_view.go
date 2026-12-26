@@ -242,7 +242,7 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 			a.renderSeaSceneModal(c, p)
 		}
 		if a.timerDoneVisible && a.timerDoneEv != nil {
-			a.renderTimerDoneOverlay(c, p)
+			a.renderTimerDoneOverlay(c, p, false)
 		}
 	})
 }

@@ -52,8 +52,7 @@ func BuildNote(st *store.Store, req BuildRequest, now ...time.Time) BuildResult 
 	if days == nil {
 		days = map[string]*store.DayBucket{}
 	}
-	var history []store.HistoryEntry
-	_ = st.GetJSON(store.KeyTimerHistory, &history)
+	history := st.History()
 	var ov store.TimelineOverrides
 	hasOv := st.GetJSON(store.KeyTimelineOverrides, &ov)
 	var ovPtr *store.TimelineOverrides

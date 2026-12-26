@@ -82,8 +82,12 @@ func main() {
 	}
 
 	application := uiapp.NewApp(uiapp.AppConfig{
-		UserDataDir: userDataDir,
+		UserDataDir:  userDataDir,
+		OnUnreadable: uiapp.AskUnreadable,
 	})
+	if application == nil {
+		return
+	}
 
 	mygo.App.OnSecondInstance(func(args []string, _ string) {
 		isCompact, _, _ := parseArgs(args)

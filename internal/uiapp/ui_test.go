@@ -17,10 +17,12 @@ func newUITestApp(t *testing.T) *App {
 	t.Helper()
 	dir := t.TempDir()
 	now := time.Date(2026, 9, 9, 10, 0, 0, 0, time.Local)
-	return NewApp(AppConfig{
+	a := NewApp(AppConfig{
 		UserDataDir: dir,
 		Now:         func() time.Time { return now },
 	})
+	t.Cleanup(func() { _ = a.Store.Flush() }) // no write may be pending when dir goes away
+	return a
 }
 
 func TestMainViewTodoAndPanels(t *testing.T) {

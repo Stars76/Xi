@@ -161,6 +161,30 @@ func trayTitle(snap timer.Snapshot) string {
 	return t.PhaseLabel + " · 待开始"
 }
 
+// endRound runs a command that ends the current round, after asking when that loses something. The
+// question is a system dialog, since there may be no window open to ask it in.
+func (tc *TrayController) endRound(cmd string, p timer.CmdPayload) {
+	round := tc.app.Timer.Snapshot().Timer
+	loss := roundLoss(round)
+	if loss == "" {
+		tc.app.Timer.Command(cmd, p)
+		return
+	}
+	go func() {
+		res, err := mygo.Dialog.Message(mygo.MessageOptions{
+			Type:    mygo.MessageWarning,
+			Title:   "汐",
+			Message: "放弃这一轮？",
+			Detail:  loss,
+			Buttons: []string{"继续本轮", "放弃"},
+		})
+		// The round may have ended while the question was open.
+		if err == nil && res.Button == 1 && tc.app.Timer.Snapshot().Timer.StartedAt == round.StartedAt {
+			tc.app.Timer.Command(cmd, p)
+		}
+	}()
+}
+
 func (tc *TrayController) buildMenu(snap timer.Snapshot) *mygo.Menu {
 	t := snap.Timer
 	toggleLabel := "▶ 开始"
@@ -192,26 +216,26 @@ func (tc *TrayController) buildMenu(snap timer.Snapshot) *mygo.Menu {
 		{
 			Label: "↺ 重置本轮",
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				tc.app.Timer.Command("reset")
+				tc.endRound("reset", timer.CmdPayload{})
 			},
 		},
 		mygo.Separator(),
 		{
 			Label: fmt.Sprintf("%s专注 %d 分钟", mark(t.Phase == "focus"), (snap.Phases.Focus+30)/60),
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				tc.app.Timer.Command("setPhase", timer.CmdPayload{Phase: "focus"})
+				tc.endRound("setPhase", timer.CmdPayload{Phase: "focus"})
 			},
 		},
 		{
 			Label: fmt.Sprintf("%s短休息 %d 分钟", mark(t.Phase == "short"), (snap.Phases.Short+30)/60),
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				tc.app.Timer.Command("setPhase", timer.CmdPayload{Phase: "short"})
+				tc.endRound("setPhase", timer.CmdPayload{Phase: "short"})
 			},
 		},
 		{
 			Label: fmt.Sprintf("%s长休息 %d 分钟", mark(t.Phase == "long"), (snap.Phases.Long+30)/60),
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				tc.app.Timer.Command("setPhase", timer.CmdPayload{Phase: "long"})
+				tc.endRound("setPhase", timer.CmdPayload{Phase: "long"})
 			},
 		},
 		mygo.Separator(),
