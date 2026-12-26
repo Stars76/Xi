@@ -64,7 +64,7 @@ func (a *App) renderSettingsPanel(c *ui.Context, snap timer.Snapshot, p Palette)
 				})
 			}
 
-			ui.Divider(c)
+			hairline(c, p.Line).FillWidth()
 
 			// Focus clock & reminders: the same preferences as the Focus Clock's quick overlay
 			ui.Column(c).FillWidth().Gap(10).Children(func() {
@@ -73,7 +73,7 @@ func (a *App) renderSettingsPanel(c *ui.Context, snap timer.Snapshot, p Palette)
 				a.renderTimerPrefRows(c, snap, p, 14, false)
 			})
 
-			ui.Divider(c)
+			hairline(c, p.Line).FillWidth()
 
 			// Keyboard shortcuts reference
 			ui.Column(c).FillWidth().Gap(8).Children(func() {
@@ -92,7 +92,7 @@ func (a *App) renderSettingsPanel(c *ui.Context, snap timer.Snapshot, p Palette)
 				}
 			})
 
-			ui.Divider(c)
+			hairline(c, p.Line).FillWidth()
 
 			// 2) Daily tasks config
 			ui.Column(c).FillWidth().Gap(8).Children(func() {
@@ -146,7 +146,7 @@ func (a *App) renderSettingsPanel(c *ui.Context, snap timer.Snapshot, p Palette)
 				})
 			})
 
-			ui.Divider(c)
+			hairline(c, p.Line).FillWidth()
 
 			// 3) Markdown Note Templates
 			ui.Column(c).FillWidth().Gap(8).Children(func() {
@@ -215,7 +215,7 @@ func (a *App) renderSettingsPanel(c *ui.Context, snap timer.Snapshot, p Palette)
 				}
 			})
 
-			ui.Divider(c)
+			hairline(c, p.Line).FillWidth()
 
 			// 4) Data Backup & Diagnostics
 			ui.Column(c).FillWidth().Gap(8).Children(func() {

@@ -69,7 +69,7 @@ func (a *App) renderSeaSceneModal(c *ui.Context, p Palette) {
 						ui.Text(c, "场景预设").FontSize(13).FontWeight(700).TextColor(p.Navy).Grow(1)
 						savePre := ui.ButtonBase(c).Height(24).Padding(0, 9).Radius(999).
 							Background(p.Surface).Border(1, p.Line).Transition(colorFadeFast).
-							Cursor(ui.CursorPointer).Label("保存当前为我的预设")
+							Label("保存当前为我的预设")
 						if savePre.Hovered() {
 							savePre.Border(1, p.Blue)
 						}
@@ -93,7 +93,7 @@ func (a *App) renderSeaSceneModal(c *ui.Context, p Palette) {
 							sub := fmt.Sprintf("%s · %dm", weather.WeatherLabel(prCopy.WeatherMode), prCopy.FocusMin)
 							b := ui.ButtonBase(c.Key(fmt.Sprintf("preset-%d-%s", idx, prCopy.Name))).Padding(7, 8).Radius(10).
 								Background(p.Surface).Border(1, p.Line).Transition(colorFadeFast).
-								Cursor(ui.CursorPointer).Label("预设 " + prCopy.Name)
+								Label("预设 " + prCopy.Name)
 							if b.Hovered() {
 								b.Background(p.AccentSoft).Border(1, p.Blue)
 							}
@@ -110,7 +110,7 @@ func (a *App) renderSeaSceneModal(c *ui.Context, p Palette) {
 					})
 				})
 
-				ui.Divider(c)
+				hairline(c, p.Line).FillWidth()
 
 				// 2) Weather
 				ui.Column(c).FillWidth().Gap(7).Children(func() {
@@ -131,7 +131,7 @@ func (a *App) renderSeaSceneModal(c *ui.Context, p Palette) {
 							active := sc.WeatherMode == opt.key
 							b := ui.ButtonBase(c.Key("wopt-"+opt.key)).Height(30).Radius(8).Center().
 								Background(p.Surface).Border(1, p.Line).Transition(colorFadeFast).
-								Cursor(ui.CursorPointer).Label("天气 " + opt.label)
+								Label("天气 " + opt.label)
 							if active {
 								b.Background(p.AccentSoft).Border(1.5, p.Blue)
 							} else if b.Hovered() {
@@ -186,7 +186,7 @@ func (a *App) renderSeaSceneModal(c *ui.Context, p Palette) {
 					}
 				})
 
-				ui.Divider(c)
+				hairline(c, p.Line).FillWidth()
 
 				// 3) Ambient white noise (follows focus timer state)
 				ui.Column(c).FillWidth().Gap(7).Children(func() {
@@ -237,7 +237,7 @@ func (a *App) renderSeaSceneModal(c *ui.Context, p Palette) {
 					})
 				})
 
-				ui.Divider(c)
+				hairline(c, p.Line).FillWidth()
 
 				// 4) Time-of-day & Easter Eggs toggles
 				ui.Row(c).FillWidth().Gap(10).Children(func() {
@@ -273,7 +273,7 @@ func (a *App) renderSeaSceneModal(c *ui.Context, p Palette) {
 					})
 				})
 
-				ui.Divider(c)
+				hairline(c, p.Line).FillWidth()
 
 				// 5) 6-Card Minimalist Atlas
 				ui.Column(c).FillWidth().Gap(8).Children(func() {
@@ -315,7 +315,7 @@ func (a *App) renderSeaSceneModal(c *ui.Context, p Palette) {
 									ui.Text(c, mCopy.Hint).FontSize(11).TextColor(p.Ink4).Grow(1).SingleLine()
 									sumBtn := ui.ButtonBase(c.Key("summon-"+mCopy.Kind)).Height(24).Padding(0, 9).Radius(6).
 										Background(p.Paper).Border(1, p.Line).Transition(colorFadeFast).
-										Cursor(ui.CursorPointer).Label("召唤 " + mCopy.Name)
+										Label("召唤 " + mCopy.Name)
 									if sumBtn.Hovered() {
 										sumBtn.Border(1, p.Blue)
 									}

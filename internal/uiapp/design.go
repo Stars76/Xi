@@ -40,13 +40,20 @@ func plainTitle(c *ui.Context, text string, p Palette) ui.Element {
 	return ui.Text(c, text).FontSize(24).FontWeight(700).TextColor(p.Navy).SingleLine()
 }
 
+// hairline is a thin line; give it a width in its column or row. A box of one DIP is not good enough for
+// that: at a display scale of 125% or 150% its edges fall between pixels and round now one way, now the
+// other, so that some lines come out twice as thick as others. A border is as thick everywhere.
+func hairline(c *ui.Context, col ui.Color) ui.Element {
+	return ui.Box(c).Height(2).Shrink(0).BorderWidth(1, 0, 0, 0).BorderColor(col)
+}
+
 // primaryBtn is the one primary button: Today's ocean-blue button, at any text size.
 // Callers chain Height / Padding / Radius as they would on a stock button.
 func primaryBtn(c *ui.Context, label string, fs float32, p Palette) ui.Element {
 	b := ui.ButtonBase(c).Height(32).Padding(0, 14).Radius(9).Center().
 		LinearGradient(ui.LinearGradient{From: p.Blue, To: p.BlueDeep, Angle: 180, Oklab: true}).
 		Shadow(0, 3, 10, 0, p.BtnGlow).
-		Transition(cardFadeFast).Cursor(ui.CursorPointer).Label(label)
+		Transition(cardFadeFast).Label(label)
 	if b.Hovered() {
 		b.LinearGradient(ui.LinearGradient{From: p.Blue2, To: p.Blue, Angle: 180, Oklab: true}).
 			Shadow(0, 5, 14, 0, p.BtnGlow)

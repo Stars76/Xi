@@ -65,7 +65,7 @@ func (a *App) addTaskSmart(c *ui.Context, raw string) bool {
 
 // circleCheck renders the 24px (or 20px for subtasks) circular check button with optional completion ripple.
 func (a *App) circleCheck(c *ui.Context, taskID string, checked bool, size float32, label string, p Palette) ui.Element {
-	btn := ui.ButtonBase(c).Size(size, size).Radius(999).Center().Cursor(ui.CursorPointer).
+	btn := ui.ButtonBase(c).Size(size, size).Radius(999).Center().
 		Transition(colorFadeFast).Label(label).Checked(checked)
 	hov := btn.Hovered()
 	if checked {
@@ -212,7 +212,7 @@ func (a *App) renderTodoWorkspace(c *ui.Context, snap timer.Snapshot, p Palette)
 							rollDigits(c, ui.Text(c, timeStr).Font(FontNum).FontSize(32).FontWeight(700).FontFeatures("tnum").
 								TextColor(p.Navy).SingleLine(), prefs.Motion)
 
-							ui.Box(c).Width(1).Height(24).Background(p.LineSoft)
+							ui.Box(c).Width(2).Height(24).BorderWidth(0, 0, 0, 1).BorderColor(p.LineSoft)
 
 							ppLbl := "开始专注"
 							if t.Running {
@@ -229,7 +229,7 @@ func (a *App) renderTodoWorkspace(c *ui.Context, snap timer.Snapshot, p Palette)
 
 							stageBtn := ui.ButtonBase(c).Height(32).Padding(0, 11).Radius(9).
 								Background(p.Surface).Border(1, p.Line).Transition(colorFadeFast).
-								Cursor(ui.CursorPointer).Label("进入专注钟")
+								Label("进入专注钟")
 							if stageBtn.Hovered() {
 								stageBtn.Background(p.AccentSoft).Border(1, p.Blue)
 							}
@@ -243,7 +243,7 @@ func (a *App) renderTodoWorkspace(c *ui.Context, snap timer.Snapshot, p Palette)
 					})
 
 					// Bottom 32px tide ribbon: the same glyph sea in miniature
-					ribbon := ui.Box(c.Key("today-tide-ribbon")).FillWidth().Height(32).Cursor(ui.CursorPointer)
+					ribbon := ui.Box(c.Key("today-tide-ribbon")).FillWidth().Height(32)
 					rpx, rpy, rpIn := ribbon.PointerPosition()
 					if ribbon.Clicked() {
 						a.stageSea.PulseTaskWave(a.now())
@@ -296,7 +296,7 @@ func (a *App) renderTodoWorkspace(c *ui.Context, snap timer.Snapshot, p Palette)
 
 					tb := ui.ButtonBase(c).Height(28).Padding(0, 10).Radius(8).
 						Background(p.AccentSoft).Border(1, p.AccentVeil).Transition(colorFadeFast).
-						Cursor(ui.CursorPointer).Label("回今天")
+						Label("回今天")
 					tb.Children(func() {
 						ui.Text(c, "回今天").FontSize(12).FontWeight(700).TextColor(p.BlueDeep).SingleLine()
 					})
@@ -361,7 +361,7 @@ func (a *App) renderTodoWorkspace(c *ui.Context, snap timer.Snapshot, p Palette)
 				}
 				ui.Progress(c, ratio).Width(78).Height(4)
 				filterLabel := "只看未完成"
-				fBtn := ui.ButtonBase(c).Padding(4, 10).Radius(7).Cursor(ui.CursorPointer).
+				fBtn := ui.ButtonBase(c).Padding(4, 10).Radius(7).
 					Background(p.Paper).Border(1, p.Line).Transition(colorFadeFast).Label(filterLabel).Checked(a.onlyOpen)
 				if a.onlyOpen {
 					fBtn.Background(p.AccentSoft).Border(1, p.Blue)
@@ -380,7 +380,7 @@ func (a *App) renderTodoWorkspace(c *ui.Context, snap timer.Snapshot, p Palette)
 					a.saveTodoViewPrefs()
 				}
 				if !isFuture && totalCount > 0 {
-					rvBtn := ui.ButtonBase(c).Padding(4, 10).Radius(7).Cursor(ui.CursorPointer).
+					rvBtn := ui.ButtonBase(c).Padding(4, 10).Radius(7).
 						Background(p.Paper).Border(1, p.Line).Transition(colorFadeFast).
 						Label("复制当日复盘").Tooltip("复制这一天的 Markdown 复盘到剪贴板")
 					if rvBtn.Hovered() {
@@ -440,7 +440,7 @@ func (a *App) renderTodoWorkspace(c *ui.Context, snap timer.Snapshot, p Palette)
 						toggleIcon = IconDown
 					}
 					hdr := ui.ButtonBase(c.Key("done-group-toggle")).FillWidth().Height(34).Margin(10, 0, 4, 0).
-						Padding(0, 8).Radius(8).Transition(colorFadeFast).Cursor(ui.CursorPointer).
+						Padding(0, 8).Radius(8).Transition(colorFadeFast).
 						Label(fmt.Sprintf("已完成 %d", len(doneTasks)))
 					if hdr.Hovered() {
 						hdr.Background(p.Surface)
@@ -450,7 +450,7 @@ func (a *App) renderTodoWorkspace(c *ui.Context, snap timer.Snapshot, p Palette)
 							ui.Icon(c, toggleIcon).Size(12, 12).TextColor(p.Ink3)
 							ui.Text(c, "已完成").FontSize(13).FontWeight(700).TextColor(p.Ink3).SingleLine()
 							badgeChip(c, fmt.Sprintf("%d", len(doneTasks)), p.Surface, p.Ink3, p.LineSoft)
-							ui.Box(c).Grow(1).Height(1).Background(p.LineSoft)
+							hairline(c, p.LineSoft).Grow(1)
 						})
 					})
 					if hdr.Clicked() {
@@ -475,7 +475,7 @@ func (a *App) renderBindPicker(c *ui.Context, openTasks []store.Task, p Palette)
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Text(c, "这一轮专注做哪件事？").FontSize(14).FontWeight(700).TextColor(p.Navy).Grow(1).SingleLine()
 			skip := ui.ButtonBase(c).Height(28).Padding(0, 11).Radius(8).Background(p.Paper).Border(1, p.Line).
-				Transition(colorFadeFast).Cursor(ui.CursorPointer).Label("不绑定任务直接开始")
+				Transition(colorFadeFast).Label("不绑定任务直接开始")
 			if skip.Hovered() {
 				skip.Border(1, p.Blue)
 			}
@@ -496,7 +496,7 @@ func (a *App) renderBindPicker(c *ui.Context, openTasks []store.Task, p Palette)
 				tCopy := tk
 				pill := ui.ButtonBase(c.Key("bindpick-"+tk.ID)).Height(30).Padding(0, 12).Radius(999).
 					Background(p.Paper).Border(1, p.Line).Transition(colorFadeFast).
-					Cursor(ui.CursorPointer).Label("专注 " + tk.Title)
+					Label("专注 " + tk.Title)
 				if pill.Hovered() {
 					pill.Border(1, p.Blue)
 				}
@@ -671,7 +671,7 @@ func (a *App) renderTaskCard(c *ui.Context, idx int, task store.Task, isToday bo
 					liveTag = "已绑定专注"
 				}
 				livePill := ui.ButtonBase(c).Height(24).Padding(0, 9).Radius(999).
-					Background(p.Paper.Alpha(0.92)).Border(1, p.Blue).Cursor(ui.CursorPointer).Label("回到专注钟")
+					Background(p.Paper.Alpha(0.92)).Border(1, p.Blue).Label("回到专注钟")
 				livePill.Children(func() {
 					ui.Text(c, liveTag).Font(FontMono).FontSize(11).FontWeight(700).TextColor(p.BlueDeep).SingleLine()
 				})
@@ -708,7 +708,7 @@ func (a *App) renderTaskCard(c *ui.Context, idx int, task store.Task, isToday bo
 					if task.Alarm != "" {
 						alBadge := ui.ButtonBase(c).Height(20).Padding(0, 8).Radius(999).
 							Background(p.AccentSoft).Border(1, p.AccentVeil).Transition(colorFadeFast).
-							Cursor(ui.CursorPointer).Label("闹钟 " + task.Alarm)
+							Label("闹钟 " + task.Alarm)
 						if alBadge.Hovered() {
 							alBadge.Border(1, p.Blue)
 						}
@@ -912,7 +912,7 @@ func (a *App) renderCalendarOverlay(c *ui.Context, p Palette) {
 				if !isCurrentMonth {
 					jumpToday := ui.ButtonBase(c).Height(24).Padding(0, 9).Radius(999).
 						Background(p.AccentSoft).Border(1, p.AccentVeil).Transition(colorFadeFast).
-						Cursor(ui.CursorPointer).Label("回到本月")
+						Label("回到本月")
 					if jumpToday.Hovered() {
 						jumpToday.Border(1, p.Blue)
 					}
@@ -962,7 +962,7 @@ func (a *App) renderCalendarOverlay(c *ui.Context, p Palette) {
 						fMin := dayFocusMin[dk]
 
 						cell := ui.ButtonBase(c.Key("cal-"+dk)).Height(52).Radius(12).Center().
-							Transition(colorFadeFast).Cursor(ui.CursorPointer).Label(dk)
+							Transition(colorFadeFast).Label(dk)
 						if isTodayCell {
 							cell.Background(p.BlueDeep).Shadow(0, 4, 12, 0, p.BtnGlow)
 						} else if isSel {

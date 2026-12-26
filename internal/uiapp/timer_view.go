@@ -34,7 +34,7 @@ var (
 
 func timerBarBtn(c *ui.Context, icon *ui.SVG, label, tip string, active bool, isClose bool, p Palette) ui.Element {
 	b := ui.ButtonBase(c).Size(30, 30).Radius(7).Center().Label(label).Tooltip(tip).
-		Cursor(ui.CursorPointer).Transition(colorFadeFast)
+		Transition(colorFadeFast)
 	hov := b.Hovered()
 	if isClose && hov {
 		b.Background(ui.Hex("#E81123"))
@@ -257,7 +257,7 @@ func (a *App) renderTimerMiniPill(c *ui.Context, snap timer.Snapshot, p Palette)
 			}
 			ppBtn := ui.ButtonBase(c).Size(30, 30).Radius(999).Center().
 				LinearGradient(ui.LinearGradient{From: p.Blue, To: p.BlueDeep, Angle: 180, Oklab: true}).
-				Shadow(0, 2, 8, 0, p.BtnGlow).Transition(cardFadeFast).Cursor(ui.CursorPointer).
+				Shadow(0, 2, 8, 0, p.BtnGlow).Transition(cardFadeFast).
 				Label(playLabel).Tooltip(playLabel)
 			ppBtn.Children(func() {
 				ui.Icon(c, playIcon).Size(13, 13).TextColor(ui.Hex("#FFFFFF"))
@@ -367,7 +367,7 @@ func (a *App) renderTimerDock(c *ui.Context, snap timer.Snapshot, p Palette) {
 			}
 			mainBtn := ui.ButtonBase(c).Height(32).Padding(0, 14).Radius(9).Center().
 				LinearGradient(ui.LinearGradient{From: p.Blue, To: p.BlueDeep, Angle: 180, Oklab: true}).
-				Shadow(0, 3, 10, 0, p.BtnGlow).Transition(cardFadeFast).Cursor(ui.CursorPointer).Label(primaryLabel)
+				Shadow(0, 3, 10, 0, p.BtnGlow).Transition(cardFadeFast).Label(primaryLabel)
 			if mainBtn.Hovered() {
 				mainBtn.LinearGradient(ui.LinearGradient{From: p.Blue2, To: p.Blue, Angle: 180, Oklab: true})
 			}
@@ -434,7 +434,7 @@ func (a *App) renderTimerSetupOverlay(c *ui.Context, snap timer.Snapshot, p Pale
 					for _, pl := range timer.DefaultPlans {
 						active := t.Plan != nil && t.Plan.Key == pl.Key
 						pc := ui.ButtonBase(c.Key("plan-"+pl.Key)).Padding(10, 11).Radius(10).
-							Background(p.Surface).Border(1, p.Line).Cursor(ui.CursorPointer).
+							Background(p.Surface).Border(1, p.Line).
 							Transition(colorFadeFast).Label(pl.Name)
 						if active {
 							pc.Background(p.AccentSoft).Border(1.5, p.Blue)
@@ -694,7 +694,7 @@ func (a *App) renderTimerDoneBody(c *ui.Context, p Palette, closeLabel string, p
 		if boundPending {
 			doneTaskBtn := ui.ButtonBase(c).FillWidth().Height(34).Radius(999).Center().
 				Background(p.SuccessSoft).Border(1, p.SuccessLine).Transition(colorFadeFast).
-				Cursor(ui.CursorPointer).Label("完成绑定任务")
+				Label("完成绑定任务")
 			doneTaskBtn.Children(func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					ui.Icon(c, IconCheck).Size(14, 14).TextColor(p.Success)

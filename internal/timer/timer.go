@@ -82,7 +82,7 @@ func DefaultPrefs() Prefs {
 		Sound:       true,
 		Notify:      true,
 		Motion:      "full",
-		Theme:       "light",
+		Theme:       "system",
 		Tray:        true,
 		CloseToTray: true,
 		ShowSeconds: true,
@@ -486,6 +486,9 @@ func (e *Engine) phaseDurationLocked(phase string) int {
 
 func (e *Engine) loadPrefsLocked() {
 	e.prefs = DefaultPrefs()
+	if !e.store.Empty() {
+		e.prefs.Theme = "light" // as it was before "system": who already uses the app keeps its look
+	}
 	var raw store.TimerPrefs
 	if !e.store.GetJSON(store.KeyTimerPrefs, &raw) {
 		return

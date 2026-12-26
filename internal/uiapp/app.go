@@ -3,6 +3,7 @@ package uiapp
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -155,6 +156,7 @@ type App struct {
 	cachedRecovery  store.RecoveryInfo
 	recoveryDirty   bool
 	lastMainChipSig string
+	lastTaskbar     mygo.ProgressBar
 }
 
 type AppConfig struct {
@@ -232,11 +234,11 @@ func NewApp(cfg AppConfig) *App {
 			a.onTimerEvent(ev)
 		},
 		Notify: func(title, body string) {
-			a.SendNotification(title, body)
+			a.SendNotification(title, body, a.OpenMainWindow)
 		},
 	})
 	a.Alarm = timer.NewAlarmScheduler(st, logger, func(title, body string) {
-		a.SendNotification(title, body)
+		a.SendNotification(title, body, a.openToday)
 	}, nowFn)
 
 	a.Timer.Init()
@@ -540,7 +542,8 @@ func (a *App) saveTodoViewPrefs() {
 	})
 }
 
-func (a *App) SendNotification(title, body string) {
+// SendNotification shows a notification that calls onClick when the user clicks it.
+func (a *App) SendNotification(title, body string, onClick func()) {
 	if !mygo.App.IsReady() || !mygo.NotificationsSupported() {
 		return
 	}
@@ -550,6 +553,7 @@ func (a *App) SendNotification(title, body string) {
 			Body:   body,
 			Silent: true,
 		})
+		n.OnClick(onClick)
 		_ = n.Show()
 	}()
 }
@@ -659,6 +663,7 @@ func (a *App) onTimerBroadcast(snap timer.Snapshot) {
 		a.Tray.Refresh(snap)
 	}
 	SyncNativeThemeMode(snap.Prefs.Theme)
+	a.syncTaskbar(snap)
 
 	sig := mainChipSignature(snap)
 	a.mu.Lock()
@@ -673,6 +678,36 @@ func (a *App) onTimerBroadcast(snap timer.Snapshot) {
 	}
 	if a.TimerWin != nil && !a.TimerWin.IsDestroyed() && a.TimerWin.IsVisible() {
 		a.TimerWin.Invalidate()
+	}
+}
+
+// taskbarProgress is how far the round has come, for the taskbar button: blue while it runs, yellow
+// while it is paused and nothing without one. It goes in steps of a hundredth, about what the button
+// can show, so that it doesn't change every second.
+func taskbarProgress(t timer.TimerView) mygo.ProgressBar {
+	if t.TotalSec <= 0 || !t.Running && !t.Paused {
+		return mygo.ProgressBar{}
+	}
+	done := 1 - float64(t.LeftSec)/float64(t.TotalSec)
+	bar := mygo.ProgressBar{State: mygo.ProgressNormal, Value: math.Round(done*100) / 100}
+	if t.Paused {
+		bar.State = mygo.ProgressPaused
+	}
+	return bar
+}
+
+// syncTaskbar shows the round on the main window's taskbar button. The floating window has none.
+func (a *App) syncTaskbar(snap timer.Snapshot) {
+	if a.MainWin == nil || a.MainWin.IsDestroyed() {
+		return
+	}
+	bar := taskbarProgress(snap.Timer)
+	a.mu.Lock()
+	changed := bar != a.lastTaskbar
+	a.lastTaskbar = bar
+	a.mu.Unlock()
+	if changed {
+		a.MainWin.SetProgressBar(bar)
 	}
 }
 
@@ -886,7 +921,7 @@ func (a *App) OpenMainWindow() {
 				if runtime.GOOS == "darwin" {
 					body = "专注钟继续计时。点菜单栏图标可回到主窗，右键可开始/暂停或退出。"
 				}
-				a.SendNotification("汐 仍在后台运行", body)
+				a.SendNotification("汐 仍在后台运行", body, a.OpenMainWindow)
 			}
 			a.Log.Info("主窗已隐藏到托盘")
 		}
@@ -895,6 +930,17 @@ func (a *App) OpenMainWindow() {
 		a.MainWin = nil
 	})
 	a.MainWin = w
+	a.mu.Lock()
+	a.lastTaskbar = mygo.ProgressBar{} // a new window has nothing on its button yet
+	a.mu.Unlock()
+	a.syncTaskbar(a.Timer.Snapshot())
+}
+
+// openToday opens the main window on today's tasks.
+func (a *App) openToday() {
+	a.Todo.GoToday()
+	a.navigate("")
+	a.OpenMainWindow()
 }
 
 func (a *App) OpenTimerWindow() {

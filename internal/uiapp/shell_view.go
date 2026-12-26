@@ -50,7 +50,7 @@ func marshalPretty(v any) ([]byte, error) {
 
 func iconBtn(c *ui.Context, icon *ui.SVG, label, tip string, p Palette) ui.Element {
 	b := ui.ButtonBase(c).Size(32, 32).Radius(8).Center().Label(label).Tooltip(tip).
-		Cursor(ui.CursorPointer).Transition(colorFadeFast)
+		Transition(colorFadeFast)
 	hov := b.Hovered()
 	if hov {
 		b.Background(p.AccentSoft)
@@ -194,7 +194,7 @@ func (a *App) MainView(c *ui.Context) {
 			if runtime.GOOS != "darwin" {
 				ui.Row(c).FillHeight().AlignItems(ui.Center).Children(func() {
 					minBtn := ui.ButtonBase(c).Width(42).FillHeight().Center().Label("最小化").Tooltip("最小化").
-						Transition(colorFadeFast).Cursor(ui.CursorPointer)
+						Transition(colorFadeFast)
 					if minBtn.Hovered() {
 						minBtn.Background(p.AccentSoft)
 					}
@@ -210,8 +210,9 @@ func (a *App) MainView(c *ui.Context) {
 					if isMax {
 						maxIcon = IconRestore
 					}
-					maxBtn := ui.ButtonBase(c).Width(42).FillHeight().Center().Label("最大化").Tooltip("最大化 / 还原").
-						Transition(colorFadeFast).Cursor(ui.CursorPointer)
+					// No tooltip here: it would show under the snap layouts, which Windows 11 brings up.
+					maxBtn := ui.ButtonBase(c).Width(42).FillHeight().Center().Label("最大化").MaximizeButton().
+						Transition(colorFadeFast)
 					if maxBtn.Hovered() {
 						maxBtn.Background(p.AccentSoft)
 					}
@@ -227,7 +228,7 @@ func (a *App) MainView(c *ui.Context) {
 						closeTip = "关闭（会留在系统托盘继续计时）"
 					}
 					clsBtn := ui.ButtonBase(c).Width(44).FillHeight().Center().Label("关闭").Tooltip(closeTip).
-						Transition(colorFadeFast).Cursor(ui.CursorPointer)
+						Transition(colorFadeFast)
 					clsHov := clsBtn.Hovered()
 					if clsHov {
 						clsBtn.Background(ui.Hex("#C42B35"))
@@ -347,7 +348,7 @@ func (a *App) renderSidebar(c *ui.Context, snap timer.Snapshot, p Palette, rail 
 			navItem := func(id, label string, icon *ui.SVG, badge string, badgeLive bool, hint string) {
 				active := a.activeOverlay == id
 				item := ui.ButtonBase(c.Key("nav-"+id)).FillWidth().Height(38).Radius(10).
-					Padding(0, 11).Transition(cardFadeFast).Cursor(ui.CursorPointer).Label(label).Tooltip(hint)
+					Padding(0, 11).Transition(cardFadeFast).Label(label).Tooltip(hint)
 				hov := item.Hovered()
 				if active {
 					item.Background(p.Paper).Border(1, p.Line).Shadow(0, 2, 8, 0, p.CardShadow)
@@ -435,7 +436,7 @@ func (a *App) renderSidebarRail(c *ui.Context, snap timer.Snapshot, openCount in
 		for i, pg := range navPages {
 			active := a.activeOverlay == pg.ID
 			item := ui.ButtonBase(c.Key("rail-"+pg.ID)).Size(38, 38).Radius(10).Center().
-				Transition(cardFadeFast).Cursor(ui.CursorPointer).Label(pg.Label).
+				Transition(cardFadeFast).Label(pg.Label).
 				Tooltip(fmt.Sprintf("%s · Ctrl+%d", pg.Label, i+1))
 			hov := item.Hovered()
 			if active {
@@ -520,7 +521,7 @@ func (a *App) renderRightTimelineDrawer(c *ui.Context, p Palette) {
 				}
 				card := ui.ButtonBase(c.Key(fmt.Sprintf("rtblk-%d-%s", idx, bCopy.Key))).FillWidth().Radius(10).
 					Background(bg).Border(1, bd).Shadow(0, 2, 6, 0, p.CardShadow).Transition(cardFadeFast).
-					Cursor(ui.CursorPointer).Clip().Label("查看时段 " + bCopy.Title).Tooltip("点击在完整时间轴中定位或删除")
+					Clip().Label("查看时段 " + bCopy.Title).Tooltip("点击在完整时间轴中定位或删除")
 				if card.Hovered() {
 					card.Border(1, p.Blue)
 				}
@@ -606,7 +607,7 @@ func (a *App) renderShellTimerChip(c *ui.Context, snap timer.Snapshot, p Palette
 	}
 
 	chip := ui.ButtonBase(c).Height(32).Padding(0, 12).Radius(999).Background(chipBg).Border(1, chipBorder).
-		Transition(colorFadeFast).Cursor(ui.CursorPointer).Label("打开专注钟状态条").Tooltip("打开专注钟（再次点击弹出画中画）")
+		Transition(colorFadeFast).Label("打开专注钟状态条").Tooltip("打开专注钟（再次点击弹出画中画）")
 	if chip.Hovered() {
 		chip.Border(1, p.Blue)
 	}

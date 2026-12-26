@@ -697,6 +697,13 @@ func (s *Store) Remove(key string) SetResult {
 	return SetResult{OK: true}
 }
 
+// Empty reports whether nothing is stored, as when the app starts for the first time.
+func (s *Store) Empty() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.data) == 0 && (s.tasks == nil || len(s.tasks.Days) == 0)
+}
+
 func (s *Store) Keys() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()

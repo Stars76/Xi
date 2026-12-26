@@ -343,7 +343,7 @@ func (a *App) renderDayTimelineTab(c *ui.Context, p Palette) {
 									// Clickable content area (sibling of delete button — zero nested interactive buttons!)
 									selBtn := ui.ButtonBase(c.Key(fmt.Sprintf("tlblk-%d-%s", idx, bCopy.Key))).
 										Grow(1).FillHeight().MinWidth(0).Padding(3, 8).
-										Cursor(ui.CursorPointer).Label(bCopy.Title).Tooltip(tip)
+										Label(bCopy.Title).Tooltip(tip)
 									selBtn.Children(func() {
 										if cols >= 2 && h >= 44 {
 											// Tall multi-column block: stack time + title cleanly on 2 lines
@@ -390,7 +390,7 @@ func (a *App) renderDayTimelineTab(c *ui.Context, p Palette) {
 											delMini := ui.ButtonBase(c.Key(fmt.Sprintf("tldel-%d-%s", idx, bCopy.Key))).
 												Size(20, 20).Radius(5).Center().
 												Background(p.DangerSoft).Border(1, p.DangerLine).Transition(colorFadeFast).
-												Cursor(ui.CursorPointer).Label("删除时段 " + bCopy.Title).Tooltip("删除这条专注记录")
+												Label("删除时段 " + bCopy.Title).Tooltip("删除这条专注记录")
 											if delMini.Hovered() {
 												delMini.Border(1, p.Danger)
 											}
@@ -583,7 +583,7 @@ func (a *App) renderDayTimelineTab(c *ui.Context, p Palette) {
 			if len(dayUnbound) > 0 {
 				clrUb := ui.ButtonBase(c).Height(34).Padding(0, 12).Radius(9).
 					Background(p.DangerSoft).Border(1, p.DangerLine).Transition(colorFadeFast).
-					Cursor(ui.CursorPointer).Label("清空当日未定任务").Tooltip("删除当日所有未定任务的专注记录（可撤销）")
+					Label("清空当日未定任务").Tooltip("删除当日所有未定任务的专注记录（可撤销）")
 				if clrUb.Hovered() {
 					clrUb.Border(1, p.Danger)
 				}
@@ -698,7 +698,7 @@ func (a *App) renderRangeStatsTab(c *ui.Context, sum stats.PeriodSummary, p Pale
 		// Section heading with hairline divider + peak scale (mirrors .stats-section)
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, "专注时段").FontSize(14).FontWeight(700).TextColor(p.Navy).SingleLine()
-			ui.Box(c).Grow(1).Height(1).Background(p.Line)
+			hairline(c, p.Line).Grow(1)
 			if sum.Peak > 0 && sum.PeakIndex >= 0 {
 				ui.Textf(c, "峰值 %02d–%02d 点 · %d 分钟", sum.PeakIndex*2, sum.PeakIndex*2+2, sum.Peak).
 					Font(FontMono).FontSize(11.5).FontWeight(600).TextColor(p.Ink3).SingleLine()
@@ -785,10 +785,10 @@ func (a *App) renderRangeStatsTab(c *ui.Context, sum stats.PeriodSummary, p Pale
 
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Textf(c, "专注记录明细（%d 条）", len(matched)).FontSize(14).FontWeight(700).TextColor(p.Navy).SingleLine()
-			ui.Box(c).Grow(1).Height(1).Background(p.Line)
+			hairline(c, p.Line).Grow(1)
 			if unboundCount > 0 {
 				clrAll := ui.ButtonBase(c).Padding(4, 10).Radius(999).Background(p.DangerSoft).Border(1, p.DangerLine).
-					Transition(colorFadeFast).Cursor(ui.CursorPointer).Label("清空未定任务记录").Tooltip("一键删除当前统计范围内全部未定任务的专注记录（可撤销）")
+					Transition(colorFadeFast).Label("清空未定任务记录").Tooltip("一键删除当前统计范围内全部未定任务的专注记录（可撤销）")
 				if clrAll.Hovered() {
 					clrAll.Border(1, p.Danger)
 				}
@@ -801,7 +801,7 @@ func (a *App) renderRangeStatsTab(c *ui.Context, sum stats.PeriodSummary, p Pale
 			}
 			ubLabel := fmt.Sprintf("仅未定任务 (%d)", unboundCount)
 			ubBtn := ui.ButtonBase(c).Padding(4, 10).Radius(999).Background(p.Paper).Border(1, p.Line).
-				Transition(colorFadeFast).Cursor(ui.CursorPointer).Label("筛选未定任务").Checked(a.statsOnlyUnbound)
+				Transition(colorFadeFast).Label("筛选未定任务").Checked(a.statsOnlyUnbound)
 			if a.statsOnlyUnbound {
 				ubBtn.Background(p.AccentSoft).Border(1, p.Blue)
 			} else if ubBtn.Hovered() {
@@ -872,7 +872,7 @@ func (a *App) renderRangeStatsTab(c *ui.Context, sum stats.PeriodSummary, p Pale
 					}
 					delB := ui.ButtonBase(c.Key(fmt.Sprintf("hist-del-%d", origIdx))).Height(26).Padding(0, 9).Radius(7).
 						Background(p.DangerSoft).Border(1, p.DangerLine).Transition(colorFadeFast).
-						Cursor(ui.CursorPointer).Label(fmt.Sprintf("删除专注 %s %d", title, origIdx)).Tooltip("删除此条专注记录（可撤销）")
+						Label(fmt.Sprintf("删除专注 %s %d", title, origIdx)).Tooltip("删除此条专注记录（可撤销）")
 					if delB.Hovered() {
 						delB.Border(1, p.Danger)
 					}
@@ -994,7 +994,7 @@ func (a *App) renderYearHeatmapTab(c *ui.Context, ys stats.YearSummary, p Palett
 				a.yearSelDay = a.yearHoverDay
 			}
 			selDay := a.yearSelDay
-			hmBox.Cursor(ui.CursorPointer).Draw(func(pt *ui.Painter, r ui.Rect) {
+			hmBox.Draw(func(pt *ui.Painter, r ui.Rect) {
 				leftPad := float32(24)
 				topPad := float32(20)
 				botPad := float32(22)

@@ -173,7 +173,7 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 					planBtn := ui.ButtonBase(c).Height(40).Padding(0, 16).Radius(11).
 						Background(p.TimerChipBg).Border(1, p.Line).Shadow(0, 2, 8, 0, p.CardShadow).
-						Transition(colorFadeFast).Cursor(ui.CursorPointer).Label("选择计划 " + setupText)
+						Transition(colorFadeFast).Label("选择计划 " + setupText)
 					if planBtn.Hovered() {
 						planBtn.Border(1, p.Blue)
 					}
@@ -199,7 +199,7 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 					if !t.Idle {
 						rstBtn := ui.ButtonBase(c).Height(40).Padding(0, 15).Radius(11).
 							Background(p.TimerChipBg).Border(1, p.Line).Transition(colorFadeFast).
-							Cursor(ui.CursorPointer).Label("重置计时")
+							Label("重置计时")
 						rstText, rstCol := "重置", p.Ink2
 						if a.resetArmed() {
 							rstText, rstCol = "确认放弃本轮", p.Danger
@@ -247,7 +247,7 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 func stageToolBtn(c *ui.Context, icon *ui.SVG, text, label, tip string, active bool, p Palette) ui.Element {
 	b := ui.ButtonBase(c).Height(32).Padding(0, 11).Radius(9).
 		Background(p.TimerChipBg).Border(1, p.Line).Transition(colorFadeFast).
-		Cursor(ui.CursorPointer).Label(label).Tooltip(tip)
+		Label(label).Tooltip(tip)
 	if active {
 		b.Background(p.AccentSoft).Border(1, p.Blue)
 	} else if b.Hovered() {
@@ -296,7 +296,7 @@ func (a *App) renderStageBoundTaskCard(c *ui.Context, taskDay string, task store
 				badgeChip(c, fmt.Sprintf("%d/%d 步骤", subDone, len(task.Subtasks)), p.AccentSoft, p.BlueDeep, ui.Transparent)
 			}
 			unbind := ui.ButtonBase(c).Padding(4, 9).Radius(7).Background(p.Surface).Border(1, p.LineSoft).
-				Transition(colorFadeFast).Cursor(ui.CursorPointer).Label("换一个任务")
+				Transition(colorFadeFast).Label("换一个任务")
 			if unbind.Hovered() {
 				unbind.Border(1, p.Blue)
 			}
@@ -355,7 +355,7 @@ func (a *App) renderStageQuickBindStrip(c *ui.Context, p Palette) {
 			tCopy := tk
 			pill := ui.ButtonBase(c.Key("qbind-"+tk.ID)).Height(28).Padding(0, 11).Radius(999).
 				Background(p.Surface).Border(1, p.Line).Transition(colorFadeFast).
-				Cursor(ui.CursorPointer).Label("绑定 " + tk.Title)
+				Label("绑定 " + tk.Title)
 			if pill.Hovered() {
 				pill.Background(p.AccentSoft).Border(1, p.Blue)
 			}
@@ -374,7 +374,7 @@ func (a *App) renderStageQuickBindStrip(c *ui.Context, p Palette) {
 			}
 			more := ui.ButtonBase(c.Key("qbind-more")).Height(28).Padding(0, 11).Radius(999).
 				Background(p.AccentSoft).Border(1, p.AccentVeil).Transition(colorFadeFast).
-				Cursor(ui.CursorPointer).Label("展开全部今日任务")
+				Label("展开全部今日任务")
 			if more.Hovered() {
 				more.Border(1, p.Blue)
 			}

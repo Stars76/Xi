@@ -378,3 +378,25 @@ func TestRoundFollowsItsTaskToAnotherDay(t *testing.T) {
 		t.Fatalf("round recorded as %+v, want the task under 2026-09-10", h)
 	}
 }
+
+func TestThemeFollowsTheSystemForNewUsersOnly(t *testing.T) {
+	open := func(fill func(*store.Store)) string {
+		st := store.NewStore(t.TempDir(), nil)
+		st.Load()
+		t.Cleanup(func() { _ = st.Flush() })
+		fill(st)
+		e := NewEngine(Options{Store: st})
+		return e.Init().Prefs.Theme
+	}
+	if got := open(func(*store.Store) {}); got != "system" {
+		t.Errorf("at the first start the theme is %q", got)
+	}
+	if got := open(func(st *store.Store) {
+		st.SaveTasks("2026-09-09", map[string]*store.DayBucket{"2026-09-09": {Tasks: []store.Task{{ID: "a", Title: "写周报"}}}})
+	}); got != "light" {
+		t.Errorf("someone with tasks and no settings, who had a light app, gets %q", got)
+	}
+	if got := open(func(st *store.Store) { st.SetJSON(store.KeyTimerPrefs, store.TimerPrefs{Theme: "dark"}) }); got != "dark" {
+		t.Errorf("someone who chose dark gets %q", got)
+	}
+}
