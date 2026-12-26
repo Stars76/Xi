@@ -325,12 +325,6 @@ func (a *App) renderTimerDock(c *ui.Context, snap timer.Snapshot, p Palette) {
 		chipInk = p.Success
 	} else if t.Running {
 		dotCol = p.Run
-		if t.Recovered {
-			chipBg = p.AccentSoft
-			chipBorder = p.AccentVeil
-			chipInk = p.BlueDeep
-			chipText = "恢复中"
-		}
 	} else if t.Paused {
 		dotCol = p.Warn
 		chipBg = p.WarnBg

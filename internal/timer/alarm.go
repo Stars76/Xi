@@ -26,7 +26,7 @@ type AlarmScheduler struct {
 	log     *store.Logger
 	now     func() time.Time
 	notify  func(title, body string)
-	fired   map[string]bool // day/alarm/task
+	fired   map[string]bool // day/alarm/task, or repeating task
 	scanned time.Time       // when Tick last looked, zero before the first time
 	ticker  *time.Ticker
 	stopCh  chan struct{}
@@ -98,19 +98,28 @@ func (a *AlarmScheduler) Tick() {
 	due := a.dueLocked(now)
 	a.mu.Unlock()
 
-	var late []dueAlarm
+	var ringing, late []dueAlarm
 	for _, d := range due {
 		if a.log != nil {
 			a.log.Info("闹钟触发", d.task.ID, d.at.Format("2006-01-02 15:04"))
 		}
 		if now.Sub(d.at) >= alarmLate {
 			late = append(late, d)
-		} else if title := alarmTitle(d.task); a.notify != nil {
-			a.notify("⏰ 闹钟："+title, "到点了，该做「"+title+"」了")
+		} else {
+			ringing = append(ringing, d)
 		}
 	}
-	if len(late) > 0 && a.notify != nil {
+	if a.notify == nil {
+		return
+	}
+	if len(late) > 0 {
 		a.notify(missedAlarms(late, now))
+	}
+	if len(ringing) == 1 {
+		title := alarmTitle(ringing[0].task)
+		a.notify("⏰ 闹钟："+title, "到点了，该做「"+title+"」了")
+	} else if len(ringing) > 1 {
+		a.notify(fmt.Sprintf("⏰ %d 个闹钟到点了", len(ringing)), listAlarms(ringing, now))
 	}
 }
 
@@ -132,20 +141,41 @@ func (a *AlarmScheduler) dueLocked(now time.Time) []dueAlarm {
 	})
 
 	days := a.store.Tasks().Days
+	var repeats store.DailyConfig
+	a.store.GetJSON(store.KeyDaily, &repeats)
 	var carried func(t store.Task, day string) bool // worked out when a task asks for it
 	staysBehind := func(t store.Task, day string) bool {
 		if t.DailyID == "" {
 			return false
 		}
 		if carried == nil {
-			var repeats store.DailyConfig
-			a.store.GetJSON(store.KeyDaily, &repeats)
 			carried = store.CarryOver(days, repeats.Tasks, today)
 		}
 		return !carried(t, day)
 	}
 
 	var due []dueAlarm
+	add := func(t store.Task, day string, at time.Time) {
+		id := t.ID
+		if t.DailyID != "" {
+			id = t.DailyID // of which a day has one task only, and before the day begins none yet
+		}
+		if key := day + "/" + t.Alarm + "/" + id; !a.fired[key] {
+			a.fired[key] = true
+			due = append(due, dueAlarm{task: t, at: at})
+		}
+	}
+	// The repeating tasks of today aren't there yet when the computer wakes up on a new day.
+	for _, dt := range repeats.Tasks {
+		at, ok := alarmTime(today, dt.Alarm)
+		if !ok || at.Before(from) || at.After(now) || !dt.DueOn(today) {
+			continue
+		}
+		b := days[today]
+		if b == nil || !b.DismissedDaily[dt.ID] && !slices.ContainsFunc(b.Tasks, func(t store.Task) bool { return t.DailyID == dt.ID }) {
+			add(store.Task{ID: dt.ID, DailyID: dt.ID, Title: dt.Title, Alarm: dt.Alarm}, today, at)
+		}
+	}
 	for bucketDay, bucket := range days {
 		if bucket == nil || bucketDay > today {
 			continue
@@ -163,12 +193,9 @@ func (a *AlarmScheduler) dueLocked(now time.Time) []dueAlarm {
 				day = yesterday
 				at, ok = alarmTime(day, t.Alarm)
 			}
-			key := day + "/" + t.Alarm + "/" + t.ID
-			if !ok || at.Before(from) || at.After(now) || a.fired[key] {
-				continue
+			if ok && !at.Before(from) && !at.After(now) {
+				add(t, day, at)
 			}
-			a.fired[key] = true
-			due = append(due, dueAlarm{task: t, at: at})
 		}
 	}
 	slices.SortFunc(due, func(x, y dueAlarm) int { return x.at.Compare(y.at) })
@@ -187,29 +214,36 @@ func alarmTitle(t store.Task) string {
 	return t.Title
 }
 
-// missedAlarms words the one notification for alarms whose time has passed.
-func missedAlarms(late []dueAlarm, now time.Time) (title, body string) {
-	yesterday := func(d dueAlarm) bool { return dateutil.TodayKey(d.at) != dateutil.TodayKey(now) }
-	if len(late) == 1 {
-		layout := "原定 15:04"
-		if yesterday(late[0]) {
-			layout = "原定昨天 15:04"
-		}
-		name := alarmTitle(late[0].task)
-		return "⏰ 错过的闹钟：" + name, late[0].at.Format(layout) + "，该做「" + name + "」了"
+// alarmClock is the time an alarm was set for, with the day if that is not today.
+func alarmClock(d dueAlarm, now time.Time) string {
+	if dateutil.TodayKey(d.at) != dateutil.TodayKey(now) {
+		return "昨天 " + d.at.Format("15:04")
 	}
+	return d.at.Format("15:04")
+}
+
+// listAlarms has a line for each of the first alarms.
+func listAlarms(due []dueAlarm, now time.Time) string {
 	const show = 3
 	var lines []string
-	for i, d := range late {
+	for i, d := range due {
 		if i == show {
-			lines = append(lines, fmt.Sprintf("还有 %d 个", len(late)-show))
+			lines = append(lines, fmt.Sprintf("还有 %d 个", len(due)-show))
 			break
 		}
-		layout := "15:04 "
-		if yesterday(d) {
-			layout = "昨天 15:04 "
-		}
-		lines = append(lines, d.at.Format(layout)+alarmTitle(d.task))
+		lines = append(lines, alarmClock(d, now)+" "+alarmTitle(d.task))
 	}
-	return fmt.Sprintf("⏰ 错过了 %d 个闹钟", len(late)), strings.Join(lines, "\n")
+	return strings.Join(lines, "\n")
+}
+
+// missedAlarms words the one notification for alarms whose time has passed.
+func missedAlarms(late []dueAlarm, now time.Time) (title, body string) {
+	if len(late) == 1 {
+		name, when := alarmTitle(late[0].task), alarmClock(late[0], now)
+		if !strings.HasPrefix(when, "昨天") {
+			when = " " + when
+		}
+		return "⏰ 错过的闹钟：" + name, "原定" + when + "，该做「" + name + "」了"
+	}
+	return fmt.Sprintf("⏰ 错过了 %d 个闹钟", len(late)), listAlarms(late, now)
 }

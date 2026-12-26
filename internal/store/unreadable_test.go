@@ -130,7 +130,7 @@ func TestFailedWriteIsTriedAgain(t *testing.T) {
 	ffs.failWrite = true
 	s.SetJSON(KeyTimerStats, TimerStats{Day: "2026-09-09", Rounds: 3, Minutes: 75})
 	time.Sleep(FlushDebounce + 150*time.Millisecond)
-	if s.LastError() == "" || !pending() {
-		t.Fatalf("after a failed write: last error %q, another attempt planned: %v", s.LastError(), pending())
+	if s.SaveError() == nil || !pending() {
+		t.Fatalf("after a failed write: save error %v, another attempt planned: %v", s.SaveError(), pending())
 	}
 }

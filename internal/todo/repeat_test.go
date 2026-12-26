@@ -194,7 +194,6 @@ func TestChangeWeekdays(t *testing.T) {
 
 	// A task something has been done with stays.
 	for name, touch := range map[string]func() (undo func()){
-		"alarm": func() func() { svc.SetTaskAlarm(id(), "09:30"); return func() { svc.SetTaskAlarm(id(), "") } },
 		"title": func() func() {
 			svc.SetTaskTitle(id(), "写月报")
 			return func() { svc.SetTaskTitle(id(), "写周报") }

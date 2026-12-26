@@ -2,6 +2,9 @@ package stats
 
 import (
 	"fmt"
+	"maps"
+	"math"
+	"slices"
 	"sort"
 	"time"
 
@@ -43,17 +46,70 @@ type TimelineBlock struct {
 	endTime  time.Time
 }
 
-func isCompletedFocus(h store.HistoryEntry) bool {
-	return h.Phase == "focus" && (h.Result == "done" || h.Result == "recovered")
+// Until is what a change to the block has as TimelineEdit.Until.
+func (b TimelineBlock) Until() string {
+	if len(b.Records) == 0 {
+		return ""
+	}
+	return b.Records[len(b.Records)-1].FinishedAt
 }
 
-// FocusMinutes returns the minutes h adds to the focus time: those of a completed round, 0 for breaks
-// and interrupted rounds.
+// byHand is the result of what WithManual adds to the records.
+const byHand = "manual"
+
+func isCompletedFocus(h store.HistoryEntry) bool {
+	return h.Phase == "focus" && (h.Result == "done" || h.Result == "recovered" || h.Result == byHand)
+}
+
+// FocusMinutes returns the minutes h adds to the focus time: those of a completed round or entered by
+// hand, 0 for breaks and interrupted rounds.
 func FocusMinutes(h store.HistoryEntry) int {
 	if !isCompletedFocus(h) {
 		return 0
 	}
 	return max(0, h.PlannedMinutes)
+}
+
+// focusRounds is 1 for a completed round. Time entered by hand isn't one.
+func focusRounds(h store.HistoryEntry) int {
+	if isCompletedFocus(h) && h.Result != byHand {
+		return 1
+	}
+	return 0
+}
+
+// WithManual returns the records and the times entered by hand, which count as focus time like them.
+func WithManual(history []store.HistoryEntry, overrides *store.TimelineOverrides) []store.HistoryEntry {
+	if overrides == nil || len(overrides.Manual) == 0 {
+		return history
+	}
+	out := slices.Clone(history)
+	for _, m := range overrides.Manual {
+		from, ok1 := ToMin(m.Start)
+		to, ok2 := ToMin(m.End)
+		day, err := time.ParseInLocation("2006-01-02 15", m.Day+" 12", time.Local)
+		if !ok1 || !ok2 || to <= from || err != nil {
+			continue
+		}
+		at := func(min int) string {
+			return time.Date(day.Year(), day.Month(), day.Day(), 0, min, 0, 0, time.Local).UTC().Format(time.RFC3339)
+		}
+		out = append(out, store.HistoryEntry{Day: m.Day, Phase: "focus", StartedAt: at(from), FinishedAt: at(to),
+			PlannedMinutes: to - from, ActualMinutes: to - from, Result: byHand, TaskTitle: m.Title})
+	}
+	return out
+}
+
+// FocusTime returns the minutes and rounds of focus on day. Everywhere the app says how long that was,
+// it is this: the completed rounds and the times entered by hand, not the interrupted rounds.
+func FocusTime(history []store.HistoryEntry, overrides *store.TimelineOverrides, day string) (minutes, rounds int) {
+	for _, h := range WithManual(history, overrides) {
+		if h.Day == day {
+			minutes += FocusMinutes(h)
+			rounds += focusRounds(h)
+		}
+	}
+	return minutes, rounds
 }
 
 func Summary(history []store.HistoryEntry, days map[string]*store.DayBucket, period string, now time.Time) PeriodSummary {
@@ -77,19 +133,15 @@ func Summary(history []store.HistoryEntry, days map[string]*store.DayBucket, per
 		if !isCompletedFocus(h) {
 			continue
 		}
-		fin, finErr := time.Parse(time.RFC3339Nano, h.FinishedAt)
-		if finErr != nil {
-			fin, finErr = time.Parse(time.RFC3339, h.FinishedAt)
-		}
+		beg, fin, dated := RoundSpan(h)
 		day := h.Day
 		if !dateutil.IsValidKey(day) {
-			if finErr == nil {
+			day = ""
+			if dated {
 				day = dateutil.TodayKey(fin)
-			} else {
-				day = ""
 			}
 		}
-		if day == "" || day > today || (finErr == nil && fin.After(now)) {
+		if day == "" || day > today || h.Result != byHand && dated && fin.After(now) {
 			continue
 		}
 		active[day] = true
@@ -98,15 +150,9 @@ func Summary(history []store.HistoryEntry, days map[string]*store.DayBucket, per
 		}
 		credited := max(0, h.PlannedMinutes)
 		out.Minutes += credited
-		out.Rounds++
-		at := fin
-		if beg, berr := time.Parse(time.RFC3339Nano, h.StartedAt); berr == nil {
-			at = beg
-		} else if beg2, berr2 := time.Parse(time.RFC3339, h.StartedAt); berr2 == nil {
-			at = beg2
-		}
-		if !at.IsZero() {
-			out.Hours[at.Local().Hour()] += credited
+		out.Rounds += focusRounds(h)
+		if dated {
+			spread(&out.Hours, beg, fin, credited)
 		}
 	}
 
@@ -141,6 +187,50 @@ func Summary(history []store.HistoryEntry, days map[string]*store.DayBucket, per
 	return out
 }
 
+// RoundSpan returns from when to when a round went on the day that it counts for, which is the day it
+// ended. Of one that began earlier, that is the time focused on before its end.
+func RoundSpan(h store.HistoryEntry) (start, end time.Time, ok bool) {
+	end, ok = parseISO(h.FinishedAt)
+	if !ok {
+		return start, end, false
+	}
+	worked := end.Add(-time.Duration(max(0, h.ActualMinutes)) * time.Minute)
+	midnight := time.Date(end.Year(), end.Month(), end.Day(), 0, 0, 0, 0, end.Location())
+	if h.Result == byHand {
+		midnight = midnight.Add(-time.Second) // up to 24:00 is the day before
+	}
+	start, began := parseISO(h.StartedAt)
+	if !began || start.After(end) || start.Before(midnight) {
+		start = worked
+		if start.Before(midnight) {
+			start = midnight
+		}
+	}
+	return start, end, true
+}
+
+// spread adds minutes to the hours that the time from start to end falls into, to each its share.
+func spread(hours *[24]int, start, end time.Time, minutes int) {
+	whole := end.Sub(start)
+	if whole <= 0 {
+		hours[end.Hour()] += minutes
+		return
+	}
+	given := 0
+	for at := start; at.Before(end); {
+		next := time.Date(at.Year(), at.Month(), at.Day(), at.Hour()+1, 0, 0, 0, at.Location())
+		if !next.After(at) { // the hour that comes twice as the clocks go back
+			next = at.Add(time.Hour)
+		}
+		if next.After(end) {
+			next = end
+		}
+		upTo := int(math.Round(float64(minutes) * float64(next.Sub(start)) / float64(whole)))
+		hours[at.Hour()] += upTo - given
+		given, at = upTo, next
+	}
+}
+
 func TaskTotals(history []store.HistoryEntry) map[string]int {
 	totals := map[string]int{}
 	for _, h := range history {
@@ -154,8 +244,9 @@ func TaskTotals(history []store.HistoryEntry) map[string]int {
 	return totals
 }
 
+// ToMin returns the minutes from midnight to hhmm, which can be 24:00.
 func ToMin(hhmm string) (int, bool) {
-	if !dateutil.IsValidAlarm(hhmm) {
+	if !dateutil.IsValidEnd(hhmm) {
 		return 0, false
 	}
 	var h, m int
@@ -204,20 +295,23 @@ func blockMins(start, end time.Time) (int, int) {
 	return sm, em
 }
 
-func makeBlock(h store.HistoryEntry, start, end time.Time, focus bool) TimelineBlock {
-	day := h.Day
+// blockKey is the key of the block that begins with h, by which changes to it are kept.
+func blockKey(h store.HistoryEntry, end time.Time) string {
+	day, task, at := h.Day, h.TaskID, h.StartedAt
 	if !dateutil.IsValidKey(day) {
 		day = dateutil.TodayKey(end)
 	}
+	if task == "" {
+		task = "~"
+	}
+	if at == "" {
+		at = h.FinishedAt
+	}
+	return day + "|" + task + "|" + at
+}
+
+func makeBlock(h store.HistoryEntry, start, end time.Time, focus bool) TimelineBlock {
 	sm, em := blockMins(start, end)
-	taskTag := h.TaskID
-	if taskTag == "" {
-		taskTag = "~"
-	}
-	tsTag := h.StartedAt
-	if tsTag == "" {
-		tsTag = h.FinishedAt
-	}
 	title := h.TaskTitle
 	if title == "" {
 		if h.TaskID != "" {
@@ -240,7 +334,7 @@ func makeBlock(h store.HistoryEntry, start, end time.Time, focus bool) TimelineB
 		res = "done"
 	}
 	return TimelineBlock{
-		Key:      day + "|" + taskTag + "|" + tsTag,
+		Key:      blockKey(h, end),
 		TaskID:   h.TaskID,
 		TaskDay:  dateutil.NormalizeKey(h.TaskDay),
 		Title:    title,
@@ -253,9 +347,17 @@ func makeBlock(h store.HistoryEntry, start, end time.Time, focus bool) TimelineB
 	}
 }
 
-func deriveDayBlocks(history []store.HistoryEntry, day string) []TimelineBlock {
+func deriveDayBlocks(history []store.HistoryEntry, day string, overrides *store.TimelineOverrides) []TimelineBlock {
 	if !dateutil.IsValidKey(day) {
 		return nil
+	}
+	until := map[string]string{} // up to when the blocks that were changed take in more rounds
+	if overrides != nil {
+		for _, e := range overrides.Edits {
+			if e.Until != "" {
+				until[e.Key] = e.Until
+			}
+		}
 	}
 	type seg struct {
 		h     store.HistoryEntry
@@ -267,15 +369,9 @@ func deriveDayBlocks(history []store.HistoryEntry, day string) []TimelineBlock {
 		if h.Day != day {
 			continue
 		}
-		fin, ok := parseISO(h.FinishedAt)
-		if !ok {
-			continue
+		if start, end, ok := RoundSpan(h); ok {
+			segs = append(segs, seg{h: h, start: start, end: end})
 		}
-		st, sok := parseISO(h.StartedAt)
-		if !sok {
-			st = fin.Add(-time.Duration(max(0, h.ActualMinutes)) * time.Minute)
-		}
-		segs = append(segs, seg{h: h, start: st, end: fin})
 	}
 	sort.Slice(segs, func(i, j int) bool {
 		if !segs[i].start.Equal(segs[j].start) {
@@ -304,7 +400,7 @@ func deriveDayBlocks(history []store.HistoryEntry, day string) []TimelineBlock {
 		}
 		if open != nil && open.TaskID == s.h.TaskID {
 			gap := s.start.Sub(open.endTime)
-			if gap >= 0 && gap <= MergeGap {
+			if last := until[open.Key]; gap >= 0 && gap <= MergeGap && (last == "" || s.h.FinishedAt <= last) {
 				open.endTime = s.end
 				_, em := blockMins(s.start, s.end)
 				if em > open.EndMin {
@@ -338,7 +434,7 @@ func DayTimeline(history []store.HistoryEntry, day string, overrides *store.Time
 	if !dateutil.IsValidKey(day) {
 		return nil
 	}
-	return ApplyTimelineOverrides(deriveDayBlocks(history, day), overrides, day)
+	return ApplyTimelineOverrides(deriveDayBlocks(history, day, overrides), overrides, day)
 }
 
 func HiddenTimelineKeys(history []store.HistoryEntry, day string, overrides *store.TimelineOverrides) []string {
@@ -352,7 +448,7 @@ func HiddenTimelineKeys(history []store.HistoryEntry, day string, overrides *sto
 		}
 	}
 	var keys []string
-	for _, b := range deriveDayBlocks(history, day) {
+	for _, b := range deriveDayBlocks(history, day, overrides) {
 		if hidden[b.Key] {
 			keys = append(keys, b.Key)
 		}
@@ -540,7 +636,7 @@ func YearlySummary(history []store.HistoryEntry, days map[string]*store.DayBucke
 			continue
 		}
 		minByDay[day] += max(0, h.PlannedMinutes)
-		roundByDay[day]++
+		roundByDay[day] += focusRounds(h)
 	}
 
 	out := YearSummary{
@@ -561,8 +657,22 @@ func YearlySummary(history []store.HistoryEntry, days map[string]*store.DayBucke
 		}
 	}
 
+	// The longest streak may well be older than the weeks shown.
+	run, prev := 0, ""
+	for _, dk := range slices.Sorted(maps.Keys(minByDay)) {
+		switch {
+		case minByDay[dk] == 0:
+			continue
+		case prev != "" && dateutil.ShiftDay(prev, 1) == dk:
+			run++
+		default:
+			run = 1
+		}
+		prev = dk
+		out.LongestStreak = max(out.LongestStreak, run)
+	}
+
 	// Walk all days from start..today
-	curStreak := 0
 	for cur := start; !cur.After(todayNoon); cur = cur.AddDate(0, 0, 1) {
 		dk := cur.Format("2006-01-02")
 		m := minByDay[dk]
@@ -571,15 +681,7 @@ func YearlySummary(history []store.HistoryEntry, days map[string]*store.DayBucke
 			out.TotalMinutes += m
 			out.TotalRounds += r
 			out.ActiveDays++
-			if m > out.MaxDayMinutes {
-				out.MaxDayMinutes = m
-			}
-			curStreak++
-			if curStreak > out.LongestStreak {
-				out.LongestStreak = curStreak
-			}
-		} else {
-			curStreak = 0
+			out.MaxDayMinutes = max(out.MaxDayMinutes, m)
 		}
 		lvl := 0
 		switch {

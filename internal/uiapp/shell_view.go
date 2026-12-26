@@ -613,11 +613,7 @@ func (a *App) renderShellTimerChip(c *ui.Context, snap timer.Snapshot, p Palette
 		chipBg = p.SuccessSoft
 		chipBorder = p.SuccessLine
 		textCol = p.Success
-		if t.Recovered {
-			statusText = "恢复中 · " + totalText
-		} else {
-			statusText = "专注中 · " + dateutil.FmtClock(t.LeftSec)
-		}
+		statusText = "专注中 · " + dateutil.FmtClock(t.LeftSec)
 	} else if t.Paused {
 		dotCol = p.Warn
 		chipBg = p.WarnBg

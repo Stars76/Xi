@@ -28,18 +28,21 @@ func (s *Store) decodeTasksLocked() bool {
 	if !ok {
 		return false
 	}
-	var errs, repaired []string
-	checked := validateFocusState(raw, KeyStateV2, &errs, &repaired)
+	var errs, repaired, dropped []string
+	checked := validateFocusState(raw, KeyStateV2, &errs, &repaired, &dropped)
 	if checked == nil {
 		s.quarantineKeyLocked(KeyStateV2, raw, strings.Join(errs, "; "))
 		return true
+	}
+	if len(dropped) > 0 {
+		s.keepDamagedLocked(KeyStateV2, raw, strings.Join(dropped, "; "))
 	}
 	if len(repaired) > 0 && s.log != nil {
 		s.log.Info("加载修复：", strings.Join(repaired, " | "))
 	}
 	s.tasks = checked
 	delete(s.data, KeyStateV2)
-	return len(repaired) > 0
+	return len(repaired) > 0 || len(dropped) > 0
 }
 
 // wholeLocked returns data with nothing missing.
@@ -78,9 +81,9 @@ func (s *Store) SaveTasks(viewDay string, days map[string]*DayBucket) SetResult 
 	if err != nil {
 		return SetResult{Error: "值无法序列化: " + err.Error()}
 	}
-	var errs, repaired []string
-	checked := validateFocusState(raw, KeyStateV2, &errs, &repaired) // a copy, out of the caller's reach
-	if checked == nil {
+	var errs, repaired, dropped []string
+	checked := validateFocusState(raw, KeyStateV2, &errs, &repaired, &dropped) // a copy, out of the caller's reach
+	if errs = append(errs, dropped...); len(errs) > 0 {
 		return SetResult{Error: "值不符合结构要求：" + strings.Join(errs[:min(3, len(errs))], "；")}
 	}
 	s.mu.Lock()

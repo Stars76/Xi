@@ -206,7 +206,7 @@ func TestImportHistory(t *testing.T) {
 	s := openTestStore(t, t.TempDir())
 	s.AddHistory(all[200:]...)
 	for range 2 {
-		if res := s.ImportAll(bundle(all[:500]), "merge"); !res.OK || res.Summary.HistoryEntries != 500 {
+		if res := s.ImportAll(bundle(all[:500]), "merge"); !res.OK || res.Summary.TimerRounds != 500 {
 			t.Fatalf("merge failed: %+v", res)
 		}
 		wantHistory(t, s, all)

@@ -125,6 +125,42 @@ func WeatherLabel(w string) string {
 	}
 }
 
+// Sky names the weather of a WMO code as people do. The scenes of the sea tell it only roughly: an
+// overcast sky has none of its own and shows the sea of a clear one.
+func Sky(code int) string {
+	switch code {
+	case 0, 1:
+		return "晴"
+	case 2:
+		return "多云"
+	case 3:
+		return "阴"
+	case 45, 48:
+		return "雾"
+	case 51, 53, 55:
+		return "毛毛雨"
+	case 56, 57, 66, 67:
+		return "冻雨"
+	case 61:
+		return "小雨"
+	case 63:
+		return "中雨"
+	case 65:
+		return "大雨"
+	case 80, 81, 82:
+		return "阵雨"
+	case 71:
+		return "小雪"
+	case 73:
+		return "中雪"
+	case 75:
+		return "大雪"
+	case 85, 86:
+		return "阵雪"
+	}
+	return WeatherLabel(MapWMOCode(code))
+}
+
 // Geocode resolves a user-entered city name to coordinates via Open-Meteo Geocoding API.
 func (c *Client) Geocode(ctx context.Context, city string) (GeoResult, error) {
 	q := strings.TrimSpace(city)

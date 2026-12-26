@@ -13,7 +13,7 @@ import (
 
 type BuildRequest struct {
 	Kind         string // daily | task | weekly
-	Day          string
+	Day          string // of a week, any day of it
 	TaskID       string
 	TaskDay      string
 	TemplateText string // optional live preview override
@@ -68,10 +68,14 @@ func BuildNote(st *store.Store, req BuildRequest, now ...time.Time) BuildResult 
 	toRows := func(blocks []stats.TimelineBlock) []map[string]string {
 		rows := make([]map[string]string, 0, len(blocks))
 		for _, b := range blocks {
+			title := b.Title
+			if b.Result == "abandoned" {
+				title += "（中断）" // which the totals leave out
+			}
 			rows = append(rows, map[string]string{
 				"start":   stats.ToHhmm(b.StartMin),
 				"end":     stats.ToHhmm(b.EndMin),
-				"title":   b.Title,
+				"title":   title,
 				"minutes": fmt.Sprint(b.Minutes),
 			})
 		}
@@ -91,11 +95,7 @@ func BuildNote(st *store.Store, req BuildRequest, now ...time.Time) BuildResult 
 			dayTasks = b.Tasks
 		}
 		var done []store.Task
-		focusMins, focusRounds := 0, 0
-		for _, b := range blocks {
-			focusMins += b.Minutes
-			focusRounds += b.Segments
-		}
+		focusMins, focusRounds := stats.FocusTime(history, ovPtr, dayKey)
 		for _, t := range dayTasks {
 			if t.Done {
 				done = append(done, t)
@@ -159,8 +159,10 @@ func BuildNote(st *store.Store, req BuildRequest, now ...time.Time) BuildResult 
 		for _, b := range allBlocks {
 			if b.TaskID == req.TaskID {
 				blocks = append(blocks, b)
-				focusMins += b.Minutes
-				focusRounds += b.Segments
+				if b.Result != "abandoned" {
+					focusMins += b.Minutes
+					focusRounds += b.Segments
+				}
 			}
 		}
 		displayTitle := title
@@ -182,7 +184,13 @@ func BuildNote(st *store.Store, req BuildRequest, now ...time.Time) BuildResult 
 		fileName = fmt.Sprintf("任务-%s-%s.md", slug, dayKey)
 
 	case "weekly":
-		s := stats.Summary(history, days, "week", curNow)
+		if day, ok := dateutil.ParseKey(req.Day); ok {
+			sunday := dateutil.ShiftDay(req.Day, 7-dateutil.Weekday(req.Day))
+			if day, _ = dateutil.ParseKey(sunday); sunday < dateutil.TodayKey(curNow) {
+				curNow = time.Date(day.Year(), day.Month(), day.Day(), 23, 59, 59, 0, time.Local)
+			}
+		}
+		s := stats.Summary(stats.WithManual(history, ovPtr), days, "week", curNow)
 		dayKeys := make([]string, 0, len(days))
 		for k := range days {
 			if k >= s.Since && k <= s.Until {

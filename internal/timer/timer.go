@@ -8,12 +8,16 @@ import (
 	"time"
 
 	"github.com/Stars76/Xi/internal/dateutil"
+	"github.com/Stars76/Xi/internal/stats"
 	"github.com/Stars76/Xi/internal/store"
 )
 
 const (
 	TickInterval   = 250 * time.Millisecond
 	ClockJumpLimit = 5 * time.Second
+	// planPatience is how long after its end a step of a plan is still followed by the next one at once.
+	// If it is noticed later, the computer has slept meanwhile and nobody was there.
+	planPatience = time.Minute
 	// endDriftLimit is how far the end of a running round may move before it is saved again.
 	endDriftLimit = 2 * time.Second
 )
@@ -130,7 +134,6 @@ type TimerView struct {
 	Idle       bool            `json:"idle"`
 	Round      int             `json:"round"`
 	Abandoned  bool            `json:"abandoned"`
-	Recovered  bool            `json:"recovered"`
 	Task       *store.TaskRef  `json:"task"`
 	AwaitPlan  bool            `json:"awaitPlan"`
 	Plan       *PlanView       `json:"plan"`
@@ -177,6 +180,8 @@ type Event struct {
 	Total          int    `json:"total,omitempty"`
 	TotalSec       int    `json:"totalSec,omitempty"`
 	Steps          int    `json:"steps,omitempty"`
+	Waiting        bool   `json:"waiting,omitempty"`  // the next step of the plan has not begun: nobody was there
+	PlanDone       string `json:"planDone,omitempty"` // the name of the plan whose last step this was
 }
 
 type StartTaskResult struct {
@@ -200,7 +205,6 @@ type runtimeState struct {
 	pauseStartedAt int64
 	round          int
 	abandoned      bool
-	recovered      bool
 	task           *store.TaskRef
 	plan           *store.PlanState
 	awaitPlan      bool
@@ -218,7 +222,7 @@ type Engine struct {
 	notify      func(title, body string)
 
 	prefs         Prefs
-	stats         store.TimerStats
+	stats         store.TimerStats // today's focus time as in the statistics, so with what was entered by hand
 	st            *runtimeState
 	revision      int
 	savedEndAtMs  int64 // when the running round ends, as last saved
@@ -228,7 +232,6 @@ type Engine struct {
 	lastRejection *Rejection
 	finishing     bool
 	abandoning    bool
-	rejecting     bool
 
 	tickerMu sync.Mutex
 	ticker   *time.Ticker
@@ -277,7 +280,7 @@ func (e *Engine) todayKey() string {
 func (e *Engine) Init() Snapshot {
 	e.mu.Lock()
 	e.loadPrefsLocked()
-	e.loadStatsLocked()
+	e.countTodayLocked()
 	e.loadStateLocked()
 	e.store.Remove("sisy-active-task")
 	e.lastWallMs = e.nowMs()
@@ -388,21 +391,34 @@ func (e *Engine) RestoreHistoryEntries(entries []store.HistoryEntry) {
 	}
 }
 
-func (e *Engine) recomputeTodayStatsLocked() {
-	today := e.todayKey()
-	rounds, minutes := 0, 0
-	for _, h := range e.store.History() {
-		if h.Day == today && h.Phase == "focus" && (h.Result == "done" || h.Result == "recovered" || h.Result == "") {
-			rounds++
-			minutes += max(0, h.PlannedMinutes)
-		}
+// Recount counts today's focus time anew, after the records or the times entered by hand have changed.
+// The round in progress goes on.
+func (e *Engine) Recount() Snapshot {
+	e.mu.Lock()
+	e.recomputeTodayStatsLocked()
+	snap, cb := e.prepareBroadcastLocked()
+	e.mu.Unlock()
+	if cb != nil {
+		cb(snap)
 	}
-	e.stats = store.TimerStats{Day: today, Rounds: rounds, Minutes: minutes}
-	e.persistStatsLocked()
+	return snap
+}
+
+func (e *Engine) recomputeTodayStatsLocked() {
+	e.countTodayLocked()
 	if !e.st.running {
-		e.st.round = rounds + 1
+		e.st.round = e.stats.Rounds + 1
 		e.persistLocked(true)
 	}
+}
+
+func (e *Engine) countTodayLocked() {
+	today := e.todayKey()
+	var byHand store.TimelineOverrides
+	e.store.GetJSON(store.KeyTimelineOverrides, &byHand)
+	minutes, rounds := stats.FocusTime(e.store.HistoryBetween(today, today), &byHand, today)
+	e.stats = store.TimerStats{Day: today, Rounds: rounds, Minutes: minutes}
+	e.persistStatsLocked()
 }
 
 func (e *Engine) SetPrefs(patch PrefsPatch) Snapshot {
@@ -472,7 +488,7 @@ func (e *Engine) SetPlan(p PlanPreset) bool {
 	}
 	e.prefs.Plans = plans
 	e.savePrefsLocked()
-	if t := e.st; t.startedAt == "" && t.plan != nil && t.plan.Key == p.Key {
+	if t := e.st; t.startedAt == "" && t.plan != nil && t.plan.Key == p.Key && t.plan.Index == 0 {
 		e.loadPlanLocked(p)
 	}
 	snap, cb := e.prepareBroadcastLocked()
@@ -495,18 +511,10 @@ func (e *Engine) loadPlanLocked(def PlanPreset) {
 	e.persistLocked(true)
 }
 
-// ReloadFromStore re-reads everything after an import or a clear. Today's counters are counted anew,
-// because an imported file brings those of the day it was made.
+// ReloadFromStore re-reads everything after a clear, or an import that replaced it.
 func (e *Engine) ReloadFromStore() Snapshot {
 	e.Init()
-	e.mu.Lock()
-	e.recomputeTodayStatsLocked()
-	snap, cb := e.prepareBroadcastLocked()
-	e.mu.Unlock()
-	if cb != nil {
-		cb(snap)
-	}
-	return snap
+	return e.Recount()
 }
 
 func (e *Engine) phaseDurationLocked(phase string) int {
@@ -527,6 +535,7 @@ func (e *Engine) loadPrefsLocked() {
 	}
 	var raw store.TimerPrefs
 	if !e.store.GetJSON(store.KeyTimerPrefs, &raw) {
+		e.savePrefsLocked() // at the next start there is data, and nothing should look different
 		return
 	}
 	if raw.Sound != nil {
@@ -600,48 +609,19 @@ func (e *Engine) savePrefsLocked() {
 	}
 }
 
-func (e *Engine) loadStatsLocked() {
-	today := e.todayKey()
-	var raw store.TimerStats
-	if e.store.GetJSON(store.KeyTimerStats, &raw) && raw.Day != "" {
-		nk := dateutil.NormalizeKey(raw.Day)
-		if nk == "" {
-			nk = today
-		}
-		e.stats = store.TimerStats{
-			Day:     nk,
-			Rounds:  max(0, raw.Rounds),
-			Minutes: max(0, raw.Minutes),
-		}
-		if nk != raw.Day {
-			if e.log != nil {
-				e.log.Info("统计日期键规范化", raw.Day, "->", nk)
-			}
-			e.persistStatsLocked()
-		}
-	} else {
-		e.stats = store.TimerStats{Day: today, Rounds: 0, Minutes: 0}
-	}
-	if e.stats.Day != today {
-		e.stats = store.TimerStats{Day: today, Rounds: 0, Minutes: 0}
-		e.persistStatsLocked()
-	}
-}
-
 func (e *Engine) rollDayIfNeededLocked(silent bool, evs *[]Event) bool {
 	today := e.todayKey()
 	if e.stats.Day == today {
 		return false
 	}
 	prev := e.stats.Day
-	e.stats = store.TimerStats{Day: today, Rounds: 0, Minutes: 0}
+	e.countTodayLocked() // there is something already if the date was put right
 	if !silent {
 		if e.log != nil {
 			e.log.Info(fmt.Sprintf("跨天，专注统计已重置（%s -> %s）", prev, today))
 		}
 		*evs = append(*evs, Event{Type: "day-rollover", Day: today, Prev: prev})
 	}
-	e.persistStatsLocked()
 	if e.st != nil {
 		e.persistLocked(true)
 	}
@@ -677,7 +657,7 @@ func (e *Engine) loadStateLocked() {
 	if raw.StartedAt != nil {
 		t.startedAt = *raw.StartedAt
 	}
-	if raw.Phase == "focus" && t.startedAt != "" && raw.Task != nil {
+	if raw.Task != nil {
 		cp := *raw.Task
 		t.task = &cp
 	}
@@ -709,7 +689,7 @@ func (e *Engine) loadStateLocked() {
 			e.st = t
 			if e.recordedLocked(t.startedAt) {
 				// An imported backup made during a round that has long been finished here.
-				e.st = e.newTimerLocked(t.phase)
+				e.nextTimerLocked("focus")
 				e.persistLocked(true)
 				return
 			}
@@ -729,7 +709,6 @@ func (e *Engine) loadStateLocked() {
 		t.leftMs = min(remainMs, int64(t.totalSec)*1000)
 		t.startMonoMs = e.monoMs()
 		t.leftAtStartMs = t.leftMs
-		t.recovered = true
 		if e.log != nil {
 			e.log.Info(fmt.Sprintf("恢复运行中的计时：剩余 %ds", (t.leftMs+500)/1000))
 		}
@@ -741,6 +720,47 @@ func (e *Engine) loadStateLocked() {
 		}
 	}
 	e.st = t
+}
+
+// nextTimerLocked puts the clock at the start of phase. The task stays: it is what the user is at until
+// they choose another one or have finished it.
+func (e *Engine) nextTimerLocked(phase string) {
+	bound := e.st.task
+	e.st = e.newTimerLocked(phase)
+	e.st.task = bound
+}
+
+// taskLocked returns the task the clock is on, by the title it has now. While no round is in progress,
+// that takes a task that is still to be done today.
+func (e *Engine) taskLocked() *store.TaskRef {
+	if e.st.task == nil {
+		return nil
+	}
+	ref := *e.st.task
+	idle := e.st.startedAt == ""
+	days := e.store.Tasks().Days
+	for _, day := range []string{e.todayKey(), ref.Day} {
+		if days[day] == nil || idle && day != e.todayKey() {
+			continue
+		}
+		for _, t := range days[day].Tasks {
+			if t.ID != ref.ID {
+				continue
+			}
+			if idle {
+				if t.Done {
+					return nil
+				}
+				ref.Day = day
+			}
+			ref.Title = t.Title
+			return &ref
+		}
+	}
+	if idle {
+		return nil
+	}
+	return &ref
 }
 
 // persistLocked saves the timer. Without force it does so only when the end of the running round has
@@ -854,11 +874,7 @@ func (e *Engine) snapshotLocked() Snapshot {
 		cp := *e.lastRejection
 		rej = &cp
 	}
-	var taskCopy *store.TaskRef
-	if t.task != nil {
-		cp := *t.task
-		taskCopy = &cp
-	}
+	task := e.taskLocked()
 	var planView *PlanView
 	if t.plan != nil {
 		rounds := 0
@@ -898,9 +914,8 @@ func (e *Engine) snapshotLocked() Snapshot {
 			Idle:       !t.running && t.startedAt == "",
 			Round:      t.round,
 			Abandoned:  t.abandoned,
-			Recovered:  t.recovered,
-			Task:       taskCopy,
-			AwaitPlan:  t.awaitPlan,
+			Task:       task,
+			AwaitPlan:  t.awaitPlan && task != nil,
 			Plan:       planView,
 			Progress:   progress,
 		},
@@ -940,9 +955,8 @@ var transitions = map[string][]string{
 	"setDuration": {"idle", "running", "paused"},
 	"applyPlan":   {"idle", "running", "paused"},
 	"abandon":     {"running", "paused"},
-	"skipBreak":   {"running", "paused"},
+	"skipBreak":   {"idle", "running", "paused"},
 	"extendBreak": {"running", "paused"},
-	"resetToday":  {"idle", "running", "paused"},
 	"refresh":     {"idle", "running", "paused"},
 }
 
@@ -966,6 +980,7 @@ func (e *Engine) setRunningLocked(on bool) {
 	if on {
 		t.awaitPlan = false
 		if t.startedAt == "" {
+			t.task = e.taskLocked()
 			t.startedAt = e.now().UTC().Format(time.RFC3339Nano)
 		}
 		if t.leftMs <= 0 {
@@ -979,7 +994,6 @@ func (e *Engine) setRunningLocked(on bool) {
 			e.st.pausedMs += max(0, e.nowMs()-t.pauseStartedAt)
 			t.pauseStartedAt = 0
 		}
-		t.recovered = false
 	} else {
 		t.leftMs = e.currentLeftMsLocked()
 		t.running = false
@@ -1009,7 +1023,7 @@ func (e *Engine) completeLocked(finishedAt time.Time, silent bool, evs *[]Event,
 	plannedSec := t.totalSec
 	actualMs := int64(plannedSec) * 1000 // the countdown stands still during a pause
 	phase := t.phase
-	activeTask := t.task
+	activeTask := e.taskLocked()
 	day := dateutil.TodayKey(finishedAt)
 	credited := 0
 	if phase == "focus" {
@@ -1053,46 +1067,9 @@ func (e *Engine) completeLocked(finishedAt time.Time, silent bool, evs *[]Event,
 		TaskTitle:      taskTitle,
 	}
 
-	plan := t.plan
-	if !silent && plan != nil && plan.Index+1 < len(plan.Steps) {
-		ev := e.nextStepLocked()
-		nextIdx, step := ev.Index, plan.Steps[ev.Index]
-		e.addHistoryLocked(store.HistoryEntry{
-			Day:            payload.Day,
-			Phase:          phase,
-			StartedAt:      payload.StartedAt,
-			FinishedAt:     finishedISO,
-			PlannedMinutes: plannedMin,
-			ActualMinutes:  actualMin,
-			PauseCount:     payload.PauseCount,
-			PausedMinutes:  int((payload.PausedMs + 30_000) / 60_000),
-			Result:         "done",
-			TaskID:         taskID,
-			TaskDay:        min(taskDay, day),
-			TaskTitle:      taskTitle,
-		})
-		*evs = append(*evs, ev)
-		if e.prefs.Notify {
-			title := "☕ 休息一下"
-			kindText := "休息"
-			if step.Phase == "focus" {
-				title = "🔔 该专注了"
-				kindText = "专注"
-			}
-			body := fmt.Sprintf("%s · %d/%d · %s %d 分钟", plan.Name, nextIdx+1, len(plan.Steps), kindText, (step.Sec+30)/60)
-			*notes = append(*notes, [2]string{title, body})
-		}
-		if e.log != nil {
-			e.log.Info(fmt.Sprintf("计划自动推进 %s %d/%d %s", plan.Name, nextIdx+1, len(plan.Steps), step.Phase))
-		}
-		return
-	}
-
-	e.st = e.newTimerLocked("focus") // a break is followed by a round as well
-	e.persistLocked(true)
-	resKind := "done"
+	result := "done"
 	if silent {
-		resKind = "recovered"
+		result = "recovered"
 	}
 	e.addHistoryLocked(store.HistoryEntry{
 		Day:            payload.Day,
@@ -1103,21 +1080,60 @@ func (e *Engine) completeLocked(finishedAt time.Time, silent bool, evs *[]Event,
 		ActualMinutes:  actualMin,
 		PauseCount:     payload.PauseCount,
 		PausedMinutes:  int((payload.PausedMs + 30_000) / 60_000),
-		Result:         resKind,
+		Result:         result,
 		TaskID:         taskID,
 		TaskDay:        min(taskDay, day),
 		TaskTitle:      taskTitle,
 	})
+
+	plan := t.plan
+	if plan != nil && plan.Index+1 < len(plan.Steps) {
+		waits := silent || e.now().Sub(finishedAt) > planPatience
+		ev := e.nextStepLocked(!waits)
+		if silent {
+			*evs = append(*evs, payload)
+			return
+		}
+		*evs = append(*evs, ev)
+		if e.prefs.Notify {
+			title := "☕ 休息一下"
+			kindText := "休息"
+			if ev.Phase == "focus" {
+				title = "🔔 该专注了"
+				kindText = "专注"
+			}
+			body := fmt.Sprintf("%s · %d/%d · %s %d 分钟", plan.Name, ev.Index+1, ev.Total, kindText, ev.Minutes)
+			if waits {
+				title = "⏸ 计划在等你"
+				body += "，准备好了再开始"
+			}
+			*notes = append(*notes, [2]string{title, body})
+		}
+		if e.log != nil {
+			e.log.Info(fmt.Sprintf("计划推进 %s %d/%d %s，等待=%v", plan.Name, ev.Index+1, ev.Total, ev.Phase, waits))
+		}
+		return
+	}
+
+	e.nextTimerLocked("focus") // a break is followed by a round as well
+	e.persistLocked(true)
+	if plan != nil {
+		payload.PlanDone = plan.Name
+	}
 	*evs = append(*evs, payload)
 	if !silent && e.prefs.Notify {
 		var title, body string
-		if phase == "focus" {
+		switch {
+		case plan != nil:
+			title = "🎉 计划完成"
+			body = fmt.Sprintf("%s全部做完了 · 今日已专注 %d 分钟", plan.Name, e.stats.Minutes)
+		case phase == "focus":
 			title = "🎉 专注完成"
 			body = fmt.Sprintf("本轮 %d 分钟 · 今日第 %d 轮 · 累计 %d 分钟", plannedMin, e.stats.Rounds, e.stats.Minutes)
 			if day != e.stats.Day {
 				body = fmt.Sprintf("本轮 %d 分钟 · 计入%s", plannedMin, dateutil.DayLabel(day, e.now().Year()))
 			}
-		} else {
+		default:
 			title = "☕ 休息结束"
 			body = fmt.Sprintf("该回到专注了 · 今日已专注 %d 分钟", e.stats.Minutes)
 		}
@@ -1138,7 +1154,7 @@ func (e *Engine) abandonLocked(evs *[]Event) {
 
 	t := e.st
 	phase := t.phase
-	activeTask := t.task
+	activeTask := e.taskLocked()
 	plannedMin := (t.totalSec + 30) / 60
 	actualMs := int64(t.totalSec)*1000 - e.currentLeftMsLocked()
 	if t.pauseStartedAt > 0 {
@@ -1167,9 +1183,7 @@ func (e *Engine) abandonLocked(evs *[]Event) {
 	if e.log != nil {
 		e.log.Info(fmt.Sprintf("放弃本轮 %s %dmin", phase, plannedMin))
 	}
-	e.st = e.newTimerLocked(phase)
-	e.st.plan = nil
-	e.st.round = e.stats.Rounds + 1
+	e.nextTimerLocked("focus")
 	e.persistLocked(true)
 	e.addHistoryLocked(store.HistoryEntry{
 		Day:            e.todayKey(),
@@ -1188,8 +1202,9 @@ func (e *Engine) abandonLocked(evs *[]Event) {
 	*evs = append(*evs, payload)
 }
 
-// nextStepLocked starts the next step of the plan and returns the event that tells of it.
-func (e *Engine) nextStepLocked() Event {
+// nextStepLocked goes on to the next step of the plan, which begins at once if start is set, and returns
+// the event that tells of it.
+func (e *Engine) nextStepLocked(start bool) Event {
 	t := e.st
 	next := t.plan.Index + 1
 	step := t.plan.Steps[next]
@@ -1202,15 +1217,14 @@ func (e *Engine) nextStepLocked() Event {
 		Steps: slices.Clone(t.plan.Steps),
 		Index: next,
 	}
-	if t.task != nil {
-		cp := *t.task
-		nt.task = &cp
+	nt.task = t.task
+	if start {
+		nt.startedAt = e.now().UTC().Format(time.RFC3339Nano)
+		nt.startMonoMs = e.monoMs()
+		nt.leftAtStartMs = nt.leftMs
+		nt.endAtMs = e.nowMs() + nt.leftMs
+		nt.running = true
 	}
-	nt.startedAt = e.now().UTC().Format(time.RFC3339Nano)
-	nt.startMonoMs = e.monoMs()
-	nt.leftAtStartMs = nt.leftMs
-	nt.endAtMs = e.nowMs() + nt.leftMs
-	nt.running = true
 	e.st = nt
 	e.persistLocked(true)
 	return Event{
@@ -1221,43 +1235,46 @@ func (e *Engine) nextStepLocked() Event {
 		Phase:     step.Phase,
 		PrevPhase: t.phase,
 		Minutes:   (step.Sec + 30) / 60,
+		Waiting:   !start,
 	}
 }
 
-// skipBreakLocked ends the break in progress early. A plan goes on with its next step; otherwise the
-// clock is ready for a round of focus.
+// skipBreakLocked ends the break early, or leaves out one that is waiting to begin. A plan goes on with
+// its next step; otherwise the clock is ready for a round of focus.
 func (e *Engine) skipBreakLocked() Event {
 	t := e.st
-	now := e.now()
-	rested := int64(t.totalSec)*1000 - e.currentLeftMsLocked()
-	paused := t.pausedMs
-	if t.pauseStartedAt > 0 {
-		paused += max(0, e.nowMs()-t.pauseStartedAt)
-	}
-	h := store.HistoryEntry{
-		Day:            dateutil.TodayKey(now),
-		Phase:          t.phase,
-		StartedAt:      t.startedAt,
-		FinishedAt:     now.UTC().Format(time.RFC3339Nano),
-		PlannedMinutes: (t.totalSec + 30) / 60,
-		ActualMinutes:  int((rested + 30_000) / 60_000),
-		PauseCount:     t.pauseCount,
-		PausedMinutes:  int((paused + 30_000) / 60_000),
-		Result:         "done",
-	}
-	if t.task != nil {
-		h.TaskID, h.TaskDay, h.TaskTitle = t.task.ID, min(t.task.Day, h.Day), t.task.Title
-	}
-	e.addHistoryLocked(h)
-	if e.log != nil {
-		e.log.Info(fmt.Sprintf("跳过休息 %s，已休息 %dmin", t.phase, h.ActualMinutes))
+	if t.startedAt != "" {
+		now := e.now()
+		rested := int64(t.totalSec)*1000 - e.currentLeftMsLocked()
+		paused := t.pausedMs
+		if t.pauseStartedAt > 0 {
+			paused += max(0, e.nowMs()-t.pauseStartedAt)
+		}
+		h := store.HistoryEntry{
+			Day:            dateutil.TodayKey(now),
+			Phase:          t.phase,
+			StartedAt:      t.startedAt,
+			FinishedAt:     now.UTC().Format(time.RFC3339Nano),
+			PlannedMinutes: (t.totalSec + 30) / 60,
+			ActualMinutes:  int((rested + 30_000) / 60_000),
+			PauseCount:     t.pauseCount,
+			PausedMinutes:  int((paused + 30_000) / 60_000),
+			Result:         "done",
+		}
+		if task := e.taskLocked(); task != nil {
+			h.TaskID, h.TaskDay, h.TaskTitle = task.ID, min(task.Day, h.Day), task.Title
+		}
+		e.addHistoryLocked(h)
+		if e.log != nil {
+			e.log.Info(fmt.Sprintf("跳过休息 %s，已休息 %dmin", t.phase, h.ActualMinutes))
+		}
 	}
 	if t.plan != nil && t.plan.Index+1 < len(t.plan.Steps) {
-		ev := e.nextStepLocked()
+		ev := e.nextStepLocked(true)
 		ev.Silent = true // it was asked for
 		return ev
 	}
-	e.st = e.newTimerLocked("focus")
+	e.nextTimerLocked("focus")
 	e.persistLocked(true)
 	return Event{Type: "break-skipped", PrevPhase: t.phase}
 }
@@ -1293,6 +1310,14 @@ func (e *Engine) Command(cmd string, p ...CmdPayload) Snapshot {
 	var notes [][2]string
 	needBroadcast := false
 
+	// A round that has just run out, though no tick has come since, is over and not to be paused or lost.
+	if e.st.running && e.currentLeftMsLocked() <= 0 {
+		needBroadcast, _, _ = e.tickLocked(&evs, &notes)
+		if cmd == "pause" || cmd == "toggle" {
+			cmd = "refresh"
+		}
+	}
+
 	switch cmd {
 	case "start":
 		if e.canRunLocked("start") {
@@ -1311,24 +1336,14 @@ func (e *Engine) Command(cmd string, p ...CmdPayload) Snapshot {
 		}
 	case "reset":
 		if e.canRunLocked("reset") {
-			if e.st.startedAt != "" && !e.rejecting {
-				e.rejecting = true
+			phase := "focus"
+			switch {
+			case e.st.startedAt != "":
 				e.abandonLocked(&evs)
-				e.rejecting = false
+			case e.st.plan == nil:
+				phase = e.st.phase
 			}
-			f := e.st
-			f.running = false
-			f.endAtMs = 0
-			f.leftMs = int64(f.totalSec) * 1000
-			f.startedAt = ""
-			f.task = nil
-			f.pauseCount = 0
-			f.pausedMs = 0
-			f.pauseStartedAt = 0
-			f.abandoned = false
-			f.recovered = false
-			f.plan = nil
-			f.awaitPlan = false
+			e.nextTimerLocked(phase)
 			e.persistLocked(true)
 			needBroadcast = true
 		}
@@ -1337,14 +1352,10 @@ func (e *Engine) Command(cmd string, p ...CmdPayload) Snapshot {
 			if !slices.Contains(store.PhaseSet, pl.Phase) {
 				e.rejectLocked("setPhase", "未知阶段 "+pl.Phase)
 			} else if e.st.phase != pl.Phase || e.st.startedAt != "" {
-				if (e.st.running || e.st.startedAt != "") && !e.rejecting {
-					e.rejecting = true
+				if e.st.startedAt != "" {
 					e.abandonLocked(&evs)
-					e.rejecting = false
 				}
-				e.st = e.newTimerLocked(pl.Phase)
-				e.st.plan = nil
-				e.st.round = e.stats.Rounds + 1
+				e.nextTimerLocked(pl.Phase)
 				e.persistLocked(true)
 				needBroadcast = true
 				evs = append(evs, Event{Type: "phase-changed", Phase: pl.Phase, TotalSec: e.st.totalSec})
@@ -1357,19 +1368,10 @@ func (e *Engine) Command(cmd string, p ...CmdPayload) Snapshot {
 			} else {
 				e.prefs.Phases.Focus = pl.Sec
 				e.savePrefsLocked()
-				bound := e.st.task
-				if (e.st.running || e.st.startedAt != "") && !e.rejecting {
-					e.rejecting = true
+				if e.st.startedAt != "" {
 					e.abandonLocked(&evs)
-					e.rejecting = false
 				}
-				e.st = e.newTimerLocked("focus")
-				e.st.totalSec = pl.Sec
-				e.st.leftMs = int64(pl.Sec) * 1000
-				e.st.plan = nil
-				e.st.task = bound
-				e.st.awaitPlan = false
-				e.st.round = e.stats.Rounds + 1
+				e.nextTimerLocked("focus")
 				e.persistLocked(true)
 				needBroadcast = true
 			}
@@ -1381,13 +1383,9 @@ func (e *Engine) Command(cmd string, p ...CmdPayload) Snapshot {
 				e.rejectLocked("applyPlan", "未知计划 "+pl.Plan)
 			} else {
 				def := e.prefs.Plans[i]
-				bound := e.st.task
-				if (e.st.running || e.st.startedAt != "") && !e.rejecting {
-					e.rejecting = true
+				if e.st.startedAt != "" {
 					e.abandonLocked(&evs)
-					e.rejecting = false
 				}
-				e.st.task = bound
 				e.loadPlanLocked(def)
 				needBroadcast = true
 				evs = append(evs, Event{Type: "plan-set", Key: def.Key, Name: def.Name, Steps: len(e.st.plan.Steps)})
@@ -1401,7 +1399,7 @@ func (e *Engine) Command(cmd string, p ...CmdPayload) Snapshot {
 	case "skipBreak", "extendBreak":
 		if e.canRunLocked(cmd) {
 			switch {
-			case e.st.phase == "focus":
+			case e.st.phase == "focus" || e.st.startedAt == "" && e.st.plan == nil:
 				e.rejectLocked(cmd, "当前不在休息")
 			case cmd == "skipBreak":
 				evs = append(evs, e.skipBreakLocked())
@@ -1411,24 +1409,10 @@ func (e *Engine) Command(cmd string, p ...CmdPayload) Snapshot {
 				needBroadcast = true
 			}
 		}
-	case "resetToday":
-		if e.canRunLocked("resetToday") {
-			e.stats = store.TimerStats{Day: e.todayKey(), Rounds: 0, Minutes: 0}
-			e.persistStatsLocked()
-			e.st.round = 1
-			e.persistLocked(true)
-			needBroadcast = true
-			if e.log != nil {
-				e.log.Info("已结束今天，今日统计清零")
-			}
-		}
 	case "refresh":
 		if e.canRunLocked("refresh") {
-			var snapOut Snapshot
-			var bcb func(Snapshot)
-			needBroadcast, snapOut, bcb = e.tickLocked(&evs, &notes)
-			_ = snapOut
-			_ = bcb
+			ticked, _, _ := e.tickLocked(&evs, &notes)
+			needBroadcast = needBroadcast || ticked
 		}
 	case "unbindTask":
 		e.st.task = nil
@@ -1540,7 +1524,9 @@ func (e *Engine) tickLocked(evs *[]Event, notes *[][2]string) (bool, Snapshot, f
 	return false, Snapshot{}, nil
 }
 
-// StartTask atomically validates and binds a today unfinished task to focus timer.
+// StartTask puts the clock on a task of today that is still to be done, and starts a round of focus. One
+// in progress without a task gets this one, and a break is over then. A round for another task is the
+// user's to give up first: Code is "timer-busy". With noStart the round waits for a plan to be chosen.
 func (e *Engine) StartTask(id, day string, noStart bool) StartTaskResult {
 	today := e.todayKey()
 	if id == "" || len(id) > 128 || day != today {
@@ -1561,37 +1547,27 @@ func (e *Engine) StartTask(id, day string, noStart bool) StartTaskResult {
 
 	e.mu.Lock()
 	var evs []Event
-	if e.st.startedAt != "" {
-		same := e.st.phase == "focus" && e.st.task != nil && e.st.task.ID == id && e.st.task.Day == day
-		if !same {
-			snap := e.snapshotLocked()
-			e.mu.Unlock()
-			return StartTaskResult{Code: "timer-busy", Error: "当前轮次尚未结束。请在专注钟中完成或重置本轮，再切换任务。", Snapshot: snap}
+	if e.st.phase != "focus" {
+		if e.st.startedAt != "" || e.st.plan != nil {
+			evs = append(evs, e.skipBreakLocked())
+		} else {
+			e.nextTimerLocked("focus")
 		}
-		if !noStart && !e.st.running {
-			e.setRunningLocked(true)
-			snap, cb := e.prepareBroadcastLocked()
-			e.mu.Unlock()
-			if cb != nil {
-				cb(snap)
-			}
-			return StartTaskResult{OK: true, Snapshot: snap}
-		}
+	} else if t := e.st.task; e.st.startedAt != "" && t != nil && t.ID != id {
 		snap := e.snapshotLocked()
 		e.mu.Unlock()
-		return StartTaskResult{OK: true, Snapshot: snap}
-	}
-
-	if e.st.phase != "focus" {
-		e.st = e.newTimerLocked("focus")
+		return StartTaskResult{Code: "timer-busy", Error: "当前轮次尚未结束。请在专注钟中完成或重置本轮，再切换任务。", Snapshot: snap}
 	}
 	e.st.task = &store.TaskRef{ID: target.ID, Day: day, Title: target.Title}
-	if noStart {
-		e.st.awaitPlan = true
-		e.persistLocked(true)
-		evs = append(evs, Event{Type: "await-plan", TaskID: target.ID, TaskTitle: target.Title})
-	} else {
+	switch {
+	case !noStart && !e.st.running:
 		e.setRunningLocked(true)
+	case noStart && e.st.startedAt == "":
+		e.st.awaitPlan = true
+		evs = append(evs, Event{Type: "await-plan", TaskID: target.ID, TaskTitle: target.Title})
+		fallthrough
+	default:
+		e.persistLocked(true)
 	}
 	snap, cb := e.prepareBroadcastLocked()
 	evCb := e.onEvent
@@ -1619,7 +1595,7 @@ func (e *Engine) MoveTask(id, day string) {
 	if e.st.startedAt == "" && day != e.todayKey() {
 		e.st.task, e.st.awaitPlan = nil, false
 	} else {
-		e.st.task.Day = day
+		e.st.task = &store.TaskRef{ID: id, Day: day, Title: e.st.task.Title}
 	}
 	e.persistLocked(true)
 	snap, cb := e.prepareBroadcastLocked()

@@ -679,8 +679,8 @@ func mainChipSignature(snap timer.Snapshot) string {
 	if t.Task != nil {
 		taskKey = t.Task.Day + "|" + t.Task.ID + "|" + t.Task.Title
 	}
-	return fmt.Sprintf("%s|%d|%v|%v|%v|%v|%s|%s|%v",
-		t.Phase, t.TotalSec, t.Running, t.Paused, t.Idle, t.Recovered, taskKey, snap.Prefs.Theme, snap.Prefs.CloseToTray)
+	return fmt.Sprintf("%s|%d|%v|%v|%v|%s|%s|%v",
+		t.Phase, t.TotalSec, t.Running, t.Paused, t.Idle, taskKey, snap.Prefs.Theme, snap.Prefs.CloseToTray)
 }
 
 // todayTideLevel returns a normalized [0.26..0.96] tide level combining today's task progress and focus minutes.

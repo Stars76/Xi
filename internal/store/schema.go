@@ -19,9 +19,10 @@ const (
 	KeyPrefix      = "sisy-"
 	MaxKeyLen      = 128
 	MaxValueBytes  = 5 * 1024 * 1024
-	MaxBundleBytes = 32 * 1024 * 1024
+	MaxBundleBytes = 128 * 1024 * 1024
 	HistoryMax     = 300 // records kept in KeyTimerHistory; older ones are archived by month (history.go)
 	MaxTemplateLen = 32 * 1024
+	MaxTitleLen    = 500 // characters of a task's title kept with a round
 )
 
 const (
@@ -112,6 +113,7 @@ type DailyTemplate struct {
 	ID       string `json:"id"`
 	Title    string `json:"title"`
 	Weekdays []int  `json:"weekdays,omitempty"` // 1 (Monday) to 7 (Sunday); none for every day
+	Alarm    string `json:"alarm,omitempty"`    // HH:MM, which each of its tasks comes with
 }
 
 // DailyConfig corresponds to sisy-daily-config.
@@ -251,6 +253,9 @@ type TimelineEdit struct {
 	Start  string `json:"start,omitempty"`
 	End    string `json:"end,omitempty"`
 	Hidden *bool  `json:"hidden,omitempty"`
+	// Until is when the last round of the block ended as it was changed. Rounds after it make a block of
+	// their own, which the change is not meant for.
+	Until string `json:"until,omitempty"`
 }
 
 // ManualBlock is a user-added timeline block.
@@ -301,6 +306,7 @@ type SeaSceneConfig struct {
 	Lat           float64           `json:"lat,omitempty"`
 	Lon           float64           `json:"lon,omitempty"`
 	LiveWeather   string            `json:"liveWeather,omitempty"` // clear | rain | snow | storm | fog
+	LiveCode      int               `json:"liveCode,omitempty"`    // the WMO code LiveWeather was made from
 	LiveTempC     *float64          `json:"liveTempC,omitempty"`
 	LiveUpdatedAt string            `json:"liveUpdatedAt,omitempty"`
 	Sightings     map[string]int    `json:"sightings,omitempty"` // {"angler":n, "pirate":n, "whale":n, ...}
@@ -317,6 +323,7 @@ type AppPrefs struct {
 	CheckedAt    string `json:"checkedAt,omitempty"`    // when it last did, RFC 3339
 	NewVersion   string `json:"newVersion,omitempty"`   // the newest version found, if the app was older
 	Version      string `json:"version,omitempty"`      // the app that used this data last
+	Unpinned     bool   `json:"unpinned,omitempty"`     // the floating window doesn't stay above the others
 }
 
 func DefaultSeaSceneConfig() SeaSceneConfig {
@@ -391,9 +398,8 @@ type ImportSummary struct {
 	Days            int    `json:"days"`
 	Tasks           int    `json:"tasks"`
 	DailyTemplates  int    `json:"dailyTemplates"`
-	TimerMinutes    int    `json:"timerMinutes"`
+	TimerMinutes    int    `json:"timerMinutes"` // of the finished rounds of focus
 	TimerRounds     int    `json:"timerRounds"`
-	HistoryEntries  int    `json:"historyEntries"`
 	RecoveryEntries int    `json:"recoveryEntries"`
 }
 
@@ -401,13 +407,16 @@ type ValidationResult struct {
 	OK       bool
 	Errors   []string
 	Repaired []string
+	Dropped  []string // parts of the value that nothing can be made of; Raw is without them
 	Raw      json.RawMessage
 }
 
 type BundleValidation struct {
 	OK       bool
-	Errors   []string
+	Errors   []string // for the user to read
+	Details  []string // the same for the log
 	Repaired []string
+	Dropped  []string
 	PerKey   map[string]json.RawMessage
 	Corrupt  map[string]json.RawMessage
 	Summary  *ImportSummary
@@ -545,6 +554,13 @@ func asFloat(raw json.RawMessage) (float64, bool) {
 	return 0, false
 }
 
+func firstRunes(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	return string([]rune(s)[:n])
+}
+
 func mustMarshal(v any) json.RawMessage {
 	b, _ := json.Marshal(v)
 	return json.RawMessage(b)
@@ -577,7 +593,7 @@ func ValidateValue(key string, raw json.RawMessage) ValidationResult {
 	if isHistoryKey(key) {
 		kind = KeyTimerHistory
 	}
-	var errs, repaired []string
+	var errs, repaired, dropped []string
 	switch kind {
 	case KeyTodoView:
 		m, ok := decodeObject(raw)
@@ -615,13 +631,13 @@ func ValidateValue(key string, raw json.RawMessage) ValidationResult {
 		})
 
 	case KeyStateV2, KeyStateV1:
-		st := validateFocusState(raw, key, &errs, &repaired)
+		st := validateFocusState(raw, key, &errs, &repaired, &dropped)
 		if len(errs) == 0 && st != nil {
 			res.Raw = mustMarshal(st)
 		}
 
 	case KeyDaily:
-		dc := validateDailyConfig(raw, &errs)
+		dc := validateDailyConfig(raw, &errs, &dropped)
 		if len(errs) == 0 && dc != nil {
 			res.Raw = mustMarshal(dc)
 		}
@@ -672,7 +688,7 @@ func ValidateValue(key string, raw json.RawMessage) ValidationResult {
 		}
 
 	case KeyTimerHistory:
-		hist := validateTimerHistory(key, raw, &errs, &repaired)
+		hist := validateTimerHistory(key, raw, &errs, &repaired, &dropped)
 		if len(errs) == 0 {
 			res.Raw = mustMarshal(hist)
 		}
@@ -698,13 +714,14 @@ func ValidateValue(key string, raw json.RawMessage) ValidationResult {
 	res.OK = len(errs) == 0
 	res.Errors = errs
 	res.Repaired = repaired
+	res.Dropped = dropped
 	return res
 }
 
-func checkTask(raw json.RawMessage, label string, errs, repaired *[]string) (Task, bool) {
+func checkTask(raw json.RawMessage, label string, repaired, dropped *[]string) (Task, bool) {
 	m, ok := decodeObject(raw)
 	if !ok {
-		*errs = append(*errs, label+"：任务必须是对象")
+		*dropped = append(*dropped, label+"：任务必须是对象")
 		return Task{}, false
 	}
 	var out Task
@@ -749,7 +766,7 @@ func checkTask(raw json.RawMessage, label string, errs, repaired *[]string) (Tas
 				sl := fmt.Sprintf("%s.subtasks[%d]", label, i)
 				sm, sok := decodeObject(sr)
 				if !sok {
-					*errs = append(*errs, sl+"：小步骤必须是对象")
+					*dropped = append(*dropped, sl+"：小步骤必须是对象")
 					continue
 				}
 				var sub Subtask
@@ -824,13 +841,13 @@ func checkTask(raw json.RawMessage, label string, errs, repaired *[]string) (Tas
 		}
 	}
 	if out.Title == "" && len(out.Subtasks) == 0 {
-		*errs = append(*errs, label+"：任务既无标题也无小步骤")
+		*dropped = append(*dropped, label+"：任务既无标题也无小步骤")
 		return Task{}, false
 	}
 	return out, true
 }
 
-func validateFocusState(raw json.RawMessage, label string, errs, repaired *[]string) *FocusState {
+func validateFocusState(raw json.RawMessage, label string, errs, repaired, dropped *[]string) *FocusState {
 	m, ok := decodeObject(raw)
 	if !ok {
 		*errs = append(*errs, label+"：必须是对象")
@@ -870,7 +887,7 @@ func validateFocusState(raw json.RawMessage, label string, errs, repaired *[]str
 	for _, k := range keys {
 		nk := dateutil.NormalizeKey(k)
 		if nk == "" {
-			*errs = append(*errs, fmt.Sprintf("%s.days[%s]：日期键非法", label, k))
+			*dropped = append(*dropped, fmt.Sprintf("%s.days[%s]：日期键非法", label, k))
 			continue
 		}
 		if nk != k {
@@ -886,7 +903,7 @@ func validateFocusState(raw json.RawMessage, label string, errs, repaired *[]str
 			var dok bool
 			ddObj, dok = decodeObject(ddRaw)
 			if !dok {
-				*errs = append(*errs, dl+"：必须是对象")
+				*dropped = append(*dropped, dl+"：必须是对象")
 				continue
 			}
 		}
@@ -895,11 +912,11 @@ func validateFocusState(raw json.RawMessage, label string, errs, repaired *[]str
 		if tr, hasTasks := ddObj["tasks"]; !hasTasks || strings.TrimSpace(string(tr)) == "null" {
 			*repaired = append(*repaired, dl+"：tasks 缺省，按空列表")
 		} else if arr, aok := decodeArray(tr); !aok {
-			*errs = append(*errs, dl+"：tasks 必须是数组")
+			*dropped = append(*dropped, dl+"：tasks 必须是数组")
 		} else {
 			seen := map[string]bool{}
 			for i, item := range arr {
-				fixed, ok := checkTask(item, fmt.Sprintf("%s.tasks[%d]", dl, i), errs, repaired)
+				fixed, ok := checkTask(item, fmt.Sprintf("%s.tasks[%d]", dl, i), repaired, dropped)
 				if !ok {
 					continue
 				}
@@ -915,7 +932,7 @@ func validateFocusState(raw json.RawMessage, label string, errs, repaired *[]str
 		if disRaw, hasDis := ddObj["dismissedDaily"]; !hasDis || strings.TrimSpace(string(disRaw)) == "null" {
 			*repaired = append(*repaired, dl+"：dismissedDaily 缺省，按空处理")
 		} else if disObj, dok := decodeObject(disRaw); !dok {
-			*errs = append(*errs, dl+"：dismissedDaily 必须是对象")
+			*dropped = append(*dropped, dl+"：dismissedDaily 必须是对象")
 		} else {
 			for dk, dv := range disObj {
 				if b, _ := asBool(dv); b {
@@ -974,7 +991,7 @@ func validateFocusState(raw json.RawMessage, label string, errs, repaired *[]str
 	return out
 }
 
-func validateDailyConfig(raw json.RawMessage, errs *[]string) *DailyConfig {
+func validateDailyConfig(raw json.RawMessage, errs, dropped *[]string) *DailyConfig {
 	m, ok := decodeObject(raw)
 	if !ok {
 		*errs = append(*errs, KeyDaily+"：必须是对象")
@@ -991,7 +1008,7 @@ func validateDailyConfig(raw json.RawMessage, errs *[]string) *DailyConfig {
 		tl := fmt.Sprintf("%s.tasks[%d]", KeyDaily, i)
 		tm, tok := decodeObject(item)
 		if !tok {
-			*errs = append(*errs, tl+"：必须是对象")
+			*dropped = append(*dropped, tl+"：必须是对象")
 			continue
 		}
 		var title string
@@ -1000,7 +1017,7 @@ func validateDailyConfig(raw json.RawMessage, errs *[]string) *DailyConfig {
 		}
 		title = strings.TrimSpace(title)
 		if title == "" {
-			*errs = append(*errs, tl+"：缺少 title（必需字段）")
+			*dropped = append(*dropped, tl+"：缺少 title（必需字段）")
 			continue
 		}
 		var id string
@@ -1014,7 +1031,11 @@ func validateDailyConfig(raw json.RawMessage, errs *[]string) *DailyConfig {
 		if wRaw, ok := tm["weekdays"]; ok {
 			_ = json.Unmarshal(wRaw, &weekdays)
 		}
-		out.Tasks = append(out.Tasks, DailyTemplate{ID: id, Title: title, Weekdays: NormalizeWeekdays(weekdays)})
+		var alarm string
+		if aRaw, ok := tm["alarm"]; !ok || json.Unmarshal(aRaw, &alarm) != nil || !dateutil.IsValidAlarm(alarm) {
+			alarm = ""
+		}
+		out.Tasks = append(out.Tasks, DailyTemplate{ID: id, Title: firstRunes(title, MaxTitleLen), Weekdays: NormalizeWeekdays(weekdays), Alarm: alarm})
 	}
 	return out
 }
@@ -1107,11 +1128,9 @@ func validateTimerPrefs(raw json.RawMessage, errs, repaired *[]string) *TimerPre
 	if pRaw, exists := m["phases"]; exists && strings.TrimSpace(string(pRaw)) != "null" {
 		pm, pok := decodeObject(pRaw)
 		if !pok {
-			*errs = append(*errs, KeyTimerPrefs+"：phases 必须是对象")
-			return nil
+			*repaired = append(*repaired, KeyTimerPrefs+"：phases 必须是对象，已丢弃")
 		}
 		pd := &PhaseDurations{}
-		bad := false
 		for _, k := range PhaseSet {
 			vRaw, ok := pm[k]
 			if !ok || strings.TrimSpace(string(vRaw)) == "null" {
@@ -1119,8 +1138,7 @@ func validateTimerPrefs(raw json.RawMessage, errs, repaired *[]string) *TimerPre
 			}
 			f, fok := asFloat(vRaw)
 			if !fok {
-				*errs = append(*errs, fmt.Sprintf("%s.phases.%s：非数字时长", KeyTimerPrefs, k))
-				bad = true
+				*repaired = append(*repaired, fmt.Sprintf("%s.phases.%s：非数字时长，已丢弃", KeyTimerPrefs, k))
 				continue
 			}
 			n := ClampInt(int(f+0.5), 60, 180*60)
@@ -1135,9 +1153,6 @@ func validateTimerPrefs(raw json.RawMessage, errs, repaired *[]string) *TimerPre
 			case "long":
 				pd.Long = n
 			}
-		}
-		if bad {
-			return nil
 		}
 		var extra []string
 		for k := range pm {
@@ -1263,11 +1278,7 @@ func validateTimerState(raw json.RawMessage, errs, repaired *[]string) *Persiste
 		}
 	}
 	if tRaw, exists := m["task"]; exists && strings.TrimSpace(string(tRaw)) != "null" {
-		tm, tok := decodeObject(tRaw)
-		if !tok {
-			*errs = append(*errs, KeyTimerState+"：task 关联格式非法")
-			return nil
-		}
+		tm, _ := decodeObject(tRaw)
 		var id, day, title string
 		var idOK, dayOK, titleOK bool
 		if v, ok := tm["id"]; ok && json.Unmarshal(v, &id) == nil && id != "" && len(id) <= 128 {
@@ -1279,14 +1290,15 @@ func validateTimerState(raw json.RawMessage, errs, repaired *[]string) *Persiste
 				dayOK = true
 			}
 		}
-		if v, ok := tm["title"]; ok && json.Unmarshal(v, &title) == nil && len(title) <= 500 {
+		if v, ok := tm["title"]; ok && json.Unmarshal(v, &title) == nil {
 			titleOK = true
+			title = firstRunes(title, MaxTitleLen)
 		}
-		if !idOK || !dayOK || !titleOK {
-			*errs = append(*errs, KeyTimerState+"：task 关联格式非法")
-			return nil
+		if idOK && dayOK && titleOK {
+			out.Task = &TaskRef{ID: id, Day: day, Title: title}
+		} else {
+			*repaired = append(*repaired, KeyTimerState+"：task 关联格式非法，已丢弃") // the round goes on without it
 		}
-		out.Task = &TaskRef{ID: id, Day: day, Title: title}
 	}
 	if pRaw, exists := m["plan"]; exists && strings.TrimSpace(string(pRaw)) != "null" {
 		out.Plan = checkPlan(pRaw, KeyTimerState, repaired)
@@ -1354,7 +1366,7 @@ func checkPlan(raw json.RawMessage, label string, repaired *[]string) *PlanState
 	return &PlanState{Key: key, Name: name, Steps: steps, Index: idx}
 }
 
-func validateTimerHistory(key string, raw json.RawMessage, errs, repaired *[]string) []HistoryEntry {
+func validateTimerHistory(key string, raw json.RawMessage, errs, repaired, dropped *[]string) []HistoryEntry {
 	// Records the app wrote itself need no repair. Reading them in one go keeps a history of years
 	// quick to check; anything unusual goes field by field below.
 	var clean []HistoryEntry
@@ -1371,7 +1383,7 @@ func validateTimerHistory(key string, raw json.RawMessage, errs, repaired *[]str
 		hl := fmt.Sprintf("%s[%d]", key, i)
 		hm, hok := decodeObject(item)
 		if !hok {
-			*errs = append(*errs, hl+"：历史条目必须是对象")
+			*dropped = append(*dropped, hl+"：历史条目必须是对象")
 			continue
 		}
 		var rawDay string
@@ -1380,17 +1392,17 @@ func validateTimerHistory(key string, raw json.RawMessage, errs, repaired *[]str
 		}
 		day := dateutil.NormalizeKey(rawDay)
 		if day == "" {
-			*errs = append(*errs, hl+"：day 缺失或非法（必需字段）")
+			*dropped = append(*dropped, hl+"：day 缺失或非法（必需字段）")
 			continue
 		}
 		var phase string
 		if v, ok := hm["phase"]; !ok || json.Unmarshal(v, &phase) != nil || !slices.Contains(PhaseSet, phase) {
-			*errs = append(*errs, hl+"：phase 非法")
+			*dropped = append(*dropped, hl+"：phase 非法")
 			continue
 		}
 		var result string
 		if v, ok := hm["result"]; !ok || json.Unmarshal(v, &result) != nil || !slices.Contains(ResultSet, result) {
-			*errs = append(*errs, hl+"：result 非法")
+			*dropped = append(*dropped, hl+"：result 非法")
 			continue
 		}
 		entry := HistoryEntry{Day: day, Phase: phase, Result: result}
@@ -1437,10 +1449,7 @@ func validateTimerHistory(key string, raw json.RawMessage, errs, repaired *[]str
 		if v, ok := hm["taskTitle"]; ok {
 			var tt string
 			if json.Unmarshal(v, &tt) == nil {
-				if len([]rune(tt)) > 500 {
-					tt = string([]rune(tt)[:500])
-				}
-				entry.TaskTitle = tt
+				entry.TaskTitle = firstRunes(tt, MaxTitleLen)
 			}
 		}
 		out = append(out, entry)
@@ -1455,7 +1464,7 @@ func needsHistoryRepair(h HistoryEntry) bool {
 	return !h.storable() ||
 		!count(h.PlannedMinutes) || !count(h.ActualMinutes) || !count(h.PauseCount) || !count(h.PausedMinutes) ||
 		len(h.TaskID) > 128 || (h.TaskDay != "" && !dateutil.IsValidKey(h.TaskDay)) ||
-		utf8.RuneCountInString(h.TaskTitle) > 500
+		utf8.RuneCountInString(h.TaskTitle) > MaxTitleLen
 }
 
 func validateTimelineOverrides(raw json.RawMessage, errs, repaired *[]string) *TimelineOverrides {
@@ -1490,7 +1499,7 @@ func validateTimelineOverrides(raw json.RawMessage, errs, repaired *[]string) *T
 				}
 				if v, ok := em["end"]; ok && strings.TrimSpace(string(v)) != "null" {
 					var s string
-					if json.Unmarshal(v, &s) == nil && dateutil.IsValidAlarm(s) {
+					if json.Unmarshal(v, &s) == nil && dateutil.IsValidEnd(s) {
 						ed.End = s
 					} else {
 						*repaired = append(*repaired, el+"：end 非 HH:MM，已丢弃")
@@ -1499,6 +1508,9 @@ func validateTimelineOverrides(raw json.RawMessage, errs, repaired *[]string) *T
 				if v, ok := em["hidden"]; ok && strings.TrimSpace(string(v)) != "null" {
 					b, _ := asBool(v)
 					ed.Hidden = &b
+				}
+				if v, ok := em["until"]; ok && json.Unmarshal(v, &ed.Until) != nil || len(ed.Until) > 64 {
+					ed.Until = ""
 				}
 				if ed.Start == "" && ed.End == "" && ed.Hidden == nil {
 					*repaired = append(*repaired, el+"：无有效修改，已丢弃")
@@ -1527,7 +1539,7 @@ func validateTimelineOverrides(raw json.RawMessage, errs, repaired *[]string) *T
 					stOK = true
 				}
 				enOK := false
-				if v, ok := mm["end"]; ok && json.Unmarshal(v, &en) == nil && dateutil.IsValidAlarm(en) {
+				if v, ok := mm["end"]; ok && json.Unmarshal(v, &en) == nil && dateutil.IsValidEnd(en) {
 					enOK = true
 				}
 				if day == "" || !stOK || !enOK {
@@ -1584,7 +1596,7 @@ func validateExportTemplate(raw json.RawMessage, errs, repaired *[]string) *Expo
 		}
 		if len(text) > MaxTemplateLen {
 			*repaired = append(*repaired, fmt.Sprintf("%s.%s：超长，已截断", KeyExportTemplate, kind))
-			text = text[:MaxTemplateLen]
+			text = strings.ToValidUTF8(text[:MaxTemplateLen], "")
 		}
 		name := kind
 		if v, ok := tm["name"]; ok {
@@ -1601,6 +1613,32 @@ func validateExportTemplate(raw json.RawMessage, errs, repaired *[]string) *Expo
 	return out
 }
 
+// KeyName says what key holds, for the user.
+func KeyName(key string) string {
+	switch key, _, _ = strings.Cut(key, "__corrupt_"); key {
+	case KeyStateV2, KeyStateV1:
+		return "任务"
+	case KeyDaily:
+		return "重复任务"
+	case KeyTimerState, KeyTimerRun:
+		return "进行中的专注"
+	case KeyTimerStats:
+		return "今天的专注统计"
+	case KeyTimelineOverrides:
+		return "补录与修改"
+	case KeyExportTemplate:
+		return "笔记模板"
+	case KeySeaScene:
+		return "海域设置"
+	case KeyTimerPrefs, KeyTodoView, KeyApp:
+		return "设置"
+	}
+	if isHistoryKey(key) {
+		return "专注记录"
+	}
+	return "一部分数据"
+}
+
 // ValidateBundle validates an entire backup bundle before import.
 func ValidateBundle(raw json.RawMessage) BundleValidation {
 	res := BundleValidation{
@@ -1609,13 +1647,13 @@ func ValidateBundle(raw json.RawMessage) BundleValidation {
 	}
 	root, ok := decodeObject(raw)
 	if !ok {
-		res.Errors = append(res.Errors, "备份文件必须是一个 JSON 对象")
+		res.Errors = append(res.Errors, "这不是汐的备份文件")
 		return res
 	}
 	dataRaw, hasData := root["data"]
 	dataObj, dok := decodeObject(dataRaw)
 	if !hasData || !dok {
-		res.Errors = append(res.Errors, "缺少 data 字段或格式不对（不是有效的备份文件）")
+		res.Errors = append(res.Errors, "这不是汐的备份文件")
 		return res
 	}
 	keys := make([]string, 0, len(dataObj))
@@ -1626,7 +1664,7 @@ func ValidateBundle(raw json.RawMessage) BundleValidation {
 
 	for _, k := range keys {
 		if !IsValidStoreKey(k) {
-			res.Errors = append(res.Errors, "非法键名："+fmt.Sprintf("%q", k))
+			res.Dropped = append(res.Dropped, "非法键名："+fmt.Sprintf("%q", k))
 			continue
 		}
 		if IsCorruptKey(k) {
@@ -1637,14 +1675,16 @@ func ValidateBundle(raw json.RawMessage) BundleValidation {
 		for _, r := range vr.Repaired {
 			res.Repaired = append(res.Repaired, "导入修复："+r)
 		}
+		res.Dropped = append(res.Dropped, vr.Dropped...)
 		if !vr.OK {
-			res.Errors = append(res.Errors, vr.Errors...)
+			res.Errors = append(res.Errors, "备份里的"+KeyName(k)+"读不懂，没有导入任何内容")
+			res.Details = append(res.Details, vr.Errors...)
 			continue
 		}
 		res.PerKey[k] = vr.Raw
 	}
-	if len(res.PerKey) == 0 && len(res.Corrupt) == 0 && len(keys) == 0 {
-		res.Errors = append(res.Errors, "备份文件里没有任何可导入的数据")
+	if len(res.PerKey) == 0 && len(res.Corrupt) == 0 && len(res.Errors) == 0 {
+		res.Errors = append(res.Errors, "这个备份是空的")
 	}
 	var meta ExportBundle
 	_ = json.Unmarshal(raw, &meta)
@@ -1682,12 +1722,12 @@ func Summarize(data map[string]json.RawMessage, recoveryCount int, exportedAt, a
 	if r, ok := data[KeyDaily]; ok && json.Unmarshal(r, &dc) == nil {
 		s.DailyTemplates = len(dc.Tasks)
 	}
-	var st TimerStats
-	if r, ok := data[KeyTimerStats]; ok && json.Unmarshal(r, &st) == nil {
-		s.TimerMinutes = st.Minutes
-		s.TimerRounds = st.Rounds
-	}
 	hist, _ := decodeHistory(data)
-	s.HistoryEntries = len(hist)
+	for _, h := range hist {
+		if h.Phase == "focus" && h.Result != "abandoned" {
+			s.TimerRounds++
+			s.TimerMinutes += max(0, h.PlannedMinutes)
+		}
+	}
 	return s
 }

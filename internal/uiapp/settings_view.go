@@ -304,7 +304,7 @@ func (a *App) renderImportModal(c *ui.Context, p Palette) {
 			ui.Text(c, "导入前会自动备份当前数据（可随时从备份目录恢复）。请选择导入方式：").FontSize(13).TextColor(p.Ink2)
 			ui.Column(c).Padding(10, 12).Radius(9).Background(p.Surface).Border(1, p.Line).Gap(3).Children(func() {
 				ui.Textf(c, "包含：%d 天 / %d 条任务 / 重复任务 %d 条", s.Days, s.Tasks, s.DailyTemplates).FontSize(12).TextColor(p.Ink)
-				ui.Textf(c, "专注历史：%d 条 · 统计：%d 轮 / %d 分钟", s.HistoryEntries, s.TimerRounds, s.TimerMinutes).FontSize(12).TextColor(p.Ink2)
+				ui.Textf(c, "专注：%d 轮 / %d 分钟", s.TimerRounds, s.TimerMinutes).FontSize(12).TextColor(p.Ink2)
 			})
 			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
 				if ui.Button(c, "取消").Clicked() {
@@ -342,7 +342,7 @@ func (a *App) applyImportMode(c *ui.Context, mode string) {
 	a.mu.Lock()
 	a.recoveryDirty = true
 	a.mu.Unlock()
-	c.Toast(fmt.Sprintf("已导入 %d 项数据", res.Applied))
+	c.Toast("已导入数据")
 }
 
 func (a *App) renderClearAlert(c *ui.Context) {
