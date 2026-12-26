@@ -46,12 +46,7 @@ func BuildNote(st *store.Store, req BuildRequest, now ...time.Time) BuildResult 
 		curNow = now[0]
 	}
 
-	var fs store.FocusState
-	_ = st.GetJSON(store.KeyStateV2, &fs)
-	days := fs.Days
-	if days == nil {
-		days = map[string]*store.DayBucket{}
-	}
+	days := st.Tasks().Days
 	history := st.History()
 	var ov store.TimelineOverrides
 	hasOv := st.GetJSON(store.KeyTimelineOverrides, &ov)

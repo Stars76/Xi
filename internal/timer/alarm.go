@@ -131,10 +131,8 @@ func (a *AlarmScheduler) dueLocked(now time.Time) []dueAlarm {
 		return day < yesterday || day > today // ahead of today once the clock is set back
 	})
 
-	var state store.FocusState
-	_ = a.store.GetJSON(store.KeyStateV2, &state)
 	var due []dueAlarm
-	for bucketDay, bucket := range state.Days {
+	for bucketDay, bucket := range a.store.Tasks().Days {
 		if bucket == nil || bucketDay > today {
 			continue
 		}

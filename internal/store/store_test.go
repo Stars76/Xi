@@ -113,9 +113,9 @@ func TestImportValidationAndRollback(t *testing.T) {
 	ffs := &faultyFS{FS: osFS{}, failWrite: true, fileTarget: filepath.Join(dir, "sisy-store.json")}
 	sFault := NewStore(dir, logger, ffs)
 	t.Cleanup(func() {
-		sFault.mu.Lock()
+		sFault.writeMu.Lock()
 		ffs.failWrite = false
-		sFault.mu.Unlock()
+		sFault.writeMu.Unlock()
 		_ = sFault.Flush()
 	})
 	sFault.Load()

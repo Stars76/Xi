@@ -1435,13 +1435,8 @@ func (e *Engine) StartTask(id, day string, noStart bool) StartTaskResult {
 	if id == "" || len(id) > 128 || day != today {
 		return StartTaskResult{Error: "请选择今天的有效任务。"}
 	}
-	var fs store.FocusState
-	if !e.store.GetJSON(store.KeyStateV2, &fs) || fs.Days == nil {
-		return StartTaskResult{Error: "任务不存在或已完成，请刷新任务列表。"}
-	}
-	bucket := fs.Days[day]
 	var target *store.Task
-	if bucket != nil {
+	if bucket := e.store.Tasks().Days[day]; bucket != nil {
 		for i := range bucket.Tasks {
 			if bucket.Tasks[i].ID == id {
 				target = &bucket.Tasks[i]

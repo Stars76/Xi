@@ -1,0 +1,163 @@
+package todo
+
+import (
+	"bytes"
+	"encoding/json"
+	"math/rand/v2"
+	"reflect"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/Stars76/Xi/internal/dateutil"
+	"github.com/Stars76/Xi/internal/store"
+)
+
+// Only the days that changed are saved, so this does everything the service can do in random order and
+// compares what a restart finds with what was on the screen, each time.
+func TestEveryChangeIsSaved(t *testing.T) {
+	now := time.Date(2026, 9, 9, 10, 0, 0, 0, time.Local)
+	dir := t.TempDir()
+	st := store.NewStore(dir, nil)
+	st.Load()
+	svc := NewService(st, nil, func() time.Time { return now })
+	svc.Init()
+	r := rand.New(rand.NewPCG(7, 9))
+	day := func() string { return dateutil.ShiftDay(svc.TodayKey(), r.IntN(5)-3) }
+	task := func(day string) store.Task {
+		if ts := svc.TasksForDay(day); len(ts) > 0 {
+			return ts[r.IntN(len(ts))]
+		}
+		return store.Task{}
+	}
+	step := func(t store.Task) string {
+		if len(t.Subtasks) == 0 {
+			return ""
+		}
+		return t.Subtasks[r.IntN(len(t.Subtasks))].ID
+	}
+	var deleted []func()
+	ops := map[string]func(){
+		"AddTask":    func() { svc.AddTask("写周报") },
+		"AddSubtask": func() { svc.AddSubtask(task(svc.ViewDay()).ID, "列提纲") },
+		"SetTaskTitle": func() {
+			svc.SetTaskTitle(task(svc.ViewDay()).ID, []string{"读书", "跑步", "写信"}[r.IntN(3)])
+		},
+		"SetTaskAlarm": func() { svc.SetTaskAlarm(task(svc.ViewDay()).ID, []string{"", "09:30", "21:05"}[r.IntN(3)]) },
+		"SetSubTitle": func() {
+			tk := task(svc.ViewDay())
+			svc.SetSubTitle(tk.ID, step(tk), []string{"查资料", "打草稿"}[r.IntN(2)])
+		},
+		"ToggleTask":    func() { svc.ToggleTask(task(svc.ViewDay()).ID) },
+		"ToggleSubtask": func() { tk := task(svc.ViewDay()); svc.ToggleSubtask(tk.ID, step(tk)) },
+		"DeleteSubtask": func() { tk := task(svc.ViewDay()); svc.DeleteSubtask(tk.ID, step(tk)) },
+		"ToggleTaskInDay": func() {
+			d := day()
+			svc.ToggleTaskInDay(d, task(d).ID)
+		},
+		"ToggleSubtaskInDay": func() {
+			d := day()
+			tk := task(d)
+			svc.ToggleSubtaskInDay(d, tk.ID, step(tk))
+		},
+		"MoveTask":      func() { svc.MoveTask(task(svc.ViewDay()).ID, task(svc.ViewDay()).ID, r.IntN(2) == 0) },
+		"MoveTaskIndex": func() { svc.MoveTaskIndex(r.IntN(4), r.IntN(4)) },
+		"DeleteTask": func() {
+			d := svc.ViewDay()
+			if tk, i, ok := svc.DeleteTask(task(d).ID); ok {
+				deleted = append(deleted, func() { svc.RestoreTask(d, tk, i) })
+			}
+		},
+		"RestoreTask": func() {
+			if n := len(deleted); n > 0 {
+				deleted[n-1]()
+				deleted = deleted[:n-1]
+			}
+		},
+		"SetViewDay": func() { svc.SetViewDay(day()) },
+		"ShiftView":  func() { svc.ShiftView(r.IntN(3) - 1) },
+		"GoToday":    svc.GoToday,
+		"AddDaily":   func() { svc.AddDaily("拉伸") },
+		"RenameDaily": func() {
+			if ds := svc.DailyConfig().Tasks; len(ds) > 0 {
+				svc.RenameDaily(ds[r.IntN(len(ds))].ID, []string{"冥想", "喝水"}[r.IntN(2)])
+			}
+		},
+		"RemoveDaily": func() {
+			if ds := svc.DailyConfig().Tasks; len(ds) > 2 {
+				svc.RemoveDaily(ds[r.IntN(len(ds))].ID)
+			}
+		},
+		"SyncDaily": func() { svc.SyncDaily() },
+		"Load":      svc.Load, // from here on the days are the store's own
+		"BeginDay": func() {
+			prev := svc.TodayKey()
+			now = now.AddDate(0, 0, 1)
+			svc.BeginDay(prev)
+		},
+	}
+	names := make([]string, 0, len(ops))
+	for name := range ops {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+
+	tasks := func(days map[string]*store.DayBucket) map[string]store.DayBucket {
+		out := map[string]store.DayBucket{}
+		for k, b := range days {
+			if len(b.Tasks)+len(b.DismissedDaily) > 0 {
+				out[k] = *b
+			}
+		}
+		return out
+	}
+	total := 0
+	for i := range 1500 {
+		name := names[r.IntN(len(names))]
+		if name == "BeginDay" && r.IntN(4) > 0 {
+			name = "AddTask"
+		}
+		shared := st.Tasks()
+		before, _ := json.Marshal(shared)
+		ops[name]()
+		if after, _ := json.Marshal(shared); !bytes.Equal(before, after) {
+			t.Fatalf("step %d, %s changed what others may be reading from the store:\n%s\n%s", i, name, before, after)
+		}
+		want := tasks(svc.Days())
+		if got := tasks(st.Tasks().Days); !reflect.DeepEqual(got, want) {
+			t.Fatalf("step %d, %s: the store has\n%v\nbut the list shows\n%v", i, name, got, want)
+		}
+		if i%100 > 0 {
+			continue
+		}
+		if err := st.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		again := store.NewStore(dir, nil)
+		again.Load()
+		if got := tasks(again.Tasks().Days); !reflect.DeepEqual(got, want) {
+			t.Fatalf("step %d, %s: a restart finds\n%v\nbut the list shows\n%v", i, name, got, want)
+		}
+		total = len(want)
+	}
+	if total < 10 {
+		t.Fatalf("only %d days came to have tasks", total)
+	}
+}
+
+// An untitled task can come from an imported file. Without its last step nothing would be left of it,
+// which the store refuses together with all that is saved at the same time.
+func TestUntitledTaskWithoutSteps(t *testing.T) {
+	st := store.NewStore(t.TempDir(), nil)
+	st.Load()
+	svc := NewService(st, nil, func() time.Time { return time.Date(2026, 9, 9, 10, 0, 0, 0, time.Local) })
+	st.SetJSON(store.KeyStateV2, store.FocusState{ViewDay: "2026-09-09", Days: map[string]*store.DayBucket{
+		"2026-09-09": {Tasks: []store.Task{{ID: "a", Subtasks: []store.Subtask{{ID: "s", Title: "一步"}}}}},
+	}})
+	svc.Init()
+	svc.DeleteSubtask("a", "s")
+	svc.AddTask("新任务")
+	if got := st.Tasks().Days["2026-09-09"].Tasks; len(got) != 2 || got[1].Title == "" {
+		t.Fatalf("stored tasks: %+v", got)
+	}
+}

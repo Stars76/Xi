@@ -1,6 +1,7 @@
 package todo
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -11,10 +12,11 @@ import (
 
 // Service manages tasks, subtasks, daily templates, and task rollover in sisy-focus-state-v2.
 type Service struct {
-	st    *store.Store
-	log   *store.Logger
-	now   func() time.Time
-	state store.FocusState
+	st      *store.Store
+	log     *store.Logger
+	now     func() time.Time
+	state   store.FocusState
+	changed map[string]bool // the days handed out for changing since the last save, see day
 }
 
 func NewService(st *store.Store, logger *store.Logger, nowFn ...func() time.Time) *Service {
@@ -43,43 +45,45 @@ func (s *Service) BeginDay(prev string) {
 
 // Load reads the tasks and opens on today, whichever day was in view last time.
 func (s *Service) Load() {
-	var raw store.FocusState
-	days := map[string]*store.DayBucket{}
-	viewDay := dateutil.TodayKey(s.now())
-	if s.st.GetJSON(store.KeyStateV2, &raw) && raw.Days != nil {
-		for k, b := range raw.Days {
-			if dateutil.IsValidKey(k) && b != nil {
-				if b.Tasks == nil {
-					b.Tasks = []store.Task{}
-				}
-				if b.DismissedDaily == nil {
-					b.DismissedDaily = map[string]bool{}
-				}
-				days[k] = b
-			}
-		}
-	}
-	if days[viewDay] == nil {
-		days[viewDay] = &store.DayBucket{Tasks: []store.Task{}, DismissedDaily: map[string]bool{}}
-	}
-	s.state = store.FocusState{ViewDay: viewDay, Days: days}
+	s.state = store.FocusState{ViewDay: s.TodayKey(), Days: maps.Clone(s.st.Tasks().Days)}
+	s.changed = map[string]bool{}
 }
 
+// persist saves the days that day handed out.
 func (s *Service) persist() bool {
-	res := s.st.SetJSON(store.KeyStateV2, s.state)
-	if !res.OK && s.log != nil {
-		s.log.Error("保存今日事失败", res.Error)
+	days := make(map[string]*store.DayBucket, len(s.changed))
+	for k := range s.changed {
+		days[k] = s.state.Days[k]
 	}
-	return res.OK
+	res := s.st.SaveTasks(s.state.ViewDay, days)
+	if !res.OK {
+		if s.log != nil {
+			s.log.Error("保存今日事失败", res.Error)
+		}
+		return false
+	}
+	clear(s.changed)
+	return true
 }
 
+// day returns the bucket of key for changing it; persist saves it. Everything that changes a task has
+// to come through here. The days loaded are shared with the store, so what is handed out is a copy.
 func (s *Service) day(key string) *store.DayBucket {
 	b := s.state.Days[key]
-	if b == nil {
-		b = &store.DayBucket{Tasks: []store.Task{}, DismissedDaily: map[string]bool{}}
-		s.state.Days[key] = b
+	if s.changed[key] {
+		return b
 	}
-	return b
+	own := &store.DayBucket{Tasks: []store.Task{}, DismissedDaily: map[string]bool{}}
+	if b != nil {
+		own.Tasks = append(own.Tasks, b.Tasks...)
+		for i := range own.Tasks {
+			own.Tasks[i].Subtasks = slices.Clone(own.Tasks[i].Subtasks)
+		}
+		maps.Copy(own.DismissedDaily, b.DismissedDaily)
+	}
+	s.state.Days[key] = own
+	s.changed[key] = true
+	return own
 }
 
 func (s *Service) TodayKey() string {
@@ -94,8 +98,10 @@ func (s *Service) IsToday() bool {
 	return s.state.ViewDay == s.TodayKey()
 }
 
+// Tasks returns the tasks of the day in view. As with every list the service returns, change them
+// through its methods only.
 func (s *Service) Tasks() []store.Task {
-	return s.day(s.state.ViewDay).Tasks
+	return s.TasksForDay(s.state.ViewDay)
 }
 
 // TasksForDay returns tasks for a specific YYYY-MM-DD day without changing ViewDay.
@@ -117,10 +123,10 @@ func (s *Service) ToggleTaskInDay(dayKey, id string) bool {
 	if nk == "" {
 		nk = s.state.ViewDay
 	}
-	b := s.state.Days[nk]
-	if b == nil {
+	if s.state.Days[nk] == nil {
 		return false
 	}
+	b := s.day(nk)
 	for i := range b.Tasks {
 		if b.Tasks[i].ID == id {
 			b.Tasks[i].Done = !b.Tasks[i].Done
@@ -137,10 +143,10 @@ func (s *Service) ToggleSubtaskInDay(dayKey, taskID, subID string) bool {
 	if nk == "" {
 		nk = s.state.ViewDay
 	}
-	b := s.state.Days[nk]
-	if b == nil {
+	if s.state.Days[nk] == nil {
 		return false
 	}
+	b := s.day(nk)
 	for i := range b.Tasks {
 		if b.Tasks[i].ID == taskID {
 			for j := range b.Tasks[i].Subtasks {
@@ -165,14 +171,12 @@ func (s *Service) Days() map[string]*store.DayBucket {
 	return s.state.Days
 }
 
+// SetViewDay changes the day in view. The next change of a task saves it, which is soon enough: the app
+// opens on today anyway.
 func (s *Service) SetViewDay(key string) {
-	nk := dateutil.NormalizeKey(key)
-	if nk == "" || nk == s.state.ViewDay {
-		return
+	if nk := dateutil.NormalizeKey(key); nk != "" {
+		s.state.ViewDay = nk
 	}
-	s.state.ViewDay = nk
-	s.day(nk)
-	s.persist()
 }
 
 func (s *Service) ShiftView(delta int) {
@@ -214,7 +218,7 @@ func (s *Service) RolloverOpenTasks() bool {
 			}
 		}
 		if len(goTasks) > 0 {
-			dd.Tasks = keep
+			s.day(k).Tasks = keep
 			todayBucket := s.day(today)
 			todayBucket.Tasks = append(goTasks, todayBucket.Tasks...)
 		}
@@ -537,6 +541,8 @@ func (s *Service) DeleteSubtask(taskID, subID string) bool {
 			}
 		}
 		t.Done = all
+	} else if t.Title == "" {
+		t.Title = "未命名任务" // the store takes no task with neither a title nor steps
 	}
 	s.persist()
 	return true
