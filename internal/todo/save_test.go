@@ -19,6 +19,7 @@ func TestEveryChangeIsSaved(t *testing.T) {
 	now := time.Date(2026, 9, 9, 10, 0, 0, 0, time.Local)
 	dir := t.TempDir()
 	st := store.NewStore(dir, nil)
+	t.Cleanup(func() { _ = st.Flush() }) // no write may be pending when dir goes away
 	st.Load()
 	svc := NewService(st, nil, func() time.Time { return now })
 	svc.Init()
@@ -149,6 +150,7 @@ func TestEveryChangeIsSaved(t *testing.T) {
 // which the store refuses together with all that is saved at the same time.
 func TestUntitledTaskWithoutSteps(t *testing.T) {
 	st := store.NewStore(t.TempDir(), nil)
+	t.Cleanup(func() { _ = st.Flush() })
 	st.Load()
 	svc := NewService(st, nil, func() time.Time { return time.Date(2026, 9, 9, 10, 0, 0, 0, time.Local) })
 	st.SetJSON(store.KeyStateV2, store.FocusState{ViewDay: "2026-09-09", Days: map[string]*store.DayBucket{

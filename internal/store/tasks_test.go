@@ -80,6 +80,7 @@ func TestNobodyWaitsForTheDisk(t *testing.T) {
 func TestManyYearsOfTasks(t *testing.T) {
 	dir := t.TempDir()
 	s := NewStore(dir, nil)
+	t.Cleanup(func() { _ = s.Flush() }) // no write may be pending when dir goes away
 	s.Load()
 	first := time.Date(2020, 1, 1, 0, 0, 0, 0, time.Local)
 	days := map[string]*DayBucket{}

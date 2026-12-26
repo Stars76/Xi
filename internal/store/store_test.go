@@ -134,6 +134,7 @@ func TestCorruptRecoveryAndClearScopes(t *testing.T) {
 	dir := t.TempDir()
 	logger := NewLogger(filepath.Join(dir, "logs"))
 	s := NewStore(dir, logger)
+	t.Cleanup(func() { _ = s.Flush() })
 	s.Load()
 	s.SetJSON(KeyTimerStats, TimerStats{Day: "2026-09-09", Rounds: 3, Minutes: 75})
 	s.SetJSON(KeyDaily, DailyConfig{Tasks: []DailyTemplate{{ID: "d1", Title: "喝水"}}})
@@ -143,6 +144,7 @@ func TestCorruptRecoveryAndClearScopes(t *testing.T) {
 	// Corrupt main file
 	_ = os.WriteFile(s.File(), []byte("{broken json"), 0o644)
 	s2 := NewStore(dir, logger)
+	t.Cleanup(func() { _ = s2.Flush() })
 	rec := s2.Load()
 	if !rec.Loaded || !rec.Corrupt || rec.Recovered != "backup" {
 		t.Fatalf("expected backup recovery, got %+v", rec)
