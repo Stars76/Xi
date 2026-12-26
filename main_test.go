@@ -1,11 +1,27 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"testing"
 	"time"
+
+	"github.com/Stars76/Xi/internal/uiapp"
 )
+
+// TestVersion: the app, its package and the notes that a release shows speak of the same version.
+func TestVersion(t *testing.T) {
+	var pkg struct{ Version string }
+	if b, err := os.ReadFile("mygo.json"); err != nil || json.Unmarshal(b, &pkg) != nil || pkg.Version != uiapp.AppVersion {
+		t.Errorf("mygo.json has version %q, the app %q (%v)", pkg.Version, uiapp.AppVersion, err)
+	}
+	notes, err := os.ReadFile("CHANGELOG.md")
+	if newest := regexp.MustCompile(`(?m)^## ([\d.]+)`).FindSubmatch(notes); newest == nil || string(newest[1]) != uiapp.AppVersion {
+		t.Errorf("CHANGELOG.md begins with %s, the app is %s (%v)", newest, uiapp.AppVersion, err)
+	}
+}
 
 func TestResolveUserDataDir(t *testing.T) {
 	cfg := t.TempDir()

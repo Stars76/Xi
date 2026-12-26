@@ -1,9 +1,10 @@
 name: Release
 
 # Two kinds of release come out of this workflow:
-#   - pushing a v* tag publishes a normal, versioned release;
+#   - pushing a v* tag publishes a normal, versioned release, with its section of CHANGELOG.md as notes;
 #   - every push to main or a claude/** working branch (or a manual run) replaces the rolling
 #     "preview" pre-release, so the latest build can always be downloaded and tried.
+# A manual run without "publish" builds and tries everything and leaves the releases alone.
 on:
   push:
     tags:
@@ -12,6 +13,11 @@ on:
       - main
       - "claude/**"
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Replace the preview release with this build
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -33,46 +39,73 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Read the release notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $version = (Get-Content mygo.json -Raw | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_NAME -ne "v$version") { throw "the tag is $env:GITHUB_REF_NAME, the app is $version" }
+          $log = (Get-Content CHANGELOG.md -Raw -Encoding utf8) -replace "`r", ""
+          $notes = [regex]::Match($log, "(?ms)^## $([regex]::Escape($version))\b[^\n]*\n(.*?)(?=^## |\z)").Groups[1].Value.Trim()
+          if (-not $notes) { throw "CHANGELOG.md says nothing about $version" }
+          Set-Content "$env:RUNNER_TEMP/notes.md" $notes -Encoding utf8
+
       - name: Verify
         run: |
           go vet -tags mygo_nowebview ./...
           go tool mygo vet
           go test -tags mygo_nowebview -count=1 ./...
 
-      - name: Build Xi.exe
+      - name: Build the app and its installer
         shell: pwsh
         run: |
           $env:GOFLAGS = "-tags=mygo_nowebview -buildvcs=false"
-          go tool mygo build -skip-installer
-          # Take whatever executable the build produced and publish it under one fixed name.
-          $built = Get-ChildItem release -Recurse -Filter *.exe | Select-Object -First 1
-          if (-not $built) { throw "no executable was produced under release/" }
+          go tool mygo build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # They are published under fixed names, so that a link to them stays valid.
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item $built.FullName dist/Xi.exe
-          $hash = (Get-FileHash dist/Xi.exe -Algorithm SHA256).Hash.ToLower()
-          "$hash  Xi.exe" | Out-File -Encoding ascii dist/checksums.txt
+          Copy-Item release/windows-amd64/Xi.exe dist/Xi.exe
+          Copy-Item (Get-Item release/windows-amd64/xi-setup-*.exe) dist/Xi-setup.exe
+          Get-ChildItem dist/*.exe | ForEach-Object {
+            "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Out-File -Encoding ascii dist/checksums.txt
+
+      - name: Install it, start it, update it and take it off again
+        shell: pwsh
+        run: ./installer/try.ps1 dist/Xi-setup.exe -Pictures pictures
+
+      - name: Keep the build with the run
+        if: "!cancelled()"
+        uses: actions/upload-artifact@v4
+        with:
+          name: Xi
+          path: |
+            dist
+            pictures
+          retention-days: 14
 
       - name: Publish versioned release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          body_path: ${{ runner.temp }}/notes.md
           files: |
+            dist/Xi-setup.exe
             dist/Xi.exe
             dist/checksums.txt
 
       - name: Publish rolling preview
-        if: "!startsWith(github.ref, 'refs/tags/v')"
+        if: "!startsWith(github.ref, 'refs/tags/v') && (github.event_name != 'workflow_dispatch' || inputs.publish == true)"
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $short = "${{ github.sha }}".Substring(0, 7)
-          $notes = "自动构建的预览版，随每次推送更新，可能不稳定。`n`n分支：${{ github.ref_name }}`n提交：$short"
+          $notes = "自动构建的预览版，随每次推送更新，可能不稳定。`n`nXi-setup.exe 是安装版，Xi.exe 是免安装的便携版。`n`n分支：${{ github.ref_name }}`n提交：$short"
           # Replace the previous preview so the tag always points at this build.
           gh release delete preview --cleanup-tag --yes 2>$null
           $global:LASTEXITCODE = 0
-          gh release create preview dist/Xi.exe dist/checksums.txt `
+          gh release create preview dist/Xi-setup.exe dist/Xi.exe dist/checksums.txt `
             --prerelease `
             --target "${{ github.sha }}" `
             --title "汐 预览版 ($short)" `
