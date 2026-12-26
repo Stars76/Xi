@@ -93,7 +93,7 @@ type App struct {
 	toastFloor     float32   // what the messages stay above on this frame
 	stageBindAll   bool      // Focus Clock: quick-bind strip expanded to every open task
 	bindPickOpen   bool      // Today page: "which task is this round for?" picker
-	resetArmedAt   time.Time // first click on 重置 during an active round arms a confirm step
+	clockClickedAt time.Time // the last click on a button of the clock
 	roundAsk       roundAsk
 
 	// Settings view
@@ -159,7 +159,6 @@ type App struct {
 	planEdit         *timer.PlanPreset // the plan being edited in the setup overlay
 	timerDoneVisible bool
 	timerDoneEv      *timer.Event
-	timerDoneDetail  bool
 	confettiAt       time.Time
 
 	// ASCII Sea Scene (weather, time-of-day lighting, random encounters & atlas)
@@ -793,7 +792,7 @@ func (a *App) onTimerEvent(ev timer.Event) {
 				a.MainWin.Focus()
 			} else {
 				a.openClockDialog(&a.timerShowSetup, true)
-				a.showFloating(false)
+				a.openCard()
 			}
 			a.InvalidateAll()
 		})
@@ -819,7 +818,7 @@ func (a *App) onTimerEvent(ev timer.Event) {
 	case "done":
 		a.markTotalsDirty()
 		if !ev.Silent {
-			if a.Timer.Prefs().Sound {
+			if !ev.Early && a.Timer.Prefs().Sound {
 				if ev.Phase == "focus" {
 					a.Sound.Play("focus")
 				} else {
@@ -827,7 +826,7 @@ func (a *App) onTimerEvent(ev timer.Event) {
 				}
 			}
 			// Reward completed focus rounds with a celebratory blue whale (or another ocean easter egg).
-			if ev.Phase == "focus" && a.seaSceneSnapshot().EncountersOn {
+			if ev.Phase == "focus" && !ev.Early && a.seaSceneSnapshot().EncountersOn {
 				kind := a.stageSea.TriggerEncounter(EncounterWhale, a.now(), true)
 				a.recordNaturalEncounter(kind)
 			}
@@ -835,8 +834,10 @@ func (a *App) onTimerEvent(ev timer.Event) {
 			runOnUI(a.MainWin, func() {
 				a.timerDoneEv = &evCopy
 				a.timerDoneVisible = true
-				a.timerDoneDetail = false
-				a.confettiAt = time.Now()
+				a.confettiAt = time.Time{}
+				if !evCopy.Early {
+					a.confettiAt = time.Now()
+				}
 				a.InvalidateAll()
 			})
 		} else {
@@ -1264,87 +1265,6 @@ func (a *App) hasOpenTaskToday() bool {
 		}
 	}
 	return false
-}
-
-const resetConfirmWindow = 4 * time.Second
-
-// Tests click faster than people.
-var doubleClickTime = 500 * time.Millisecond
-
-// resetArmed reports whether the reset button is currently waiting for its confirming second click.
-func (a *App) resetArmed() bool {
-	return !a.resetArmedAt.IsZero() && time.Since(a.resetArmedAt) < resetConfirmWindow
-}
-
-// requestReset resets immediately when no round is in progress. An in-progress round is recorded as
-// abandoned by a reset, so it needs a second click within resetConfirmWindow.
-func (a *App) requestReset(snap timer.Snapshot) {
-	armed := a.resetArmed()
-	if armed && time.Since(a.resetArmedAt) < doubleClickTime {
-		return // the second click of a double click confirms nothing: the question was not there yet
-	}
-	if snap.Timer.StartedAt == "" || armed {
-		a.resetArmedAt = time.Time{}
-		a.Timer.Command("reset")
-		return
-	}
-	a.resetArmedAt = time.Now()
-	time.AfterFunc(resetConfirmWindow+50*time.Millisecond, a.InvalidateAll)
-}
-
-// roundAsk is a change to the timer that waits for the user to give up the round in progress.
-type roundAsk struct {
-	open    bool
-	pip     bool   // asked in the floating window instead of the main one
-	started string // when the round asked about began
-	apply   func()
-}
-
-// roundLoss says what is lost when the round in progress is given up. It is empty when nothing is: no
-// round has begun, or it is just a break.
-func roundLoss(t timer.TimerView) string {
-	switch {
-	case t.StartedAt == "":
-		return ""
-	case t.Plan != nil:
-		return fmt.Sprintf("「%s」正进行到第 %d/%d 段。放弃后整个计划到此为止，这一段会记为中断。", t.Plan.Name, t.Plan.Index+1, t.Plan.Total)
-	case t.Phase == "focus":
-		if mins := (int64(t.TotalSec)*1000 - t.LeftMs) / 60_000; mins > 0 {
-			return fmt.Sprintf("这一轮已经专注了 %d 分钟。放弃后会记为中断，不计入专注时长。", mins)
-		}
-		return "这一轮刚开始。放弃后会记为中断。"
-	}
-	return ""
-}
-
-// changeRound runs apply, which replaces the current round, after asking when that loses something.
-func (a *App) changeRound(pip bool, apply func()) {
-	round := a.Timer.Snapshot().Timer
-	if roundLoss(round) == "" {
-		apply()
-		return
-	}
-	a.roundAsk = roundAsk{open: true, pip: pip, started: round.StartedAt, apply: apply}
-}
-
-// askingRound reports whether the question of changeRound is showing in the given window.
-func (a *App) askingRound(pip bool) bool {
-	return a.roundAsk.open && a.roundAsk.pip == pip
-}
-
-func (a *App) renderRoundAsk(c *ui.Context, pip bool) {
-	if !a.askingRound(pip) {
-		return
-	}
-	round := a.Timer.Snapshot().Timer
-	if round.StartedAt != a.roundAsk.started {
-		a.roundAsk.open = false // the round ended by itself, there is nothing left to give up
-		return
-	}
-	// The last button has the focus, and Escape means it.
-	if ui.AlertDialog(c.Key("round-ask"), &a.roundAsk.open, "放弃这一轮？", roundLoss(round), "放弃并更换", "继续本轮") == 0 {
-		a.roundAsk.apply()
-	}
 }
 
 // focusOn starts a round on a task, or gives the task the one in progress if that has none. A round on

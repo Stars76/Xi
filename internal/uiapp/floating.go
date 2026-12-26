@@ -22,8 +22,22 @@ const (
 // more room, so at the edge of the screen that is another place.
 type unfolded struct{ pill, card mygo.Point }
 
-// OpenTimerWindow shows the floating window as it is, or opens it as the card.
+// OpenTimerWindow shows the floating window as it is, or opens it in the form it had last.
 func (a *App) OpenTimerWindow() {
+	if a.TimerWin == nil || a.TimerWin.IsDestroyed() {
+		a.timerMiniPill = a.appPrefsSnapshot().Pill
+	}
+	a.openFloating()
+}
+
+// openCard is OpenTimerWindow for something that the pill has no room for.
+func (a *App) openCard() {
+	a.SetTimerMiniPill(false)
+	a.openFloating()
+}
+
+// openFloating shows the floating window, in the form of a.timerMiniPill if it has to open it.
+func (a *App) openFloating() {
 	if w := a.TimerWin; w != nil && !w.IsDestroyed() {
 		if !w.IsVisible() {
 			w.Show()
@@ -66,12 +80,10 @@ func (a *App) OpenTimerWindow() {
 	w.Focus()
 }
 
-// showFloating opens the floating window in the given form.
-func (a *App) showFloating(pill bool) {
-	if pill != a.timerMiniPill {
-		a.SetTimerMiniPill(pill)
-	}
-	a.OpenTimerWindow()
+// foldFloating gives the floating window the form of the pill or the card, for the next time, too.
+func (a *App) foldFloating(pill bool) {
+	a.SetTimerMiniPill(pill)
+	a.updateAppPrefs(func(ap *store.AppPrefs) { ap.Pill = pill })
 }
 
 // SetTimerMiniPill folds the floating window into the pill, or unfolds it into the card.

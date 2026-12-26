@@ -143,9 +143,8 @@ func (a *App) TimerView(c *ui.Context) {
 					a.OpenMainWindow()
 				}
 
-				pillBtn := timerBarBtn(c, IconCompact, "切换灵动条", "折叠为悬浮灵动条", false, false, p)
-				if pillBtn.Clicked() {
-					a.SetTimerMiniPill(true)
+				if timerBarBtn(c, IconCompact, "收成细条", "收成一根细条", false, false, p).Clicked() {
+					a.foldFloating(true)
 				}
 
 				if timerBarBtn(c, IconSettings, "专注钟设置", "设置", a.timerShowSet, false, p).Clicked() {
@@ -167,40 +166,17 @@ func (a *App) TimerView(c *ui.Context) {
 			})
 
 			// Center countdown numeral floating directly over the character sea, rolling digits
-			ui.Box(c).Grow(1).FillWidth().Center().Children(func() {
-				timeStr := dateutil.FmtDuration(t.LeftSec, prefs.ShowSeconds)
-				winW, winH := c.Size()
-				size := countdownFor(winW*0.25, winH*0.2, 68, 132)
-				numWrap := ui.Column(c).Center().Gap(6)
-				strong, weight := a.highContrast(c), 600
-				if strong {
-					numWrap.Padding(12, 22).Radius(16).Background(p.TimerHCBack).Border(1, p.Line)
-					weight = 800
+			ui.Column(c).Grow(1).FillWidth().Center().Gap(10).Children(func() {
+				if t.Task != nil && t.Task.Title != "" {
+					ui.Row(c).Padding(3, 10).Radius(999).Background(p.TimerChipBg).Border(1, p.BorderSubtle).Children(func() {
+						ui.Text(c, t.Task.Title).FontSize(12).FontWeight(600).TextColor(p.Navy).MaxWidth(210).SingleLine()
+					})
 				}
-				numWrap.Children(func() {
-					if t.Task != nil && t.Task.Title != "" {
-						ui.Row(c).Padding(3, 10).Radius(999).Background(p.TimerChipBg).Border(1, p.BorderSubtle).Children(func() {
-							ui.Text(c, t.Task.Title).FontSize(12).FontWeight(600).TextColor(p.Navy).MaxWidth(210).SingleLine()
-						})
-					}
-					digits := rollDigits(c, ui.Text(c, timeStr).Font(FontNum).FontSize(float32(size)).LineHeight(1).FontWeight(weight).
-						FontFeatures("tnum").TextColor(p.Navy).SingleLine(), prefs.Motion)
-					if !strong {
-						dry.hold(digits, p, size.ink)
-					}
-					note := func(text string, size float32, col ui.Color) {
-						line := ui.Text(c, text).FontSize(size).FontWeight(700).TextColor(col)
-						if !strong {
-							dry.hold(line, p, wholeLine)
-						}
-					}
-					if t.Plan != nil {
-						note(fmt.Sprintf("%s · %d/%d", t.Plan.Name, t.Plan.Index+1, t.Plan.Total), 12, p.BlueDeep)
-					}
-					if a.clockJustJumped(c, snap) {
-						note("已校对系统时间跳变", 11, p.WarnInk)
-					}
-				})
+				a.renderCountdown(c, snap, true, &dry, p)
+				a.renderRoundName(c, t, true, &dry, p)
+				if a.clockJustJumped(c, snap) {
+					dry.hold(ui.Text(c, "已校对系统时间跳变").FontSize(11).TextColor(p.WarnInk), p, wholeLine)
+				}
 			})
 
 			// Bottom dock
@@ -239,9 +215,9 @@ func (a *App) renderTimerMiniPill(c *ui.Context, snap timer.Snapshot, p Palette)
 	if t.Task != nil && t.Task.Title != "" {
 		pillTip += " · " + t.Task.Title
 	}
-	over, overTitle := a.roundOver(snap), ""
+	over, overTitle := a.roundOver(), ""
 	if over {
-		_, overTitle, pillTip = a.doneWords(a.timerDoneEv)
+		overTitle, pillTip = a.doneWords(a.timerDoneEv)
 		dotCol = p.Run
 	}
 
@@ -282,16 +258,16 @@ func (a *App) renderTimerMiniPill(c *ui.Context, snap timer.Snapshot, p Palette)
 				}
 			}
 
-			expTip := "展开为画中画"
+			expTip := "展开"
 			if over {
 				expTip = "展开，选接下来做什么"
 			}
-			expBtn := timerBarBtn(c, IconExpand, "展开专注钟", expTip, over, false, p).Size(28, 28)
+			expBtn := timerBarBtn(c, IconExpand, "展开小窗", expTip, over, false, p).Size(28, 28)
 			if expBtn.Clicked() {
-				a.SetTimerMiniPill(false)
+				a.foldFloating(false)
 			}
 
-			clsBtn := timerBarBtn(c, IconClose, "关闭灵动条", "关闭悬浮灵动条", false, true, p).Size(28, 28)
+			clsBtn := timerBarBtn(c, IconClose, "关闭小窗", "关闭", false, true, p).Size(28, 28)
 			if clsBtn.Clicked() && a.TimerWin != nil {
 				a.TimerWin.Close()
 			}
@@ -319,11 +295,9 @@ func (a *App) renderTimerDock(c *ui.Context, snap timer.Snapshot, p Palette) {
 	dotCol, chipBg, chipBorder, chipInk := clockLook(t, p)
 	chipText := clockState(t)
 
-	setupText := fmt.Sprintf("%d 分钟", (t.TotalSec+30)/60)
-	if t.Plan != nil {
-		setupText = t.Plan.Name
+	side := func(text string) ui.Element {
+		return ui.Button(c.Key(text), text).Height(32).Padding(0, 12).Radius(9).FontSize(13).Transition(colorFadeFast)
 	}
-
 	ui.Column(c).FillWidth().Padding(9, 12, 11, 12).Background(p.TimerDockBg).
 		BorderWidth(1, 0, 0, 0).BorderColor(p.BorderSubtle).Gap(6).Children(func() {
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
@@ -333,47 +307,19 @@ func (a *App) renderTimerDock(c *ui.Context, snap timer.Snapshot, p Palette) {
 				ui.Text(c, chipText).FontSize(12).FontWeight(700).FontFeatures("tnum").TextColor(chipInk).SingleLine()
 			})
 			ui.Spacer(c)
-
-			setupBtn := ui.Button(c, setupText).Height(32).Padding(0, 10).Radius(9).FontSize(13).Transition(colorFadeFast)
-			if setupBtn.Clicked() {
-				a.openClockDialog(&a.timerShowSetup, true)
+			if primaryBtn(c, startLabel(t), 13, p).Padding(0, 16).Clicked() {
+				a.startOrPause(t)
 			}
-
-			primaryLabel := "开始"
-			if t.Running {
-				primaryLabel = "暂停"
-			} else if t.Paused {
-				primaryLabel = "继续"
-			}
-			mainBtn := primaryBtn(c, primaryLabel, 13, p)
-			if mainBtn.Clicked() {
-				if t.Running {
-					a.Timer.Command("pause")
-				} else {
-					a.Timer.Command("start")
-				}
-			}
-
-			if !t.Idle {
-				rstText := "重置"
-				if a.resetArmed() {
-					rstText = "确认放弃"
-				}
-				rstBtn := ui.Button(c, rstText).Height(32).Padding(0, 10).Radius(9).FontSize(13).Transition(colorFadeFast)
-				if a.resetArmed() {
-					rstBtn.TextColor(p.Danger)
-				}
-				if rstBtn.Clicked() {
-					a.requestReset(snap)
-				}
+			if endings(t) != nil {
+				a.endsRound(side("结束"), t, true)
 			}
 		})
 		if t.Phase != "focus" {
 			ui.Row(c).FillWidth().Gap(6).Children(func() {
-				if onBreak(t) && ui.Button(c, "延长 5 分钟").Grow(1).Height(30).Padding(0, 8).Radius(9).FontSize(13).Clicked() {
+				if onBreak(t) && side("延长 5 分钟").Grow(1).Height(30).Padding(0, 8).Clicked() {
 					a.extendBreak()
 				}
-				if ui.Button(c, "跳过休息").Grow(1).Height(30).Padding(0, 8).Radius(9).FontSize(13).Clicked() {
+				if side("跳过休息").Grow(1).Height(30).Padding(0, 8).Clicked() {
 					a.skipBreak()
 				}
 			})
@@ -393,13 +339,13 @@ func (a *App) renderTimerSetup(c *ui.Context, snap timer.Snapshot, p Palette, pi
 		return
 	}
 	open := true
-	dialog(c, "专注计划", &open, pip, p, func(ui.Element) {
+	dialog(c, "时长与计划", &open, pip, p, func(ui.Element) {
 		if d := a.planEdit; d != nil {
 			dialogTitle(c, "修改计划", p, func() { a.planEdit = nil })
 			a.renderPlanForm(c, d, p)
 			return
 		}
-		dialogTitle(c, "选择专注计划", p, a.closeSetup)
+		dialogTitle(c, "时长与计划", p, a.closeSetup)
 		a.renderPlanList(c, snap, p, pip)
 	})
 	if !open && a.planEdit != nil {
@@ -432,7 +378,36 @@ func (a *App) renderPlanList(c *ui.Context, snap timer.Snapshot, p Palette, pip 
 		}
 	}
 	ui.Scroll(c.Key("setup-scroll")).Shrink(1).MinHeight(0).Gap(10).Padding(0, 8, 0, 0).Children(func() {
-		ui.Text(c, "多轮番茄计划：专注 → 短休 → … → 长休，全程自动推进").FontSize(12).TextColor(p.Ink3)
+		head := func(text, more string) {
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Baseline).Children(func() {
+				ui.Text(c, text).FontSize(13).FontWeight(700).TextColor(p.Navy).SingleLine()
+				ui.Text(c, more).FontSize(12).TextColor(p.Ink3).Grow(1).SingleLine()
+			})
+		}
+		head("单轮", "")
+		ui.Row(c).Gap(6).FillWidth().Children(func() {
+			for _, mins := range []int{15, 25, 45, 60} {
+				single(fmt.Sprintf("%d 分钟", mins), "setDuration", timer.CmdPayload{Sec: mins * 60},
+					t.Phase == "focus" && t.Plan == nil && t.TotalSec == mins*60)
+			}
+		})
+		ui.Row(c.Key("custom-min")).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "别的时长").FontSize(12).TextColor(p.Ink2)
+			in := ui.TextInput(c.Key("custom-min-in"), &a.timerCustomMin).Font(FontMono).Width(74).Placeholder("1-180").Label("自定义分钟")
+			ui.Text(c, "分钟").FontSize(12).TextColor(p.Ink2)
+			use := outlineBtn(c, "用这个", 12, p).Height(30).Padding(0, 12)
+			if in.Submitted() || use.Clicked() {
+				m, err := strconv.Atoi(strings.TrimSpace(a.timerCustomMin))
+				if err != nil || m < 1 || m > store.MaxPhaseMin {
+					a.mistake = mistake{a.timerCustomMin, fmt.Sprintf("请输入 1–%d 的整数", store.MaxPhaseMin)}
+				} else {
+					pick("setDuration", timer.CmdPayload{Sec: m * 60})
+				}
+			}
+		})
+		a.renderMistake(c, a.timerCustomMin, p)
+
+		head("多轮计划", "专注和休息自动接上")
 		ui.Grid(c).Columns(2).Gap(8).FillWidth().Children(func() {
 			for _, plan := range snap.Prefs.Plans {
 				ui.Box(c.Key("plan-" + plan.Key)).Children(func() {
@@ -463,32 +438,15 @@ func (a *App) renderPlanList(c *ui.Context, snap timer.Snapshot, p Palette, pip 
 			}
 		})
 
-		ui.Text(c, "或选单段专注").FontSize(12).TextColor(p.Ink3)
-		ui.Row(c).Gap(6).FillWidth().Children(func() {
-			for _, mins := range []int{25, 45} {
-				single(fmt.Sprintf("%d 分钟", mins), "setDuration", timer.CmdPayload{Sec: mins * 60},
-					t.Phase == "focus" && t.Plan == nil && t.TotalSec == mins*60)
+		head("先休息一下", "")
+		ui.Row(c.Key("breaks")).Gap(6).FillWidth().Children(func() {
+			for _, brk := range []struct {
+				name, phase string
+				sec         int
+			}{{"短休息", "short", snap.Phases.Short}, {"长休息", "long", snap.Phases.Long}} {
+				single(fmt.Sprintf("%s %d 分钟", brk.name, (brk.sec+30)/60), "setPhase", timer.CmdPayload{Phase: brk.phase}, t.Phase == brk.phase && t.Plan == nil)
 			}
 		})
-		ui.Row(c).Gap(6).FillWidth().Children(func() {
-			single(fmt.Sprintf("短休 %d 分钟", (snap.Phases.Short+30)/60), "setPhase", timer.CmdPayload{Phase: "short"}, false)
-			single(fmt.Sprintf("长休 %d 分钟", (snap.Phases.Long+30)/60), "setPhase", timer.CmdPayload{Phase: "long"}, false)
-		})
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "自定义").FontSize(12).TextColor(p.Ink2)
-			in := ui.TextInput(c.Key("custom-min-in"), &a.timerCustomMin).Font(FontMono).Width(74).Placeholder("1-180").Label("自定义分钟")
-			ui.Text(c, "分钟").FontSize(12).TextColor(p.Ink2)
-			use := primaryBtn(c, "应用", 12, p).Padding(5, 12)
-			if in.Submitted() || use.Clicked() {
-				m, err := strconv.Atoi(strings.TrimSpace(a.timerCustomMin))
-				if err != nil || m < 1 || m > store.MaxPhaseMin {
-					a.mistake = mistake{a.timerCustomMin, fmt.Sprintf("请输入 1–%d 的整数", store.MaxPhaseMin)}
-				} else {
-					pick("setDuration", timer.CmdPayload{Sec: m * 60})
-				}
-			}
-		})
-		a.renderMistake(c, a.timerCustomMin, p)
 	})
 }
 
@@ -695,23 +653,23 @@ func (a *App) drawConfetti(c *ui.Context, el ui.Element, p Palette) {
 }
 
 // doneWords is what the card of a finished round says.
-func (a *App) doneWords(ev *timer.Event) (emoji, title, detail string) {
-	if ev.PlanDone != "" {
-		return "🏁", "计划走完了！", fmt.Sprintf("「%s」全部完成 · 今天共专注 %d 分钟", ev.PlanDone, ev.MinutesToday)
+func (a *App) doneWords(ev *timer.Event) (title, detail string) {
+	switch {
+	case ev.PlanDone != "":
+		return "计划走完了！", fmt.Sprintf("「%s」全部完成 · 今天共专注 %d 分钟", ev.PlanDone, ev.MinutesToday)
+	case ev.Phase != "focus":
+		return "休息结束", fmt.Sprintf("今天已专注 %d 分钟，准备好再来一轮了吗", ev.MinutesToday)
+	case ev.Day != "" && ev.Day != a.Todo.TodayKey():
+		return "专注完成！", fmt.Sprintf("本轮 %d 分钟 · 计入%s", ev.PlannedMinutes, dateutil.DayLabel(ev.Day, a.now().Year()))
 	}
-	if ev.Phase != "focus" {
-		return "☕", "休息结束", fmt.Sprintf("今天已专注 %d 分钟，准备好再来一轮了吗", ev.MinutesToday)
-	}
-	if ev.Day != "" && ev.Day != a.Todo.TodayKey() {
-		return "🎉", "专注完成！", fmt.Sprintf("本轮 %d 分钟 · 计入%s", ev.PlannedMinutes, dateutil.DayLabel(ev.Day, a.now().Year()))
-	}
-	return "🎉", "专注完成！", fmt.Sprintf("本轮 %d 分钟 · 今天第 %d 轮", ev.PlannedMinutes, ev.Round)
+	return "专注完成！", fmt.Sprintf("本轮 %d 分钟 · 今天第 %d 轮", ev.PlannedMinutes, ev.Round)
 }
 
 // roundOver reports whether a finished round waits for the user to say what comes next. Starting the clock,
 // wherever, says it.
-func (a *App) roundOver(snap timer.Snapshot) bool {
-	if !snap.Timer.Idle || a.timerDoneEv == nil {
+func (a *App) roundOver() bool {
+	// Asked anew: the round may have been ended while this frame was built.
+	if a.timerDoneVisible && (a.timerDoneEv == nil || !a.Timer.Snapshot().Timer.Idle) {
 		a.timerDoneVisible = false
 	}
 	return a.timerDoneVisible
@@ -720,7 +678,7 @@ func (a *App) roundOver(snap timer.Snapshot) bool {
 // renderTimerDone is the card of a finished round, with what may come next. It shows in every window, on
 // whichever page, so that a round never ends unnoticed.
 func (a *App) renderTimerDone(c *ui.Context, snap timer.Snapshot, p Palette, pip bool) {
-	if !a.roundOver(snap) {
+	if !a.roundOver() {
 		return
 	}
 	dialog(c, "这一轮结束了", &a.timerDoneVisible, pip, p, func(panel ui.Element) {
@@ -734,10 +692,19 @@ func (a *App) renderTimerDone(c *ui.Context, snap timer.Snapshot, p Palette, pip
 }
 
 func (a *App) renderTimerDoneBody(c *ui.Context, ev *timer.Event, p Palette, pip bool) {
-	emoji, title, sub := a.doneWords(ev)
-	ui.Text(c, emoji).FontSize(34)
+	title, sub := a.doneWords(ev)
+	icon, ink, bg := IconCheck, p.Success, p.SuccessSoft
+	if ev.Phase != "focus" && ev.PlanDone == "" {
+		icon, ink, bg = IconTimer, p.BlueDeep, p.AccentSoft
+	}
+	ui.Row(c).Size(44, 44).Radius(999).Center().Background(bg).Children(func() {
+		ui.Icon(c, icon).Size(20, 20).TextColor(ink)
+	})
 	ui.Text(c, title).FontSize(18).FontWeight(800).TextColor(p.Navy)
 	ui.Text(c, sub).FontSize(13).TextColor(p.Ink3).TextAlign(ui.Center)
+	if ev.PauseCount > 0 {
+		ui.Textf(c, "中途暂停 %d 次，共 %d 分钟，不算在内", ev.PauseCount, (ev.PausedMs+30000)/60000).FontSize(12).TextColor(p.Ink3)
+	}
 
 	// The task the round was for can be checked off here.
 	if ev.Phase == "focus" && ev.TaskID != "" {
@@ -778,20 +745,6 @@ func (a *App) renderTimerDoneBody(c *ui.Context, ev *timer.Event, p Palette, pip
 		}
 	}
 
-	detailBtn := ui.Button(c, "查看本轮记录").Padding(4, 10).FontSize(12)
-	if detailBtn.Clicked() {
-		a.timerDoneDetail = !a.timerDoneDetail
-	}
-	if a.timerDoneDetail {
-		pauseDesc := "中途没有暂停"
-		if ev.PauseCount > 0 {
-			pauseDesc = fmt.Sprintf("暂停 %d 次 · 共 %d 分钟", ev.PauseCount, (ev.PausedMs+30000)/60000)
-		}
-		ui.Column(c).FillWidth().Padding(8, 10).Radius(8).Background(p.TimerDoneDetail).Border(1, p.BorderSubtle).Gap(2).Children(func() {
-			ui.Textf(c, "实际用时 %d 分钟 · %s", ev.ActualMinutes, pauseDesc).FontSize(12).TextColor(p.Ink3)
-		})
-	}
-
 	start := func(phase string) {
 		a.timerDoneVisible = false
 		a.changeRound(pip, func() {
@@ -800,19 +753,29 @@ func (a *App) renderTimerDoneBody(c *ui.Context, ev *timer.Event, p Palette, pip
 		})
 	}
 	ui.Column(c).FillWidth().Gap(6).Children(func() {
-		again := primaryBtn(c, "再来一轮", 13, p).FillWidth().Height(34).Radius(999)
-		if again.Clicked() {
-			start("focus")
-		}
-		if ev.Phase == "focus" {
-			brk := ui.Button(c, fmt.Sprintf("休息 %d 分钟", (a.Timer.Prefs().Phases.Short+30)/60)).FillWidth().Height(34).Radius(999)
-			if brk.Clicked() {
-				start("short")
+		answer := func(b ui.Element, do func()) {
+			if b.FillWidth().Height(34).Radius(999).Clicked() {
+				do()
 			}
 		}
-		ret := ui.Button(c, "知道了").FillWidth().Height(34).Radius(999)
-		if ret.Clicked() {
-			a.timerDoneVisible = false
+		// What comes next by itself is the first answer.
+		next := func(text string, do func()) { answer(primaryBtn(c, text, 13, p), do) }
+		or := func(text string, do func()) { answer(ui.Button(c, text), do) }
+		again := func() { start("focus") }
+		shut := func() { a.timerDoneVisible = false }
+		switch {
+		case ev.PlanDone != "":
+			next("知道了", shut)
+			or("再来一轮", again)
+			return
+		case ev.Phase == "focus":
+			phase, label := breakAfter(ev.Rounds, a.Timer.Prefs().Phases)
+			next(label, func() { start(phase) })
+			or("再来一轮", again)
+		default:
+			next("开始专注", again)
+			or(fmt.Sprintf("再休息 %d 分钟", (a.Timer.Prefs().Phases.Short+30)/60), func() { start("short") })
 		}
+		or("知道了", shut)
 	})
 }

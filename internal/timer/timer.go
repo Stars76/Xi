@@ -182,6 +182,7 @@ type Event struct {
 	Steps          int    `json:"steps,omitempty"`
 	Waiting        bool   `json:"waiting,omitempty"`  // the next step of the plan has not begun: nobody was there
 	PlanDone       string `json:"planDone,omitempty"` // the name of the plan whose last step this was
+	Early          bool   `json:"early,omitempty"`    // the user ended the round before its time was up
 }
 
 type StartTaskResult struct {
@@ -955,6 +956,8 @@ var transitions = map[string][]string{
 	"setDuration": {"idle", "running", "paused"},
 	"applyPlan":   {"idle", "running", "paused"},
 	"abandon":     {"running", "paused"},
+	"finish":      {"running", "paused"},
+	"finishPlan":  {"running", "paused"},
 	"skipBreak":   {"idle", "running", "paused"},
 	"extendBreak": {"running", "paused"},
 	"refresh":     {"idle", "running", "paused"},
@@ -1005,6 +1008,37 @@ func (e *Engine) setRunningLocked(on bool) {
 	}
 	e.persistLocked(true)
 }
+
+// finishLocked ends the round of focus in progress before its time is up. It becomes one of as many minutes
+// as it went on for, and its plan goes on, unless whole is set: then that ends as well.
+func (e *Engine) finishLocked(whole, quiet bool, evs *[]Event) {
+	t := e.st
+	t.totalSec = int((t.workedMs(e) + 500) / 1000)
+	if t.pauseStartedAt > 0 {
+		t.pausedMs += max(0, e.nowMs()-t.pauseStartedAt)
+		t.pauseStartedAt = 0
+	}
+	if whole {
+		t.plan = nil
+	}
+	n := len(*evs)
+	var told [][2]string // by the user, who needs no notification of it
+	e.completeLocked(e.now(), false, evs, &told)
+	for i := n; i < len(*evs); i++ {
+		ev := &(*evs)[i]
+		ev.Early = true
+		ev.Silent = quiet || ev.Type == "plan-advance"
+	}
+}
+
+// workedMs is how long the round in progress has gone on, without the pauses.
+func (t *runtimeState) workedMs(e *Engine) int64 {
+	return int64(t.totalSec)*1000 - e.currentLeftMsLocked()
+}
+
+// MinRound is how long a round has to go on to be kept in the records: one that is given up earlier was
+// begun by mistake.
+const MinRound = time.Minute
 
 // completeLocked ends the round, which was over at finishedAt. That can be well before now: when the
 // computer slept or the app was closed, the round still belongs to the day and time it ended.
@@ -1156,7 +1190,7 @@ func (e *Engine) abandonLocked(evs *[]Event) {
 	phase := t.phase
 	activeTask := e.taskLocked()
 	plannedMin := (t.totalSec + 30) / 60
-	actualMs := int64(t.totalSec)*1000 - e.currentLeftMsLocked()
+	actualMs := t.workedMs(e)
 	if t.pauseStartedAt > 0 {
 		t.pausedMs += max(0, e.nowMs()-t.pauseStartedAt)
 		t.pauseStartedAt = 0
@@ -1185,20 +1219,22 @@ func (e *Engine) abandonLocked(evs *[]Event) {
 	}
 	e.nextTimerLocked("focus")
 	e.persistLocked(true)
-	e.addHistoryLocked(store.HistoryEntry{
-		Day:            e.todayKey(),
-		Phase:          phase,
-		StartedAt:      payload.StartedAt,
-		FinishedAt:     abandonedISO,
-		PlannedMinutes: plannedMin,
-		ActualMinutes:  payload.ActualMinutes,
-		PauseCount:     payload.PauseCount,
-		PausedMinutes:  int((payload.PausedMs + 30_000) / 60_000),
-		Result:         "abandoned",
-		TaskID:         taskID,
-		TaskDay:        min(taskDay, e.todayKey()),
-		TaskTitle:      taskTitle,
-	})
+	if actualMs >= MinRound.Milliseconds() {
+		e.addHistoryLocked(store.HistoryEntry{
+			Day:            e.todayKey(),
+			Phase:          phase,
+			StartedAt:      payload.StartedAt,
+			FinishedAt:     abandonedISO,
+			PlannedMinutes: plannedMin,
+			ActualMinutes:  payload.ActualMinutes,
+			PauseCount:     payload.PauseCount,
+			PausedMinutes:  int((payload.PausedMs + 30_000) / 60_000),
+			Result:         "abandoned",
+			TaskID:         taskID,
+			TaskDay:        min(taskDay, e.todayKey()),
+			TaskTitle:      taskTitle,
+		})
+	}
 	*evs = append(*evs, payload)
 }
 
@@ -1297,6 +1333,7 @@ type CmdPayload struct {
 	Phase string
 	Sec   int
 	Plan  string
+	Quiet bool // with finish: something else begins at once, so nobody has to be told
 }
 
 func (e *Engine) Command(cmd string, p ...CmdPayload) Snapshot {
@@ -1395,6 +1432,18 @@ func (e *Engine) Command(cmd string, p ...CmdPayload) Snapshot {
 		if e.canRunLocked("abandon") {
 			e.abandonLocked(&evs)
 			needBroadcast = true
+		}
+	case "finish", "finishPlan":
+		if e.canRunLocked(cmd) {
+			switch {
+			case e.st.phase != "focus":
+				e.rejectLocked(cmd, "当前不在专注")
+			case e.st.workedMs(e) < MinRound.Milliseconds():
+				e.rejectLocked(cmd, "不到 1 分钟")
+			default:
+				e.finishLocked(cmd == "finishPlan", pl.Quiet, &evs)
+				needBroadcast = true
+			}
 		}
 	case "skipBreak", "extendBreak":
 		if e.canRunLocked(cmd) {
@@ -1556,7 +1605,7 @@ func (e *Engine) StartTask(id, day string, noStart bool) StartTaskResult {
 	} else if t := e.st.task; e.st.startedAt != "" && t != nil && t.ID != id {
 		snap := e.snapshotLocked()
 		e.mu.Unlock()
-		return StartTaskResult{Code: "timer-busy", Error: "当前轮次尚未结束。请在专注钟中完成或重置本轮，再切换任务。", Snapshot: snap}
+		return StartTaskResult{Code: "timer-busy", Error: "这一轮还没有结束", Snapshot: snap}
 	}
 	e.st.task = &store.TaskRef{ID: target.ID, Day: day, Title: target.Title}
 	switch {

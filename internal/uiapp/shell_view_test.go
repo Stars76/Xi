@@ -141,7 +141,7 @@ func TestMessagesKeepClear(t *testing.T) {
 	a.Todo.AddTask("写周报")
 	a.navigate("focus")
 	tt.Frame()
-	below(tt, "第三件", "绑定 写周报")
+	below(tt, "第三件", "这一轮做 写周报")
 }
 
 func TestAlarmIsSaidInTheApp(t *testing.T) {

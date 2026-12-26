@@ -99,7 +99,7 @@ func TestPillTellsThatTheRoundIsOver(t *testing.T) {
 		t.Fatal("the pill unfolded by itself")
 	}
 	wantTexts(t, pill, "专注完成！")
-	clickAll(t, pill, "展开专注钟")
+	clickAll(t, pill, "展开小窗")
 	pip.Frame()
 	wantTexts(t, pip, "专注完成！", "再来一轮", "休息 5 分钟", "知道了")
 	clickAll(t, pip, "再来一轮")
@@ -122,7 +122,7 @@ func TestDialogsKeepTheKeyboard(t *testing.T) {
 		open()
 		main.Frame()
 		main.Frame()
-		outside := []string{"今日事", "搜索任务", "画中画", "开始专注"}
+		outside := []string{"今日事", "搜索任务", "小窗", "开始专注"}
 		for range 25 {
 			main.Key(0, ui.KeyTab)
 			main.Frame()
@@ -164,27 +164,111 @@ func TestDialogsKeepTheKeyboard(t *testing.T) {
 	}
 }
 
-func TestDoubleClickOnReset(t *testing.T) {
+// A second click that comes too fast for a person is part of a double click. It must not land on the button
+// that has taken the place of the first one.
+func TestDoubleClickOnTheClock(t *testing.T) {
 	doubleClickTime = 500 * time.Millisecond
 	defer func() { doubleClickTime = 0 }()
+	a, _, main, pip := clockApp(t)
+	a.navigate("focus")
+	main.Frame()
+	for _, tt := range []*ui.Tester{main, pip} {
+		clickAll(t, tt, "开始专注")
+		tt.Frame()
+		clickAll(t, tt, "暂停")
+		clickAll(t, tt, "结束")
+		if s := a.Timer.Snapshot().Timer; !s.Running {
+			t.Fatalf("a double click on the start leaves %+v", s)
+		}
+		a.clockClickedAt = time.Time{}
+		clickAll(t, tt, "结束")
+		if s := a.Timer.Snapshot().Timer; !s.Idle || len(a.Timer.History()) != 0 {
+			t.Fatalf("a round begun by mistake: %+v, history %+v", s, a.Timer.History())
+		}
+		a.clockClickedAt = time.Time{}
+		tt.Frame()
+	}
+}
+
+// Ending a round asks what becomes of its minutes.
+func TestEndingARound(t *testing.T) {
 	a, c, main, pip := clockApp(t)
 	a.navigate("focus")
-	for sure, tt := range map[string]*ui.Tester{"确认放弃本轮": main, "确认放弃": pip} {
-		a.Timer.Command("start")
-		c.run(a, 3*time.Minute, tt)
-		clickAll(t, tt, "重置")
-		tt.Frame()
-		clickAll(t, tt, sure)
-		if a.Timer.Snapshot().Timer.Idle {
-			t.Fatal("a double click gives the round up")
+	for _, tt := range []*ui.Tester{main, pip} {
+		begin := func(plan string) {
+			if plan != "" {
+				a.Timer.Command("applyPlan", timer.CmdPayload{Plan: plan})
+			}
+			a.Timer.Command("start")
+			c.run(a, 10*time.Minute, tt)
 		}
-		a.resetArmedAt = a.resetArmedAt.Add(-time.Second)
-		tt.Frame()
-		clickAll(t, tt, sure)
-		if !a.Timer.Snapshot().Timer.Idle {
-			t.Fatal("the second click a second later does nothing")
+		choose := func(item string) timer.TimerView {
+			t.Helper()
+			clickAll(t, tt, "结束")
+			tt.Frame()
+			clickAll(t, tt, item)
+			tt.Frame()
+			return a.Timer.Snapshot().Timer
 		}
+		minutes := func() int { return a.Timer.Snapshot().Stats.Minutes }
+		before := minutes()
+
+		begin("")
+		clickAll(t, tt, "结束")
+		if tt.Key(0, ui.KeyEscape); !a.Timer.Snapshot().Timer.Running {
+			t.Fatal("Escape ended the round")
+		}
+		if s := choose("提前完成，计入 10 分钟"); !s.Idle || minutes() != before+10 {
+			t.Fatalf("%d minutes, %+v", minutes()-before, s)
+		}
+		wantTexts(t, tt, "专注完成！")
+		clickAll(t, tt, "知道了")
+		tt.Advance(300 * time.Millisecond)
+
+		begin("")
+		if s := choose("放弃这一轮，不计入"); !s.Idle || minutes() != before+10 {
+			t.Fatalf("%d minutes of a round that was given up, %+v", minutes()-before, s)
+		}
+
+		begin("deep")
+		if s := choose("计入 10 分钟，进入下一段"); !s.Running || s.Phase != "short" || minutes() != before+20 {
+			t.Fatalf("%d minutes, %+v", minutes()-before, s)
+		}
+		if s := choose("结束计划"); !s.Idle || s.Plan != nil {
+			t.Fatalf("the plan goes on: %+v", s)
+		}
+		begin("deep")
+		if s := choose("计入 10 分钟，结束计划"); !s.Idle || s.Plan != nil || minutes() != before+30 {
+			t.Fatalf("%d minutes, %+v", minutes()-before, s)
+		}
+		a.timerDoneVisible = false
+		tt.Advance(300 * time.Millisecond)
+	}
+}
+
+// At rest the length of a round can be changed beside the digits.
+func TestLengthBesideTheDigits(t *testing.T) {
+	a, _, main, pip := clockApp(t)
+	a.navigate("focus")
+	for _, tt := range []*ui.Tester{main, pip} {
 		tt.Frame()
+		clickAll(t, tt, "延长 5 分钟", "延长 5 分钟")
+		wantTexts(t, tt, "35:00", "单轮 35 分钟")
+		clickAll(t, tt, "缩短 5 分钟", "缩短 5 分钟")
+		if got := a.Timer.Prefs().Phases.Focus; got != 25*60 {
+			t.Fatalf("%d seconds", got)
+		}
+	}
+	for _, c := range [][3]int{{25, 5, 30}, {27, 5, 30}, {27, -5, 25}, {5, -5, 5}, {3, 5, 5}, {180, 5, 180}, {178, 5, 180}} {
+		if got := nudged(c[0], c[1]); got != c[2] {
+			t.Errorf("%d minutes by %d are %d, want %d", c[0], c[1], got, c[2])
+		}
+	}
+	// In a plan, or while the clock runs, the length is given.
+	a.Timer.Command("start")
+	main.Frame()
+	if _, ok := main.Find("延长 5 分钟"); ok {
+		t.Error("the round can be made longer while it runs")
 	}
 }
 
@@ -212,15 +296,28 @@ func TestAnotherTaskDuringARound(t *testing.T) {
 	}
 	// One that has a task asks, and the keyboard is on the answer that loses nothing.
 	focus("买菜")
-	wantTexts(t, main, "放弃这一轮？", "这一轮已经专注了 5 分钟。放弃后会记为中断，不计入专注时长。")
-	press(main, 0, ui.KeyEnter)
-	if on() != "写方案" || a.activeOverlay != "" {
-		t.Fatalf("Enter gave the round up for %q", on())
+	wantTexts(t, main, "先结束这一轮？", "已经专注了 5 分钟，可以照实计入，也可以放弃。")
+	press(main, 0, ui.KeyEscape)
+	if on() != "写方案" || a.activeOverlay != "" || a.askingRound(false) {
+		t.Fatalf("Escape gave the round up for %q", on())
 	}
 	focus("买菜")
-	clickAll(t, main, "放弃并更换")
-	if on() != "买菜" || a.activeOverlay != "focus" || !a.Timer.Snapshot().Timer.Running {
+	press(main, 0, ui.KeyEnter)
+	if on() != "买菜" || a.activeOverlay != "focus" || !a.Timer.Snapshot().Timer.Running || a.timerDoneVisible {
 		t.Fatalf("the clock is on %q, the page %q", on(), a.activeOverlay)
+	}
+	if h := a.Timer.History(); len(h) != 1 || h[0].Result != "done" || h[0].TaskTitle != "写方案" || h[0].PlannedMinutes != 5 {
+		t.Fatalf("history = %+v, want the 5 minutes on the first task", h)
+	}
+	c.run(a, 2*time.Minute, main)
+	focus("写方案")
+	clickAll(t, main, "放弃并更换")
+	if h := a.Timer.History(); on() != "写方案" || len(h) != 2 || h[1].Result != "abandoned" {
+		t.Fatalf("the clock is on %q, history = %+v", on(), h)
+	}
+	focus("买菜")
+	if on() != "买菜" {
+		t.Fatal("a round that has just begun is not worth a question")
 	}
 	// A break is no round to lose.
 	a.Timer.Command("reset")

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/Stars76/Xi/internal/dateutil"
 	"github.com/Stars76/Xi/internal/store"
 	"github.com/Stars76/Xi/internal/timer"
 	"github.com/egoist/mygo/ui"
@@ -102,15 +101,8 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 					a.sceneModalOpen = true
 				}
 
-				// Pop-out windows: the single home for PiP and the floating pill
-				pipBtn := stageToolBtn(c, IconPiP, "画中画", "弹出画中画", "弹出置顶的小窗，与这里共享同一片海", false, p)
-				if pipBtn.Clicked() {
-					a.showFloating(false)
-				}
-
-				pillBtn := stageToolBtn(c, IconCompact, "灵动条", "弹出灵动条", "弹出置顶的细条，只留时间和按钮", false, p)
-				if pillBtn.Clicked() {
-					a.showFloating(true)
+				if stageToolBtn(c, IconPiP, "小窗", "弹出小窗", "弹出置顶的小窗，还能再收成一根细条", false, p).Clicked() {
+					a.OpenTimerWindow()
 				}
 
 				setBtn := timerBarBtn(c, IconSettings, "专注钟设置", "专注钟设置", a.timerShowSet, false, p)
@@ -120,108 +112,33 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 			})
 
 			// Center floating numeral + primary controls
-			ui.Column(c).Grow(1).FillWidth().Center().Gap(16).Children(func() {
-				timeStr := dateutil.FmtDuration(t.LeftSec, prefs.ShowSeconds)
-				winW, winH := c.Size()
-				size := countdownFor(winW*0.115, winH*0.155, 92, 168)
-				numWrap := ui.Column(c).Center().Gap(6)
-				strong, weight := a.highContrast(c), 600
-				if strong {
-					numWrap.Padding(14, 30).Radius(20).Background(p.TimerHCBack).Border(1, p.Line)
-					weight = 800
-				}
-				numWrap.Children(func() {
-					digits := rollDigits(c, ui.Text(c, timeStr).Font(FontNum).FontSize(float32(size)).LineHeight(1).FontWeight(weight).
-						FontFeatures("tnum").TextColor(p.Navy).SingleLine(), prefs.Motion)
-					if !strong {
-						dry.hold(digits, p, size.ink)
-					}
-					if t.Plan != nil {
-						line := ui.Textf(c, "%s · 第 %d / %d 段", t.Plan.Name, t.Plan.Index+1, t.Plan.Total).
-							FontSize(13).FontWeight(700).TextColor(p.BlueDeep)
-						if !strong {
-							dry.hold(line, p, wholeLine)
-						}
-					}
-				})
-
-				// Clean centered control pill
-				setupText := fmt.Sprintf("%d 分钟", (t.TotalSec+30)/60)
-				if t.Plan != nil {
-					setupText = t.Plan.Name
-				}
-				primaryLabel := "开始专注"
-				if t.Phase != "focus" {
-					primaryLabel = "开始休息"
-				}
-				if t.Running {
-					primaryLabel = "暂停"
-				} else if t.Paused {
-					primaryLabel = "继续"
-				}
-
-				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-					planBtn := ui.ButtonBase(c).Height(40).Padding(0, 16).Radius(11).
-						Background(p.TimerChipBg).Border(1, p.Line).Shadow(0, 2, 8, 0, p.CardShadow).
-						Transition(colorFadeFast).Label("选择计划 " + setupText)
-					if planBtn.Hovered() {
-						planBtn.Border(1, p.Blue)
-					}
-					planBtn.Children(func() {
-						ui.Text(c, setupText).FontSize(14).FontWeight(600).TextColor(p.Ink).SingleLine()
-					})
-					if planBtn.Clicked() {
-						a.openClockDialog(&a.timerShowSetup, false)
-					}
-
-					mainBtn := primaryBtn(c, primaryLabel, 14.5, p).Height(40).Padding(0, 24).Radius(11).Tooltip("空格")
+			ui.Column(c).Grow(1).FillWidth().Center().Gap(14).Children(func() {
+				a.renderCountdown(c, snap, false, &dry, p)
+				a.renderRoundName(c, t, false, &dry, p)
+				ui.Row(c).Margin(4, 0, 0, 0).Gap(10).AlignItems(ui.Center).Children(func() {
+					mainBtn := primaryBtn(c, startLabel(t), 14.5, p).Height(42).Padding(0, 30).Radius(11).Tooltip("空格")
 					if mainBtn.Clicked() {
-						if t.Running {
-							a.Timer.Command("pause")
-						} else {
-							a.Timer.Command("start")
-						}
+						a.startOrPause(t)
 					}
-
-					if t.Phase != "focus" {
-						for _, act := range []struct {
-							text string
-							do   func()
-						}{{"延长 5 分钟", a.extendBreak}, {"跳过休息", a.skipBreak}} {
-							if t.Idle && act.text != "跳过休息" {
-								continue // a break that has not begun gets no longer
-							}
-							b := ui.ButtonBase(c.Key(act.text)).Height(40).Padding(0, 15).Radius(11).
-								Background(p.TimerChipBg).Border(1, p.Line).Transition(colorFadeFast).Label(act.text)
-							if b.Hovered() {
-								b.Border(1, p.Blue)
-							}
-							b.Children(func() {
-								ui.Text(c, act.text).FontSize(14).FontWeight(600).TextColor(p.Ink2).SingleLine()
-							})
-							if b.Clicked() {
-								act.do()
-							}
+					beside := func(text string) ui.Element {
+						b := ui.ButtonBase(c.Key(text)).Height(42).Padding(0, 18).Radius(11).
+							Background(p.TimerChipBg).Border(1, p.Line).Transition(colorFadeFast).Label(text)
+						if b.Hovered() {
+							b.Border(1, p.Blue)
 						}
-					}
-
-					if !t.Idle {
-						rstBtn := ui.ButtonBase(c).Height(40).Padding(0, 15).Radius(11).
-							Background(p.TimerChipBg).Border(1, p.Line).Transition(colorFadeFast).
-							Label("重置计时")
-						rstText, rstCol := "重置", p.Ink2
-						if a.resetArmed() {
-							rstText, rstCol = "确认放弃本轮", p.Danger
-							rstBtn.Border(1, p.Danger).Tooltip("本轮会记为中断，再点一次确认")
-						} else if rstBtn.Hovered() {
-							rstBtn.Border(1, p.Blue)
-						}
-						rstBtn.Children(func() {
-							ui.Text(c, rstText).FontSize(14).FontWeight(600).TextColor(rstCol).SingleLine()
+						b.Children(func() {
+							ui.Text(c, text).FontSize(14).FontWeight(600).TextColor(p.Ink2).SingleLine()
 						})
-						if rstBtn.Clicked() {
-							a.requestReset(snap)
-						}
+						return b
+					}
+					if onBreak(t) && beside("延长 5 分钟").Clicked() {
+						a.extendBreak()
+					}
+					if t.Phase != "focus" && beside("跳过休息").Clicked() {
+						a.skipBreak()
+					}
+					if endings(t) != nil {
+						a.endsRound(beside("结束"), t, false)
 					}
 				})
 			})
@@ -278,7 +195,7 @@ func (a *App) renderStageBoundTaskCard(c *ui.Context, taskDay string, task store
 				a.markStatsDirty()
 			}
 			ui.Column(c).Grow(1).Gap(1).Children(func() {
-				ui.Text(c, "当前任务").FontSize(11).FontWeight(700).TextColor(p.BlueDeep)
+				ui.Text(c, "这一轮在做").FontSize(11).FontWeight(700).TextColor(p.BlueDeep)
 				ttl := ui.Text(c, task.Title).FontSize(14).FontWeight(700).SingleLine()
 				if task.Done {
 					ttl.TextColor(p.Ink3).Strikethrough()
@@ -295,15 +212,15 @@ func (a *App) renderStageBoundTaskCard(c *ui.Context, taskDay string, task store
 				}
 				badgeChip(c, fmt.Sprintf("%d/%d 步骤", subDone, len(task.Subtasks)), p.AccentSoft, p.BlueDeep, ui.Transparent)
 			}
-			unbind := ui.ButtonBase(c).Padding(4, 9).Radius(7).Background(p.Surface).Border(1, p.LineSoft).
-				Transition(colorFadeFast).Label("解绑任务").Tooltip("这一轮不再记在它名下")
-			if unbind.Hovered() {
-				unbind.Border(1, p.Blue)
+			other := ui.ButtonBase(c).Padding(4, 9).Radius(7).Background(p.Surface).Border(1, p.LineSoft).
+				Transition(colorFadeFast).Label("换一个任务").Tooltip("这一轮改记在别的任务名下，或者不记")
+			if other.Hovered() {
+				other.Border(1, p.Blue)
 			}
-			unbind.Children(func() {
-				ui.Text(c, "解绑").FontSize(12).FontWeight(600).TextColor(p.Ink3).SingleLine()
+			other.Children(func() {
+				ui.Text(c, "换一个").FontSize(12).FontWeight(600).TextColor(p.Ink3).SingleLine()
 			})
-			if unbind.Clicked() {
+			if other.Clicked() {
 				a.Timer.Command("unbindTask")
 			}
 		})
@@ -357,7 +274,7 @@ func (a *App) renderStageQuickBindStrip(c *ui.Context, p Palette) {
 	}
 	pills := func() {
 		for _, t := range open {
-			b := pill(t.ID, "绑定 "+t.Title)
+			b := pill(t.ID, "这一轮做 "+t.Title)
 			b.Children(func() {
 				ui.Text(c, t.Title).FontSize(12).FontWeight(600).TextColor(p.Ink).MaxWidth(150).SingleLine()
 			})
@@ -385,8 +302,12 @@ func (a *App) renderStageQuickBindStrip(c *ui.Context, p Palette) {
 	}
 	strip := ui.Column(c.Key("quick-bind")).FillWidth().MaxWidth(620).Padding(10, 14).Radius(13).
 		Background(p.Paper).Border(1, p.Line).Shadow(0, 6, 18, 0, p.CardShadow).Gap(8)
+	ask := "从哪件事开始？"
+	if t := a.Timer.Snapshot().Timer; !t.Idle && t.Phase == "focus" {
+		ask = "这一轮在做什么？"
+	}
 	title := func() {
-		ui.Text(c, "绑定今日任务").FontSize(12).FontWeight(700).TextColor(p.Ink3).SingleLine().Shrink(0)
+		ui.Text(c, ask).FontSize(12).FontWeight(700).TextColor(p.Ink3).SingleLine().Shrink(0)
 	}
 	strip.Children(func() {
 		if !a.stageBindAll || more <= 0 {

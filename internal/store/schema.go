@@ -324,6 +324,7 @@ type AppPrefs struct {
 	NewVersion   string `json:"newVersion,omitempty"`   // the newest version found, if the app was older
 	Version      string `json:"version,omitempty"`      // the app that used this data last
 	Unpinned     bool   `json:"unpinned,omitempty"`     // the floating window doesn't stay above the others
+	Pill         bool   `json:"pill,omitempty"`         // it was folded into the pill when it was last seen
 }
 
 func DefaultSeaSceneConfig() SeaSceneConfig {

@@ -175,17 +175,8 @@ func (a *App) renderTodayHero(c *ui.Context, snap timer.Snapshot, p Palette) {
 
 				ui.Box(c).Width(2).Height(24).BorderWidth(0, 0, 0, 1).BorderColor(p.LineSoft)
 
-				label, what := "暂停", "专注"
-				if t.Phase != "focus" {
-					what = "休息"
-				}
-				if t.Paused {
-					label = "继续" + what
-				} else if !t.Running {
-					label = "开始" + what
-				}
-				start := primaryBtn(c, label, 14, p).Tooltip("空格")
-				if start.Clicked() {
+				start := primaryBtn(c, startLabel(t), 14, p).Tooltip("空格")
+				if start.Clicked() && !a.doubleClick() {
 					// Asks which task the round is for when there is none, so history is not filled with unbound records.
 					a.primaryTimerAction(snap, true)
 				}

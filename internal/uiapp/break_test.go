@@ -74,14 +74,14 @@ func TestStateOfABreak(t *testing.T) {
 	}
 	a.Timer.Command("pause")
 	tt.Frame()
-	wantTexts(t, tt, "休息已暂停 · 今日专注 25 分钟", "继续休息")
+	wantTexts(t, tt, "休息已暂停 · 今日专注 25 分钟", "继续")
 	if got := trayTitle(a.Timer.Snapshot()); got != "休息已暂停 4:00" {
 		t.Errorf("the tray says %q", got)
 	}
 }
 
 func TestTrayMenu(t *testing.T) {
-	a, _ := newBreakApp(t)
+	a, c := newBreakApp(t)
 	menu := func() string {
 		var list []string
 		for _, m := range NewTray(a).buildMenu(a.Timer.Snapshot()).Items()[1:] { // after the title
@@ -98,17 +98,23 @@ func TestTrayMenu(t *testing.T) {
 		}
 		return strings.Join(list, "|")
 	}
-	const phases, rest = "|专注 25 分钟|短休息 5 分钟*|长休息 15 分钟", "|打开专注钟小窗|显示主窗口|退出"
-	if got := menu(); got != "暂停|跳过休息|延长 5 分钟|重置本轮"+phases+rest {
+	const phases, rest = "|专注 25 分钟|短休息 5 分钟*|长休息 15 分钟", "|打开小窗|显示主窗口|退出"
+	if got := menu(); got != "暂停|跳过休息|延长 5 分钟|结束计划"+phases+rest {
 		t.Errorf("during a break: %s", got)
 	}
 	a.Timer.Command("pause")
-	if got := menu(); got != "继续|跳过休息|延长 5 分钟|重置本轮"+phases+rest {
+	if got := menu(); got != "继续|跳过休息|延长 5 分钟|结束计划"+phases+rest {
 		t.Errorf("during a paused break: %s", got)
 	}
 	a.Timer.Command("reset")
-	if got := menu(); got != "开始|(重置本轮)|专注 25 分钟*|短休息 5 分钟|长休息 15 分钟"+rest {
+	const focus = "|专注 25 分钟*|短休息 5 分钟|长休息 15 分钟"
+	if got := menu(); got != "开始"+focus+rest {
 		t.Errorf("before a round: %s", got)
+	}
+	a.Timer.Command("start")
+	c.advance(10 * time.Minute)
+	if got := menu(); got != "暂停|提前完成，计入 10 分钟|放弃这一轮，不计入"+focus+rest {
+		t.Errorf("during a round: %s", got)
 	}
 }
 
@@ -163,7 +169,7 @@ func TestSpaceInTheFloatingWindow(t *testing.T) {
 	for _, pill := range []bool{false, true} {
 		a.timerMiniPill = pill
 		tt := ui.NewTester(a.TimerView, 320, 430)
-		main := "开始"
+		main := "开始专注"
 		if pill {
 			tt = ui.NewTester(a.TimerView, 264, 50)
 			main = "开始计时"
@@ -274,7 +280,7 @@ func TestEditAPlan(t *testing.T) {
 			if a.planEdit != nil || !a.timerShowSetup {
 				t.Fatal("closing the form did not go back to the plans")
 			}
-			clickAll(t, tt, "关闭选择专注计划")
+			clickAll(t, tt, "关闭时长与计划")
 			if a.timerShowSetup {
 				t.Fatal("the plans are still shown")
 			}
@@ -299,8 +305,8 @@ func TestLengthsInSettings(t *testing.T) {
 	a.navigate("focus")
 	a.openClockDialog(&a.timerShowSetup, false)
 	tt.Frame()
-	wantTexts(t, tt, "短休 8 分钟", "长休 20 分钟")
-	clickAll(t, tt, "短休 8 分钟")
+	wantTexts(t, tt, "短休息 8 分钟", "长休息 20 分钟")
+	clickAll(t, tt, "短休息 8 分钟")
 	if s := a.Timer.Snapshot().Timer; s.Phase != "short" || s.TotalSec != 8*60 {
 		t.Fatalf("timer = %+v, want a break of 8 minutes", s)
 	}

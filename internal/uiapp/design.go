@@ -134,7 +134,7 @@ func countdownFor(w, h, least, most float32) countdown {
 
 // ink is where the digits show in the line of text they are, which is a good deal higher.
 func (size countdown) ink(line ui.Rect) ui.Rect {
-	const above, below = 0.72, 0.03 // the baseline, of a digit; the round ones reach below
+	const above, below = 0.74, 0.02 // the baseline, of the round ones, which reach the furthest
 	m := ui.Font{Family: FontNum, Size: float32(size)}.Metrics()
 	base := line.Y + (line.H-m.Ascent-m.Descent)/2 + m.Ascent
 	return ui.Rect{X: line.X, Y: base - above*float32(size), W: line.W, H: (above + below) * float32(size)}

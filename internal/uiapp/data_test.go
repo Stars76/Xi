@@ -213,9 +213,14 @@ func TestReplacingARunningRoundAsks(t *testing.T) {
 			id := a.Todo.AddTask("写方案").ID
 			a.activeOverlay = "focus"
 			tt := ui.NewTester(a.MainView, 1060, 780)
-			setup := "选择计划 25 分钟"
 			if pip {
-				tt, setup = ui.NewTester(a.TimerView, 320, 640), "25 分钟" // tall enough for every choice
+				tt = ui.NewTester(a.TimerView, 320, 640) // tall enough for every choice
+			}
+			pick := func(choices ...string) {
+				t.Helper()
+				a.openClockDialog(&a.timerShowSetup, pip)
+				tt.Frame()
+				clickAll(t, tt, choices...)
 			}
 			a.Timer.StartTask(id, "2026-09-09", false)
 			c.advance(8 * time.Minute)
@@ -223,48 +228,51 @@ func TestReplacingARunningRoundAsks(t *testing.T) {
 			tt.Frame()
 
 			// Going on with the round changes nothing, neither does Escape.
-			clickAll(t, tt, setup, "深专注")
-			wantTexts(t, tt, "放弃这一轮？", "这一轮已经专注了 8 分钟。放弃后会记为中断，不计入专注时长。")
+			pick("深专注")
+			wantTexts(t, tt, "先结束这一轮？", "已经专注了 8 分钟，可以照实计入，也可以放弃。")
 			clickAll(t, tt, "继续本轮")
-			clickAll(t, tt, setup, "短休 5 分钟")
-			wantTexts(t, tt, "放弃这一轮？")
+			pick("短休息 5 分钟")
+			wantTexts(t, tt, "先结束这一轮？")
 			tt.Key(0, ui.KeyEscape)
-			if s := a.Timer.Snapshot().Timer; tt.HasText("放弃这一轮？") || !s.Running || s.Plan != nil || s.LeftSec != 17*60 || len(a.Timer.History()) != 0 {
+			if s := a.Timer.Snapshot().Timer; tt.HasText("先结束这一轮？") || !s.Running || s.Plan != nil || s.LeftSec != 17*60 || len(a.Timer.History()) != 0 {
 				t.Fatalf("the round changed without consent: %+v", s)
 			}
 
 			// A round that ends while the question is open answers it.
-			clickAll(t, tt, setup, "深专注")
+			pick("深专注")
 			c.advance(17 * time.Minute)
 			a.Timer.Tick()
 			tt.Frame()
-			if s := a.Timer.Snapshot().Timer; tt.HasText("放弃这一轮？") || a.askingRound(pip) || s.Plan != nil || !s.Idle {
+			if s := a.Timer.Snapshot().Timer; tt.HasText("先结束这一轮？") || a.askingRound(pip) || s.Plan != nil || !s.Idle {
 				t.Fatalf("the question outlived its round: %+v", s)
 			}
 			a.timerDoneVisible = false
 
-			// Saying yes records the interruption and keeps the task.
-			a.Timer.StartTask(id, "2026-09-09", false)
-			c.advance(8 * time.Minute)
-			a.Timer.Tick()
-			tt.Frame()
-			clickAll(t, tt, setup, "深专注", "放弃并更换")
-			s := a.Timer.Snapshot().Timer
-			if s.Plan == nil || s.Plan.Key != "deep" || s.Task == nil || s.Task.ID != id {
-				t.Fatalf("timer = %+v, want the new plan with the same task", s)
+			// The round can count, or be given up. The task stays either way.
+			for _, answer := range []string{"计入 8 分钟并更换", "放弃并更换"} {
+				a.Timer.Command("setDuration", timer.CmdPayload{Sec: 25 * 60})
+				a.Timer.StartTask(id, "2026-09-09", false)
+				c.advance(8 * time.Minute)
+				a.Timer.Tick()
+				tt.Frame()
+				pick("深专注", answer)
+				s := a.Timer.Snapshot().Timer
+				if s.Plan == nil || s.Plan.Key != "deep" || s.Task == nil || s.Task.ID != id || a.timerDoneVisible {
+					t.Fatalf("timer = %+v, want the new plan with the same task", s)
+				}
 			}
-			if h := a.Timer.History(); len(h) != 2 || h[1].Result != "abandoned" || h[1].ActualMinutes != 8 {
-				t.Fatalf("history = %+v, want the replaced round as interrupted", h)
+			if h := a.Timer.History(); len(h) != 3 || h[1].Result != "done" || h[1].PlannedMinutes != 8 || h[2].Result != "abandoned" || h[2].ActualMinutes != 8 {
+				t.Fatalf("history = %+v", h)
 			}
 
 			// Without a round there is nothing to ask, and a break may simply end.
-			clickAll(t, tt, strings.Replace(setup, "25 分钟", "深专注", 1), "短休 5 分钟")
+			pick("短休息 5 分钟")
 			a.Timer.Command("start")
 			c.advance(time.Minute)
 			a.Timer.Tick()
 			tt.Frame()
-			clickAll(t, tt, strings.Replace(setup, "25 分钟", "5 分钟", 1), "45 分钟")
-			if s := a.Timer.Snapshot().Timer; tt.HasText("放弃这一轮？") || s.Phase != "focus" || s.TotalSec != 45*60 {
+			pick("45 分钟")
+			if s := a.Timer.Snapshot().Timer; tt.HasText("先结束这一轮？") || s.Phase != "focus" || s.TotalSec != 45*60 {
 				t.Fatalf("timer = %+v, want 45 minutes of focus without a question", s)
 			}
 		})

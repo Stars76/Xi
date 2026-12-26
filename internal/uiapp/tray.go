@@ -161,27 +161,36 @@ func trayTitle(snap timer.Snapshot) string {
 	return clockState(t) + " " + dateutil.FmtClock(t.LeftSec)
 }
 
-// endRound runs a command that ends the current round, after asking when that loses something. The
+// changeRound runs a command that replaces the current round, after asking when that loses something. The
 // question is a system dialog, since there may be no window open to ask it in.
-func (tc *TrayController) endRound(cmd string, p timer.CmdPayload) {
+func (tc *TrayController) changeRound(cmd string, p timer.CmdPayload) {
 	round := tc.app.Timer.Snapshot().Timer
-	loss := roundLoss(round)
+	loss, mins := roundLoss(round), workedMin(round)
 	if loss == "" {
 		tc.app.Timer.Command(cmd, p)
 		return
 	}
+	const giveUp, count = 1, 2
+	answers := []string{"继续本轮", "放弃并更换"}
+	if mins > 0 {
+		answers = append(answers, fmt.Sprintf("计入 %d 分钟并更换", mins))
+	}
 	go func() {
 		res, err := mygo.Dialog.Message(mygo.MessageOptions{
-			Type:    mygo.MessageWarning,
+			Type:    mygo.MessageQuestion,
 			Title:   "汐",
-			Message: "放弃这一轮？",
+			Message: "先结束这一轮？",
 			Detail:  loss,
-			Buttons: []string{"继续本轮", "放弃"},
+			Buttons: answers,
 		})
 		// The round may have ended while the question was open.
-		if err == nil && res.Button == 1 && tc.app.Timer.Snapshot().Timer.StartedAt == round.StartedAt {
-			tc.app.Timer.Command(cmd, p)
+		if err != nil || res.Button != giveUp && res.Button != count || tc.app.Timer.Snapshot().Timer.StartedAt != round.StartedAt {
+			return
 		}
+		if res.Button == count {
+			tc.app.Timer.Command("finishPlan", timer.CmdPayload{Quiet: true})
+		}
+		tc.app.Timer.Command(cmd, p)
 	}()
 }
 
@@ -200,7 +209,7 @@ func (tc *TrayController) buildMenu(snap timer.Snapshot) *mygo.Menu {
 			Type:    mygo.MenuItemRadio,
 			Checked: t.Phase == id,
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				tc.endRound("setPhase", timer.CmdPayload{Phase: id})
+				tc.changeRound("setPhase", timer.CmdPayload{Phase: id})
 			},
 		}
 	}
@@ -220,20 +229,13 @@ func (tc *TrayController) buildMenu(snap timer.Snapshot) *mygo.Menu {
 				}
 			},
 		},
-		{
-			Label:    "重置本轮",
-			Disabled: t.Idle,
-			Click: func(*mygo.MenuItem, *mygo.Window) {
-				tc.endRound("reset", timer.CmdPayload{})
-			},
-		},
 		mygo.Separator(),
 		phase("专注", "focus", snap.Phases.Focus),
 		phase("短休息", "short", snap.Phases.Short),
 		phase("长休息", "long", snap.Phases.Long),
 		mygo.Separator(),
 		{
-			Label: "打开专注钟小窗",
+			Label: "打开小窗",
 			Click: func(*mygo.MenuItem, *mygo.Window) {
 				tc.app.OpenTimerWindow()
 			},
@@ -252,12 +254,16 @@ func (tc *TrayController) buildMenu(snap timer.Snapshot) *mygo.Menu {
 			},
 		},
 	}
-	if onBreak(t) {
-		const afterToggle = 3
-		items = slices.Insert(items, afterToggle,
-			&mygo.MenuItem{Label: "跳过休息", Click: func(*mygo.MenuItem, *mygo.Window) { tc.app.skipBreak() }},
-			&mygo.MenuItem{Label: "延长 5 分钟", Click: func(*mygo.MenuItem, *mygo.Window) { tc.app.extendBreak() }},
-		)
+	do := func(label string, fn func()) *mygo.MenuItem {
+		return &mygo.MenuItem{Label: label, Click: func(*mygo.MenuItem, *mygo.Window) { fn() }}
 	}
-	return mygo.NewMenu(items)
+	var more []*mygo.MenuItem
+	if onBreak(t) {
+		more = append(more, do("跳过休息", tc.app.skipBreak), do("延长 5 分钟", tc.app.extendBreak))
+	}
+	for _, end := range endings(t) {
+		more = append(more, do(end.text, func() { tc.app.Timer.Command(end.cmd) }))
+	}
+	const afterToggle = 3
+	return mygo.NewMenu(slices.Insert(items, afterToggle, more...))
 }

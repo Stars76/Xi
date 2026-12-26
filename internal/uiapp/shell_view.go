@@ -147,7 +147,7 @@ func (a *App) MainView(c *ui.Context) {
 
 			ui.Spacer(c)
 
-			// Right timeline drawer toggle + live timer status chip (opens in-window Focus Stage or PiP!)
+			// Right timeline drawer toggle + live timer status chip (opens in-window Focus Stage)
 			ui.Row(c).Gap(8).Padding(0, 10, 0, 0).AlignItems(ui.Center).Children(func() {
 				if a.activeOverlay == "" {
 					a.renderDrawerButton(c, drawer, drawerFits, p)
@@ -584,8 +584,8 @@ func (a *App) renderRightTimelineDrawer(c *ui.Context, p Palette) {
 
 func (a *App) renderShellTimerChip(c *ui.Context, snap timer.Snapshot, p Palette) {
 	t := snap.Timer
-	// On Today and Focus Clock pages while idle, the page header already displays timer state — keep the titlebar uncluttered.
-	if (a.activeOverlay == "" || a.activeOverlay == "focus") && t.Idle && t.Phase == "focus" {
+	// Today and the Focus Clock show the clock themselves.
+	if a.activeOverlay == "" || a.activeOverlay == "focus" || t.Idle && t.Phase == "focus" {
 		return
 	}
 	dotCol, chipBg, chipBorder, textCol := clockLook(t, p)
@@ -594,12 +594,8 @@ func (a *App) renderShellTimerChip(c *ui.Context, snap timer.Snapshot, p Palette
 		statusText += " · " + dateutil.FmtClock(t.LeftSec)
 	}
 
-	chipTip := "打开专注钟"
-	if a.activeOverlay == "focus" {
-		chipTip = "弹出画中画"
-	}
 	chip := ui.ButtonBase(c).Height(32).Padding(0, 12).Radius(999).Background(chipBg).Border(1, chipBorder).
-		Transition(colorFadeFast).Label("打开专注钟状态条").Tooltip(chipTip)
+		Transition(colorFadeFast).Label("打开专注钟状态条").Tooltip("打开专注钟")
 	if chip.Hovered() {
 		chip.Border(1, p.Blue)
 	}
@@ -614,10 +610,6 @@ func (a *App) renderShellTimerChip(c *ui.Context, snap timer.Snapshot, p Palette
 		})
 	})
 	if chip.Clicked() {
-		if a.activeOverlay == "focus" {
-			a.showFloating(false)
-		} else {
-			a.navigate("focus")
-		}
+		a.navigate("focus")
 	}
 }

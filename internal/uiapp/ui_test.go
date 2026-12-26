@@ -101,10 +101,10 @@ func TestTimerViewPlanAndControls(t *testing.T) {
 	}
 
 	// Open plan selector, pick 深专注 (45 min)
-	if err := tt.Click("25 分钟"); err != nil {
+	if err := tt.Click("选择计划 单轮 25 分钟"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("选择专注计划") {
+	if !tt.HasText("时长与计划") {
 		t.Fatal("expected plan selector overlay")
 	}
 	if err := tt.Click("深专注"); err != nil {
@@ -115,7 +115,7 @@ func TestTimerViewPlanAndControls(t *testing.T) {
 	}
 
 	// Start -> Pause -> Reset
-	if err := tt.Click("开始"); err != nil {
+	if err := tt.Click("开始专注"); err != nil {
 		t.Fatal(err)
 	}
 	if !a.Timer.Snapshot().Timer.Running || !tt.HasText("暂停") {
@@ -127,18 +127,12 @@ func TestTimerViewPlanAndControls(t *testing.T) {
 	if a.Timer.Snapshot().Timer.Running || !tt.HasText("继续") {
 		t.Fatal("expected timer paused and 继续 button visible")
 	}
-	// Resetting an in-progress round needs a confirming second click (it records an abandoned round).
-	if err := tt.Click("重置"); err != nil {
+	// A round that has only just begun ends without a question and leaves no record.
+	if err := tt.Click("结束"); err != nil {
 		t.Fatal(err)
 	}
-	if a.Timer.Snapshot().Timer.Idle || len(a.Timer.History()) != 0 || !tt.HasText("确认放弃") {
-		t.Fatalf("expected first reset click to only arm confirmation, hist=%+v", a.Timer.History())
-	}
-	if err := tt.Click("确认放弃"); err != nil {
-		t.Fatal(err)
-	}
-	if !a.Timer.Snapshot().Timer.Idle || len(a.Timer.History()) != 1 || a.Timer.History()[0].Result != "abandoned" {
-		t.Fatalf("expected reset after start to record abandoned history, hist=%+v", a.Timer.History())
+	if !a.Timer.Snapshot().Timer.Idle || len(a.Timer.History()) != 0 {
+		t.Fatalf("expected the round to be gone, hist=%+v", a.Timer.History())
 	}
 
 	// Done screen rendering check
@@ -287,7 +281,7 @@ func TestSmartAlarmNLPAndMiniPill(t *testing.T) {
 
 	// 2) Toggle Focus Timer Mini Pill mode and expand back
 	tTT := ui.NewTester(a.TimerView, 320, 430)
-	if err := tTT.Click("切换灵动条"); err != nil {
+	if err := tTT.Click("收成细条"); err != nil {
 		t.Fatal(err)
 	}
 	if !a.timerMiniPill {
@@ -298,10 +292,10 @@ func TestSmartAlarmNLPAndMiniPill(t *testing.T) {
 	if !tTT.HasText("25:00") {
 		t.Fatalf("expected 25:00 visible in mini pill, got %v", tTT.Texts())
 	}
-	if _, ok := tTT.Find("关闭灵动条"); !ok {
+	if _, ok := tTT.Find("关闭小窗"); !ok {
 		t.Fatal("expected direct close button on mini pill")
 	}
-	if err := tTT.Click("展开专注钟"); err != nil {
+	if err := tTT.Click("展开小窗"); err != nil {
 		t.Fatal(err)
 	}
 	if a.timerMiniPill {
@@ -330,7 +324,7 @@ func TestUnifiedFocusStageAndSubtaskSync(t *testing.T) {
 	if err := tt.Click("专注钟"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("当前任务") || !tt.HasText("在专注舞台直接勾选步骤") {
+	if !tt.HasText("这一轮在做") || !tt.HasText("在专注舞台直接勾选步骤") {
 		t.Fatalf("expected bound task and subtask rendered inside Focus Clock, got %v", tt.Texts())
 	}
 
@@ -419,7 +413,7 @@ func TestAuditUXFixes(t *testing.T) {
 	a.Todo.ShiftView(-1)
 	a.activeOverlay = "focus"
 	tt.Frame()
-	if !tt.HasText("当前任务") || !tt.HasText("核对核心数据") {
+	if !tt.HasText("这一轮在做") || !tt.HasText("核对核心数据") {
 		t.Fatalf("expected bound task visible in Focus Clock even when Todo views past day, got %v", tt.Texts())
 	}
 	if err := tt.Click("舞台步骤 核对核心数据"); err != nil {
@@ -726,7 +720,7 @@ func TestP1SpaceShortcutAndFullBindStrip(t *testing.T) {
 	if err := tt.Click("展开全部今日任务"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("绑定 任务一"); err != nil {
+	if err := tt.Click("这一轮做 任务一"); err != nil {
 		t.Fatal(err)
 	}
 	snap := a.Timer.Snapshot()
@@ -758,7 +752,7 @@ func TestP2ResponsiveShellAndYearDetail(t *testing.T) {
 	tt := ui.NewTester(a.MainView, 1060, 780)
 
 	// Wide window: full sidebar with the info-only summary card (pop-outs live on the Focus Clock).
-	if !slices.Contains(tt.Texts(), "专注 50 分钟 · 1 轮") || tt.HasText("画中画") {
+	if !slices.Contains(tt.Texts(), "专注 50 分钟 · 1 轮") || tt.HasText("小窗") {
 		t.Fatalf("expected info-only sidebar summary on a wide window, texts=%v", tt.Texts())
 	}
 

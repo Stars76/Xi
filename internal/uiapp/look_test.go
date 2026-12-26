@@ -117,6 +117,14 @@ func plain(img *image.RGBA, r ui.Rect, c ui.Color) (at image.Point, got color.RG
 	return image.Point{}, color.RGBA{}, true
 }
 
+// inkOf is where the digits show that the tester found at n, a line of text as high as the font wants it.
+func inkOf(n ui.Rect) ui.Rect {
+	const step = 4 // as countdownFor
+	m := ui.Font{Family: FontNum, Size: 100}.Metrics()
+	size := math.Round(float64(n.H*100/(m.Ascent+m.Descent)/step)) * step
+	return countdown(size).ink(n)
+}
+
 func TestSeaKeepsClearOfText(t *testing.T) {
 	for _, theme := range []string{"light", "dark"} {
 		a, p := lookApp(t, theme, "focus")
@@ -130,7 +138,7 @@ func TestSeaKeepsClearOfText(t *testing.T) {
 			if !ok {
 				t.Fatalf("%s: %s shows no time", theme, name)
 			}
-			n = countdown(n.H).ink(n)
+			n = inkOf(n)
 			const free = 4
 			for _, r := range []ui.Rect{{X: n.X - free, Y: n.Y, W: free, H: n.H}, {X: n.X + n.W, Y: n.Y, W: free, H: n.H},
 				{X: n.X, Y: n.Y - free, W: n.W, H: free}, {X: n.X, Y: n.Y + n.H, W: n.W, H: free / 2}} {
@@ -138,7 +146,7 @@ func TestSeaKeepsClearOfText(t *testing.T) {
 					t.Errorf("%s: %s has %v next to the time at %v", theme, name, got, at)
 				}
 			}
-			if s, ok := tt.Find("绑定今日任务"); ok {
+			if s, ok := tt.Find("从哪件事开始？"); ok {
 				if at, got, ok := plain(img, ui.Rect{X: s.X - 11, Y: s.Y - 6, W: 9, H: s.H + 12}, p.Paper); !ok {
 					t.Errorf("%s: %v shows through the tasks to choose from at %v", theme, got, at)
 				}
@@ -159,7 +167,7 @@ func TestCountdownGrowsWithTheWindow(t *testing.T) {
 		n, _ := tt.Find("25:00")
 		title, _ := tt.Find("待机中")
 		start, _ := tt.Find("开始专注")
-		tasks, ok := tt.Find("绑定今日任务")
+		tasks, ok := tt.Find("从哪件事开始？")
 		if !ok || n.H <= last || n.Y < title.Y+title.H || start.Y < n.Y+n.H || tasks.Y < start.Y+start.H {
 			t.Errorf("in a window of %v the countdown is %v, below %v and above %v and %v", size, n, title, start, tasks)
 		}
@@ -191,7 +199,7 @@ func TestWhaleNextToTheTime(t *testing.T) {
 				t.Fatal("no countdown")
 			}
 			now := tt.Image()
-			return countdown(digits.H).ink(digits), a.stageSea.scene.active.bounds, p, func(r ui.Rect, fn func(now, before ui.Color)) {
+			return inkOf(digits), a.stageSea.scene.active.bounds, p, func(r ui.Rect, fn func(now, before ui.Color)) {
 				for y := int(r.Y); y < int(r.Y+r.H); y++ {
 					for x := int(r.X); x < int(r.X+r.W); x++ {
 						q, b := now.RGBAAt(x, y), before.RGBAAt(x, y)
@@ -214,7 +222,7 @@ func TestWhaleNextToTheTime(t *testing.T) {
 			t.Errorf("%s: the whale fades out towards the digits, from a contrast of %.1f to %.1f", theme, most, last)
 		}
 
-		digits, whale, p, see = look(13)
+		digits, whale, p, see = look(12)
 		over := ui.Rect{X: digits.X, Y: digits.Y, W: whale.X + whale.W - digits.X, H: whale.Y + 5*row - digits.Y}
 		if whale.X > over.X || whale.Y > over.Y+12 || over.H < 20 {
 			t.Fatalf("%s: the whale at %v is not behind the digits at %v", theme, whale, digits)
