@@ -5,6 +5,10 @@ import (
 	"time"
 )
 
+// Someday is the day of a task that has none yet. Whatever keeps or moves tasks takes it for a day like the
+// others, one that never comes.
+const Someday = "9999-12-31"
+
 // Repeat says on which days something comes back: on those days of the week, 1 for Monday to 7, or on the
 // day MonthDay of the month, which is the last one where a month is shorter, or else every day.
 type Repeat struct {

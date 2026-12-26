@@ -29,8 +29,8 @@ func TestFindTasks(t *testing.T) {
 		var out []string
 		for _, h := range hits {
 			s := h.day[8:] + " " + h.task.Title
-			if h.step != "" {
-				s += "/" + h.step
+			if h.detail != "" {
+				s += "/" + h.detail
 			}
 			out = append(out, s)
 		}

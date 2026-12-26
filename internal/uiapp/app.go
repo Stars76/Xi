@@ -75,8 +75,13 @@ type App struct {
 	editingSubKey  string // taskID/subID
 	editingSubVal  string
 	plan           planAsk
-	moreTaskID     string // the task whose menu is open below its last button
-	plainDraft     bool   // the times in the new task's title are a part of it
+	moreTaskID     string       // the task whose menu is open below its last button
+	plainDraft     bool         // the times in the new task's title are a part of it
+	pasted         []pastedTask // into the field for a new task, to be added on the next frame
+	noteTaskID     string       // the task whose note is being written
+	noteDraft      string
+	quickWin       *mygo.Window // see quick_view.go
+	quickDraft     string
 	todoScroll     ui.ScrollState
 	search         taskSearch
 	foundTaskID    string // the task search opened, marked since foundAt
@@ -188,6 +193,7 @@ type App struct {
 	appPrefs   store.AppPrefs
 	toggleKey  globalKey
 	showKey    globalKey
+	newKey     globalKey
 	Releases   *release.Client
 	updateBusy bool
 }
@@ -930,6 +936,9 @@ func (a *App) InvalidateAll() {
 	if a.TimerWin != nil && !a.TimerWin.IsDestroyed() {
 		a.TimerWin.Invalidate()
 	}
+	if a.quickWin != nil && !a.quickWin.IsDestroyed() {
+		a.quickWin.Invalidate()
+	}
 }
 
 func (a *App) paletteOf(c *ui.Context) (*ui.Theme, Palette) {
@@ -1188,7 +1197,7 @@ func (a *App) overlayOpen() bool {
 	switch a.activeOverlay {
 	case "":
 		withStep, _, _ := strings.Cut(a.editingSubKey, "/")
-		open := []string{a.editingTaskID, withStep, a.subAddTaskID, a.plan.task}
+		open := []string{a.editingTaskID, withStep, a.subAddTaskID, a.noteTaskID, a.plan.task}
 		return slices.ContainsFunc(a.Todo.Tasks(), func(t store.Task) bool { return slices.Contains(open, t.ID) })
 	case "focus":
 		return a.sceneModalOpen || a.clockDialogOpen(false)

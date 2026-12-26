@@ -98,7 +98,7 @@ func TestTrayMenu(t *testing.T) {
 		}
 		return strings.Join(list, "|")
 	}
-	const phases, rest = "|专注 25 分钟|短休息 5 分钟*|长休息 15 分钟", "|打开小窗|显示主窗口|退出"
+	const phases, rest = "|专注 25 分钟|短休息 5 分钟*|长休息 15 分钟", "|记一件事|打开小窗|显示主窗口|退出"
 	if got := menu(); got != "暂停|跳过休息|延长 5 分钟|结束计划"+phases+rest {
 		t.Errorf("during a break: %s", got)
 	}

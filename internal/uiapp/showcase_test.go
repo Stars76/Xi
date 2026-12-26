@@ -50,7 +50,7 @@ func seedShotData(a *App, day time.Time) {
 		a.Todo.AddTask(s)
 	}
 	ts := a.Todo.Tasks()
-	a.Todo.SetTaskAlarm(ts[0].ID, "16:30")
+	a.Todo.SetTaskAlarm(a.Todo.TodayKey(), ts[0].ID, "16:30")
 	a.Todo.AddSubtask(ts[2].ID, "核对开源协议与自动发布")
 	a.Todo.AddSubtask(ts[2].ID, "更新 README 截图")
 	a.Todo.ToggleSubtask(ts[2].ID, a.Todo.Tasks()[2].Subtasks[0].ID)

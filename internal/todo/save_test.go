@@ -3,6 +3,7 @@ package todo
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"math/rand/v2"
 	"reflect"
 	"slices"
@@ -24,7 +25,12 @@ func TestEveryChangeIsSaved(t *testing.T) {
 	svc := NewService(st, nil, func() time.Time { return now })
 	svc.Init()
 	r := rand.New(rand.NewPCG(7, 9))
-	day := func() string { return dateutil.ShiftDay(svc.TodayKey(), r.IntN(5)-3) }
+	day := func() string {
+		if r.IntN(6) == 0 {
+			return dateutil.Someday
+		}
+		return dateutil.ShiftDay(svc.TodayKey(), r.IntN(5)-3)
+	}
 	task := func(day string) store.Task {
 		if ts := svc.TasksForDay(day); len(ts) > 0 {
 			return ts[r.IntN(len(ts))]
@@ -45,7 +51,22 @@ func TestEveryChangeIsSaved(t *testing.T) {
 		"SetTaskTitle": func() {
 			svc.SetTaskTitle(task(svc.ViewDay()).ID, []string{"读书", "跑步", "写信"}[r.IntN(3)])
 		},
-		"SetTaskAlarm": func() { svc.SetTaskAlarm(task(svc.ViewDay()).ID, []string{"", "09:30", "21:05"}[r.IntN(3)]) },
+		"SetTaskNote": func() { svc.SetTaskNote(task(svc.ViewDay()).ID, []string{"", "带上电脑"}[r.IntN(2)]) },
+		"AddSteps": func() {
+			d := day()
+			svc.AddSteps(d, task(d).ID, []string{"买票", "收拾行李"})
+		},
+		"AddTaskOn": func() {
+			d := day()
+			if tk := svc.AddTaskOn(d, "订票", ""); r.IntN(3) == 0 {
+				svc.TakeBack(d, tk.ID)
+			}
+		},
+		"NotDone": func() { svc.NotDone(svc.TodayKey(), task(svc.TodayKey()).ID) },
+		"SetTaskAlarm": func() {
+			d := day()
+			svc.SetTaskAlarm(d, task(d).ID, []string{"", "09:30", "21:05"}[r.IntN(3)])
+		},
 		"SetSubTitle": func() {
 			tk := task(svc.ViewDay())
 			svc.SetSubTitle(tk.ID, step(tk), []string{"查资料", "打草稿"}[r.IntN(2)])
@@ -88,9 +109,13 @@ func TestEveryChangeIsSaved(t *testing.T) {
 			}
 		},
 		"SetViewDay": func() { svc.SetViewDay(day()) },
-		"ShiftView":  func() { svc.ShiftView(r.IntN(3) - 1) },
-		"GoToday":    svc.GoToday,
-		"AddDaily":   func() { svc.AddDaily("拉伸", dateutil.Repeat{Weekdays: weekdays()}) },
+		"ShiftView": func() {
+			if svc.ViewDay() != dateutil.Someday { // which has no day after it
+				svc.ShiftView(r.IntN(3) - 1)
+			}
+		},
+		"GoToday":  svc.GoToday,
+		"AddDaily": func() { svc.AddDaily("拉伸", dateutil.Repeat{Weekdays: weekdays()}) },
 		"SetDailyRepeat": func() {
 			if ds := svc.DailyConfig().Tasks; len(ds) > 0 {
 				svc.SetDailyRepeat(ds[r.IntN(len(ds))].ID, dateutil.Repeat{Weekdays: weekdays()}, "")
@@ -108,7 +133,8 @@ func TestEveryChangeIsSaved(t *testing.T) {
 		},
 		"RepeatTask": func() {
 			on := []*dateutil.Repeat{nil, {Weekdays: weekdays()}, {MonthDay: 1 + r.IntN(31)}}[r.IntN(3)]
-			if undo, ok := svc.RepeatTask(task(svc.ViewDay()).ID, on, day()); ok && r.IntN(3) == 0 {
+			d := day()
+			if undo, ok := svc.RepeatTask(d, task(d).ID, on); ok && r.IntN(3) == 0 {
 				undo()
 			}
 		},
@@ -135,6 +161,17 @@ func TestEveryChangeIsSaved(t *testing.T) {
 		}
 		return out
 	}
+	differ := func(a, b map[string]store.DayBucket) string {
+		for k := range a {
+			if !reflect.DeepEqual(a[k], b[k]) {
+				return fmt.Sprintf("on %s\n%#v\n%#v", k, a[k], b[k])
+			}
+		}
+		if len(a) != len(b) {
+			return fmt.Sprintf("%d and %d days", len(a), len(b))
+		}
+		return ""
+	}
 	total := 0
 	for i := range 1500 {
 		name := names[r.IntN(len(names))]
@@ -148,8 +185,8 @@ func TestEveryChangeIsSaved(t *testing.T) {
 			t.Fatalf("step %d, %s changed what others may be reading from the store:\n%s\n%s", i, name, before, after)
 		}
 		want := tasks(svc.Days())
-		if got := tasks(st.Tasks().Days); !reflect.DeepEqual(got, want) {
-			t.Fatalf("step %d, %s: the store has\n%v\nbut the list shows\n%v", i, name, got, want)
+		if d := differ(tasks(st.Tasks().Days), want); d != "" {
+			t.Fatalf("step %d, %s: the store and the list have %s", i, name, d)
 		}
 		if i%100 > 0 {
 			continue
@@ -159,8 +196,8 @@ func TestEveryChangeIsSaved(t *testing.T) {
 		}
 		again := store.NewStore(dir, nil)
 		again.Load()
-		if got := tasks(again.Tasks().Days); !reflect.DeepEqual(got, want) {
-			t.Fatalf("step %d, %s: a restart finds\n%v\nbut the list shows\n%v", i, name, got, want)
+		if d := differ(tasks(again.Tasks().Days), want); d != "" {
+			t.Fatalf("step %d, %s: after a restart, and before, there is %s", i, name, d)
 		}
 		total = len(want)
 	}

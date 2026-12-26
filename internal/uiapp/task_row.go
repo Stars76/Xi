@@ -142,7 +142,7 @@ func (a *App) renderTaskRow(c *ui.Context, idx int, task store.Task, l *taskList
 				cb.Focus()
 			}
 			if cb.Clicked() {
-				a.toggleTask(task, cb.FocusVisible())
+				a.toggleTask(c, task, cb.FocusVisible())
 			}
 
 			if editing {
@@ -164,8 +164,8 @@ func (a *App) renderTaskRow(c *ui.Context, idx int, task store.Task, l *taskList
 				}
 				a.renderTaskButtons(c, task, l, right, key, p)
 			})
-			if n := len(task.Subtasks); n > 0 {
-				key(a.stepsBadge(c, task, p))
+			if foldable(task) {
+				key(a.foldBadge(c, task, p))
 			}
 
 			// Start-focus stays visible on every open task today
@@ -182,9 +182,20 @@ func (a *App) renderTaskRow(c *ui.Context, idx int, task store.Task, l *taskList
 					a.StartTaskFocus(c, task)
 				}
 			}
+			if l.day == dateutil.Someday && !task.Done {
+				if key(outlineBtn(c.Key("today-"+task.ID), "今天做", 12, p).Height(28).Padding(0, 10)).Label("今天做 " + task.Title).Clicked() {
+					a.rescheduleTask(c, task.ID, l.today)
+				}
+			}
 		})
 
-		if !a.collapsed[task.ID] && (len(task.Subtasks) > 0 || a.subAddTaskID == task.ID) {
+		if a.collapsed[task.ID] {
+			return
+		}
+		if task.Note != "" || a.noteTaskID == task.ID {
+			a.renderNote(c, task, p)
+		}
+		if len(task.Subtasks) > 0 || a.subAddTaskID == task.ID {
 			a.renderSteps(c, task, key, p)
 		}
 	})
@@ -209,7 +220,7 @@ func (a *App) renderTaskTitle(c *ui.Context, task store.Task, current bool, p Pa
 	if overflows(c, title, task.Title, 16, 2) {
 		title.Tooltip(task.Title)
 	}
-	if title.Clicked() && len(task.Subtasks) > 0 {
+	if title.Clicked() && foldable(task) {
 		a.foldTask(task.ID)
 	}
 	if title.DoubleClicked() {
@@ -242,6 +253,13 @@ func (a *App) taskMenu(c *ui.Context, m *ui.Menu, task store.Task, l *taskList) 
 	if m.Item("添加步骤").Chosen() {
 		a.toggleStepField(task.ID)
 	}
+	note := "写备注"
+	if task.Note != "" {
+		note = "修改备注"
+	}
+	if m.Item(note).Chosen() {
+		a.startNote(task)
+	}
 	m.Separator()
 	if !task.Done {
 		if l.day == l.today && m.Item("推到明天").Chosen() {
@@ -249,6 +267,9 @@ func (a *App) taskMenu(c *ui.Context, m *ui.Menu, task store.Task, l *taskList) 
 		}
 		if l.day != l.today && m.Item("移到今天").Chosen() {
 			a.rescheduleTask(c, task.ID, l.today)
+		}
+		if l.day != dateutil.Someday && m.Item("放到以后再说").Chosen() {
+			a.rescheduleTask(c, task.ID, dateutil.Someday)
 		}
 	}
 	if l.canPlan(task) && m.Item(l.planName(task)+"…").Chosen() {
@@ -358,29 +379,36 @@ func (a *App) renderTaskButtons(c *ui.Context, task store.Task, l *taskList, rig
 	})
 }
 
-// stepsBadge counts a task's steps, and folds them away.
-func (a *App) stepsBadge(c *ui.Context, task store.Task, p Palette) ui.Element {
+// foldable reports whether a task has something below its line.
+func foldable(task store.Task) bool { return len(task.Subtasks) > 0 || task.Note != "" }
+
+// foldBadge counts a task's steps, or says that it has a note, and folds them away.
+func (a *App) foldBadge(c *ui.Context, task store.Task, p Palette) ui.Element {
 	done := 0
 	for _, s := range task.Subtasks {
 		if s.Done {
 			done++
 		}
 	}
+	what, text := "步骤", fmt.Sprintf("%d/%d", done, len(task.Subtasks))
 	bg, fg := p.AccentSoft, p.BlueDeep
-	if done == len(task.Subtasks) {
+	switch {
+	case len(task.Subtasks) == 0:
+		what, text = "备注", "备注"
+	case done == len(task.Subtasks):
 		bg, fg = p.DoneBadgeBg, p.DoneBadgeInk
 	}
 	folded := a.collapsed[task.ID]
-	icon, tip := IconDown, "收起步骤"
+	icon, tip := IconDown, "收起"+what
 	if folded {
-		icon, tip = IconRight, "展开步骤"
+		icon, tip = IconRight, "展开"+what
 	}
 	b := ui.ButtonBase(c.Key("steps-"+task.ID)).Height(20).Padding(0, 8, 0, 6).Radius(999).Background(bg).
 		Label(tip + " " + task.Title).Tooltip(tip).Expanded(!folded)
 	b.Children(func() {
 		ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, icon).Size(10, 10).TextColor(fg)
-			ui.Textf(c, "%d/%d", done, len(task.Subtasks)).FontSize(11).FontWeight(700).FontFeatures("tnum").TextColor(fg).SingleLine()
+			ui.Text(c, text).FontSize(11).FontWeight(700).FontFeatures("tnum").TextColor(fg).SingleLine()
 		})
 	})
 	if b.Clicked() {
@@ -458,8 +486,11 @@ func (a *App) renderStep(c *ui.Context, task store.Task, sub store.Subtask, key 
 	row.Children(func() {
 		cb := key(a.circleCheck(c.Key("scb-"+sub.ID), "", sub.Done, 20, "步骤 "+sub.Title, p))
 		if cb.Clicked() {
-			a.Todo.ToggleSubtask(task.ID, sub.ID)
+			done, _, _ := a.Todo.ToggleSubtask(task.ID, sub.ID)
 			a.markStatsDirty()
+			if done {
+				a.sayDoneToday(c, task)
+			}
 		}
 		if a.editingSubKey == name {
 			in := ui.TextInput(c.Key("sed-"+sub.ID), &a.editingSubVal).FontSize(14).AutoFocus().Grow(1).Label("修改步骤")
@@ -501,7 +532,7 @@ func (a *App) renderStep(c *ui.Context, task store.Task, sub store.Subtask, key 
 
 // toggleTask checks a task off, or opens it again. For the keyboard, which would be left without its
 // place as the line goes to the finished ones, the next task takes its turn.
-func (a *App) toggleTask(task store.Task, byKey bool) {
+func (a *App) toggleTask(c *ui.Context, task store.Task, byKey bool) {
 	next := a.neighbour(task.ID)
 	done, ok := a.Todo.ToggleTask(task.ID)
 	if !ok {
@@ -511,11 +542,27 @@ func (a *App) toggleTask(task store.Task, byKey bool) {
 		a.checkRippleID = task.ID
 		a.checkRippleAt = time.Now()
 		a.stageSea.PulseTaskWave(a.now())
+		a.sayDoneToday(c, task)
 	}
 	if byKey {
 		a.goToTask(next)
 	}
 	a.markStatsDirty()
+}
+
+// sayDoneToday tells where a task has gone that is done without having had a day.
+func (a *App) sayDoneToday(c *ui.Context, task store.Task) {
+	if a.Todo.ViewDay() != dateutil.Someday {
+		return
+	}
+	today := a.Todo.TodayKey()
+	a.Timer.MoveTask(task.ID, today)
+	a.undoable(c, "已完成「"+shorten(task.Title)+"」，记在今天", func() {
+		if a.Todo.NotDone(today, task.ID) {
+			a.Timer.MoveTask(task.ID, dateutil.Someday)
+		}
+		a.markStatsDirty()
+	})
 }
 
 func (a *App) deleteTask(c *ui.Context, task store.Task) {
@@ -605,7 +652,7 @@ func (a *App) toggleStepField(id string) {
 	}
 }
 
-// settleEdits takes over a title or a new step that is still being typed. It runs when the user turns to
+// settleEdits takes over a title, a step or a note that is still being typed. It runs when the user turns to
 // something else: only Escape and 取消 throw away what was typed.
 func (a *App) settleEdits() {
 	if id := a.editingTaskID; id != "" {
@@ -619,6 +666,10 @@ func (a *App) settleEdits() {
 	if id := a.subAddTaskID; id != "" {
 		a.Todo.AddSubtask(id, a.subAddDraft)
 		a.subAddTaskID, a.subAddDraft = "", ""
+	}
+	if id := a.noteTaskID; id != "" {
+		a.Todo.SetTaskNote(id, a.noteDraft)
+		a.noteTaskID = ""
 	}
 }
 

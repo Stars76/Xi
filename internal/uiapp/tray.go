@@ -235,6 +235,12 @@ func (tc *TrayController) buildMenu(snap timer.Snapshot) *mygo.Menu {
 		phase("长休息", "long", snap.Phases.Long),
 		mygo.Separator(),
 		{
+			Label: "记一件事",
+			Click: func(*mygo.MenuItem, *mygo.Window) {
+				tc.app.openNewTask()
+			},
+		},
+		{
 			Label: "打开小窗",
 			Click: func(*mygo.MenuItem, *mygo.Window) {
 				tc.app.OpenTimerWindow()

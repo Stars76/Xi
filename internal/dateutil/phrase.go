@@ -101,6 +101,7 @@ var sayings = []saying{
 	say(aDay, `明[天日]`, notDay, inDays(1)),
 	say(aDay, `大后天`, notDay, inDays(3)),
 	say(aDay, `后天`, notDay, inDays(2)),
+	say(aDay, `(?:以后(?:再说)?|有空(?:再)?|改天)`, "", func(r *phraseReader, _ []string) bool { return r.day(Someday) }).spaced(),
 	say(aDay, number+`\s?天`+after, "的", func(r *phraseReader, m []string) bool { return r.day(ShiftDay(r.today, numeral(m[1]))) }),
 	say(aDay, number+`\s?(?:周|个?星期|个?礼拜)`+after, "的", func(r *phraseReader, m []string) bool { return r.day(ShiftDay(r.today, 7*numeral(m[1]))) }),
 	say(aDay, `半个月`+after, "的", inDays(15)),

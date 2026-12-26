@@ -288,6 +288,8 @@ func (a *App) leave() {
 		a.editingSubKey = ""
 	case a.subAddTaskID != "":
 		a.subAddTaskID = ""
+	case a.noteTaskID != "":
+		a.noteTaskID = ""
 	}
 }
 

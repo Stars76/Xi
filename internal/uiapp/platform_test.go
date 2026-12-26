@@ -111,7 +111,7 @@ func TestGlobalShortcuts(t *testing.T) {
 	if held["Ctrl+Alt+F"] == nil || a.appPrefsSnapshot().ToggleKeys != "Ctrl+Alt+F" {
 		t.Errorf("after a refusal: %v, %+v", held, a.appPrefsSnapshot())
 	}
-	clickAll(t, tt, "不使用", "Ctrl+Alt+H")
+	clickAll(t, tt, "不使用", "Ctrl+Alt+N", "不使用", "Ctrl+Alt+H")
 	_ = a.Store.Flush()
 
 	// The next start takes them again, and says so if it can't.
@@ -120,7 +120,7 @@ func TestGlobalShortcuts(t *testing.T) {
 	b := newClockApp(t, dir, c)
 	b.desktop = true
 	b.takeGlobalKeys()
-	if held["Ctrl+Alt+H"] == nil || !b.toggleKey.taken || b.showKey.taken {
+	if held["Ctrl+Alt+H"] == nil || held["Ctrl+Alt+N"] == nil || !b.toggleKey.taken || b.showKey.taken {
 		t.Errorf("after a restart: %v, taken %v and %v", held, b.toggleKey.taken, b.showKey.taken)
 	}
 	b.navigate("settings")
@@ -132,9 +132,9 @@ func TestGlobalShortcuts(t *testing.T) {
 	}
 
 	// An edited or broken file can't have the app take Ctrl+C from every program.
-	b.Store.SetJSON(store.KeyApp, store.AppPrefs{ToggleKeys: "Ctrl+C", ShowKeys: "Ctrl+Alt+H"})
+	b.Store.SetJSON(store.KeyApp, store.AppPrefs{ToggleKeys: "Ctrl+C", ShowKeys: "Ctrl+Alt+H", NewKeys: "Ctrl+V"})
 	b.loadAppPrefs()
-	if ap := b.appPrefsSnapshot(); ap.ToggleKeys != "" || ap.ShowKeys != "Ctrl+Alt+H" {
+	if ap := b.appPrefsSnapshot(); ap.ToggleKeys != "" || ap.NewKeys != "" || ap.ShowKeys != "Ctrl+Alt+H" {
 		t.Errorf("read %+v", ap)
 	}
 }
@@ -150,10 +150,14 @@ func flip(t *testing.T, tt *ui.Tester, name string) {
 	tt.Frame()
 }
 
-func TestToggleAndShowKeysDiffer(t *testing.T) {
-	for _, k := range toggleKeyChoices[1:] {
-		if slices.Contains(showKeyChoices, k) {
-			t.Errorf("%s can be chosen for both", k)
+func TestGlobalKeysDiffer(t *testing.T) {
+	seen := map[string]bool{}
+	for _, choices := range [][]string{toggleKeyChoices, showKeyChoices, newKeyChoices} {
+		for _, k := range choices[1:] {
+			if seen[k] {
+				t.Errorf("%s can be chosen for two things", k)
+			}
+			seen[k] = true
 		}
 	}
 }

@@ -42,7 +42,7 @@ func TestRescheduleTask(t *testing.T) {
 	svc.AddTask("交房租")
 	report := *svc.AddTask("写周报")
 	svc.AddTask("开会")
-	svc.SetTaskAlarm(report.ID, "16:30")
+	svc.SetTaskAlarm(today, report.ID, "16:30")
 	svc.AddSubtask(report.ID, "列提纲")
 
 	undo, ok := svc.RescheduleTask(report.ID, tomorrow)
@@ -265,13 +265,13 @@ func TestRepeatTask(t *testing.T) {
 	const today, tomorrow, friday = "2026-09-09", "2026-09-10", "2026-09-11"
 	svc, _, next := newListEnv(t)
 	id := svc.AddTask("倒垃圾").ID
-	svc.SetTaskAlarm(id, "21:00")
+	svc.SetTaskAlarm(today, id, "21:00")
 	repeats := func() []store.DailyTemplate { return svc.DailyConfig().Tasks }
 
-	if _, ok := svc.RepeatTask(id, nil, today); ok {
+	if _, ok := svc.RepeatTask(today, id, nil); ok {
 		t.Error("a task that doesn't come back stopped coming back")
 	}
-	undo, ok := svc.RepeatTask(id, &dateutil.Repeat{Weekdays: []int{5, 3}}, today)
+	undo, ok := svc.RepeatTask(today, id, &dateutil.Repeat{Weekdays: []int{5, 3}})
 	if got := repeats(); !ok || len(got) != 1 || got[0].Title != "倒垃圾" || got[0].Alarm != "21:00" || !slices.Equal(got[0].Weekdays, []int{3, 5}) {
 		t.Fatalf("it comes back as %+v", got)
 	}
@@ -283,10 +283,13 @@ func TestRepeatTask(t *testing.T) {
 	}
 
 	// Beginning with a later day, it doesn't come before.
-	svc.RepeatTask(id, &dateutil.Repeat{}, friday)
 	if _, ok := svc.RescheduleTask(id, friday); !ok {
 		t.Fatal("not moved")
 	}
+	if _, ok := svc.RepeatTask(today, id, &dateutil.Repeat{}); ok {
+		t.Error("a task comes back from a day it is not on")
+	}
+	svc.RepeatTask(friday, id, &dateutil.Repeat{})
 	svc.SyncDaily()
 	wantTitles(t, svc, today)
 	next()
@@ -301,7 +304,7 @@ func TestRepeatTask(t *testing.T) {
 	// Other days, and none.
 	svc.GoToday()
 	id = svc.Tasks()[0].ID
-	undo, _ = svc.RepeatTask(id, &dateutil.Repeat{MonthDay: 31}, svc.TodayKey())
+	undo, _ = svc.RepeatTask(svc.TodayKey(), id, &dateutil.Repeat{MonthDay: 31})
 	if got := repeats(); len(got) != 1 || got[0].MonthDay != 31 || len(svc.Tasks()) != 1 {
 		t.Fatalf("changed to the end of the month: %+v, today %+v", got, svc.Tasks())
 	}
@@ -309,7 +312,7 @@ func TestRepeatTask(t *testing.T) {
 	if got := repeats(); got[0].MonthDay != 0 {
 		t.Fatalf("after the undo: %+v", got)
 	}
-	undo, _ = svc.RepeatTask(id, nil, svc.TodayKey())
+	undo, _ = svc.RepeatTask(svc.TodayKey(), id, nil)
 	if len(repeats()) != 0 || svc.Tasks()[0].DailyID != "" {
 		t.Fatalf("it still comes back: %+v, %+v", repeats(), svc.Tasks()[0])
 	}

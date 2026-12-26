@@ -78,7 +78,7 @@ func wantTasks(t *testing.T, a *App, want string) {
 // What the user aims at stays where it is as the pointer comes near.
 func TestLineKeepsStillUnderThePointer(t *testing.T) {
 	a, tt := listApp(t, 1060, 780, "写周报", "买菜")
-	a.Todo.SetTaskAlarm(a.Todo.Tasks()[0].ID, "16:30")
+	a.Todo.SetTaskAlarm(a.Todo.TodayKey(), a.Todo.Tasks()[0].ID, "16:30")
 	tt.Frame()
 	names := []string{"开始专注 写周报", "闹钟 16:30", "写周报", "买菜"}
 	before := map[string]ui.Rect{}
@@ -106,7 +106,7 @@ func TestLongTitles(t *testing.T) {
 	const long = "把第三季度的市场推广方案重新整理一遍，补上渠道投放数据、预算执行情况与竞品对比，然后发给设计、运营和财务三个部门的负责人确认"
 	for _, w := range []int{minMainWidth, 1060} {
 		a, tt := listApp(t, w, 780, long, "短的")
-		a.Todo.SetTaskAlarm(a.Todo.Tasks()[0].ID, "16:30")
+		a.Todo.SetTaskAlarm(a.Todo.TodayKey(), a.Todo.Tasks()[0].ID, "16:30")
 		a.Todo.AddSubtask(a.Todo.Tasks()[0].ID, long)
 		tt.Frame()
 		hover(t, tt, long)

@@ -112,7 +112,7 @@ func TestRepeatWithAlarm(t *testing.T) {
 	}
 	taskOf := func(day string) string { return svc.TasksForDay(day)[0].ID }
 
-	svc.SetTaskAlarm(taskOf(today), "8:30")
+	svc.SetTaskAlarm(today, taskOf(today), "8:30")
 	svc.ToggleTask(taskOf(today))
 	next()
 	if got := alarms(tomorrow); got != "吃药08:30" {
@@ -132,7 +132,7 @@ func TestRepeatWithAlarm(t *testing.T) {
 		t.Errorf("on a day it doesn't come on: %q", got)
 	}
 	svc.SetDailyRepeat(id, dateutil.Repeat{}, "")
-	svc.SetTaskAlarm(taskOf(tomorrow), "")
+	svc.SetTaskAlarm(tomorrow, taskOf(tomorrow), "")
 	if got := svc.DailyConfig().Tasks[0].Alarm; got != "" {
 		t.Errorf("cleared, it still comes with %q", got)
 	}

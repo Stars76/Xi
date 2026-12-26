@@ -179,6 +179,9 @@ func (a *App) renderRepeatPicker(c *ui.Context, r *repeatPick, canStop bool, p P
 
 // dayName is a day as one says it: "今天", "明天", or its date.
 func dayName(day string, now time.Time) string {
+	if day == dateutil.Someday {
+		return "以后再说"
+	}
 	today := dateutil.TodayKey(now)
 	for i, name := range []string{"昨天", "今天", "明天", "后天"} {
 		if day == dateutil.ShiftDay(today, i-1) {
@@ -186,6 +189,15 @@ func dayName(day string, now time.Time) string {
 		}
 	}
 	return dateutil.DayLabel(day, now.Year())
+}
+
+// fullDayName is dayName with the day of the week, which comes after week, as in " 周".
+func fullDayName(day string, now time.Time, week string) string {
+	name := dayName(day, now)
+	if day == dateutil.Someday {
+		return name
+	}
+	return name + week + weekdayNames[dateutil.Weekday(day)-1]
 }
 
 // moveTask moves a task of the day in view to another day, with what the timer knows of it.
@@ -204,14 +216,15 @@ func (a *App) moveTask(id, day string) (undo func(), ok bool) {
 }
 
 func (a *App) movedTo(day string) string {
-	switch name := dayName(day, a.now()); name {
+	switch dayName(day, a.now()) {
 	case "今天":
 		return "已移到今天"
 	case "明天":
 		return "已推到明天"
-	default:
-		return "已改到 " + name + " " + dateutil.WeekdayLabel(day)
+	case "以后再说":
+		return "已放到“以后再说”"
 	}
+	return "已改到 " + fullDayName(day, a.now(), " 星期")
 }
 
 // rescheduleTask moves a task of the day in view to another day.
@@ -256,13 +269,17 @@ func (a *App) repeatOf(task store.Task) *dateutil.Repeat {
 func (a *App) openPlan(task store.Task) {
 	a.settleEdits()
 	day := a.Todo.ViewDay()
+	if day == dateutil.Someday {
+		day = a.Todo.TodayKey() // to begin with
+	}
 	a.mistake = mistake{}
 	a.plan = planAsk{task: task.ID, byKey: a.keyTaskID == task.ID, alarm: task.Alarm, repeat: pickOf(a.repeatOf(task), day)}
 	a.plan.date, _ = dateutil.ParseKey(day)
 }
 
-// settlePlan does what the popover has been told, and moves the task to day unless that is "". The popover
-// stays open for what can't be done.
+// settlePlan does what the popover has been told, and moves the task to day unless that is "". One without a
+// day gets one along with a time or with the days it comes back on. The popover stays open for what can't
+// be done.
 func (a *App) settlePlan(c *ui.Context, task store.Task, day string) {
 	ask, from, now := a.plan, a.Todo.ViewDay(), a.now()
 	alarm := ""
@@ -275,6 +292,11 @@ func (a *App) settlePlan(c *ui.Context, task store.Task, day string) {
 	}
 	if day == "" {
 		day = from
+		if on := ask.repeat.repeat(a.Todo.TodayKey()); from == dateutil.Someday && on != nil {
+			day = on.Next(a.Todo.TodayKey())
+		} else if from == dateutil.Someday && alarm != "" {
+			day = nextAt(alarm, now)
+		}
 	}
 	if day != from && day < a.Todo.TodayKey() {
 		a.plan.date, _ = dateutil.ParseKey(from)
@@ -293,25 +315,26 @@ func (a *App) settlePlan(c *ui.Context, task store.Task, day string) {
 		}
 	}
 	next := a.neighbour(task.ID)
-	if alarm != task.Alarm {
-		what := "不再提醒"
-		if task.Alarm = alarm; alarm != "" && day == from {
-			what = a.alarmPromise(task)
-		} else if alarm != "" {
-			what = alarm + " 提醒"
-		}
-		did(what)(a.Todo.SetTaskAlarm(task.ID, alarm))
-	}
 	was, on := a.repeatOf(task), ask.repeat.repeat(day)
-	switch {
-	case on != nil && (was == nil || !was.Same(*on)):
-		did(repeatLabel(*on) + "重复")(a.Todo.RepeatTask(task.ID, on, day))
-	case on == nil && was != nil:
-		did("以后不再重复")(a.Todo.RepeatTask(task.ID, nil, day))
-	}
-	if day != from {
+	if day != from { // first, as the rest goes by the new day
 		did(a.movedTo(day))(a.moveTask(task.ID, day))
-		slices.Reverse(said) // the day first
+	}
+	if day != dateutil.Someday { // where there is neither
+		switch {
+		case on != nil && (was == nil || !was.Same(*on)):
+			did(repeatLabel(*on) + "重复")(a.Todo.RepeatTask(day, task.ID, on))
+		case on == nil && was != nil:
+			did("以后不再重复")(a.Todo.RepeatTask(day, task.ID, nil))
+		}
+		if alarm != task.Alarm {
+			what := "不再提醒"
+			if task.Alarm = alarm; alarm != "" && day == from {
+				what = a.alarmPromise(task)
+			} else if alarm != "" {
+				what = alarm + " 提醒"
+			}
+			did(what)(a.Todo.SetTaskAlarm(day, task.ID, alarm))
+		}
 	}
 	if ask.byKey && day != from {
 		a.goToTask(next)
@@ -357,6 +380,7 @@ func (a *App) renderPlan(c *ui.Context, anchor ui.Element, task store.Task, l *t
 						{dateutil.ShiftDay(l.today, 1), "明天"},
 						{dateutil.ShiftDay(l.today, 2), "后天"},
 						{dateutil.ShiftDay(l.today, 8-dateutil.Weekday(l.today)), "下周一"},
+						{dateutil.Someday, "以后再说"},
 					} {
 						if slices.Contains(shown, d.day) {
 							continue

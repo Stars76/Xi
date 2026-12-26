@@ -10,12 +10,13 @@ import (
 )
 
 // Global shortcuts work while another app is in front. Windows gives each to whoever asks first, so none
-// is on until the user picks one, and the two lists have no keys in common.
+// is on until the user picks one, and the lists have no keys in common.
 const noKeys = "不使用"
 
 var (
 	toggleKeyChoices = []string{noKeys, "Ctrl+Alt+F", "Ctrl+Alt+J", "Ctrl+Alt+Space", "Ctrl+Shift+F9"}
 	showKeyChoices   = []string{noKeys, "Ctrl+Alt+X", "Ctrl+Alt+H", "Ctrl+Alt+Home", "Ctrl+Shift+F10"}
+	newKeyChoices    = []string{noKeys, "Ctrl+Alt+N", "Ctrl+Alt+T", "Ctrl+Alt+Insert", "Ctrl+Shift+F11"}
 )
 
 // Tests have no desktop to take keys from.
@@ -74,6 +75,9 @@ func (a *App) loadAppPrefs() (before string) {
 	if !slices.Contains(showKeyChoices, ap.ShowKeys) {
 		ap.ShowKeys = ""
 	}
+	if !slices.Contains(newKeyChoices, ap.NewKeys) {
+		ap.NewKeys = ""
+	}
 	before = ap.Version
 	ap.Version = AppVersion
 	a.mu.Lock()
@@ -96,7 +100,7 @@ func (a *App) takeGlobalKeys() {
 		key  *globalKey
 		keys string
 		fn   func()
-	}{{&a.toggleKey, ap.ToggleKeys, a.toggleFromOutside}, {&a.showKey, ap.ShowKeys, a.toggleMainWindow}} {
+	}{{&a.toggleKey, ap.ToggleKeys, a.toggleFromOutside}, {&a.showKey, ap.ShowKeys, a.toggleMainWindow}, {&a.newKey, ap.NewKeys, a.openNewTask}} {
 		err := k.key.set(k.keys, k.fn)
 		if err != nil {
 			a.Log.Warn("全局快捷键没有注册上", k.keys, err)
@@ -132,6 +136,8 @@ func (a *App) renderGlobalKeys(c *ui.Context, p Palette) {
 	}
 	row("开始 / 暂停专注", ap.ToggleKeys, toggleKeyChoices, &a.toggleKey, a.toggleFromOutside,
 		func(ap *store.AppPrefs, keys string) { ap.ToggleKeys = keys })
+	row("记一件事", ap.NewKeys, newKeyChoices, &a.newKey, a.openNewTask,
+		func(ap *store.AppPrefs, keys string) { ap.NewKeys = keys })
 	row("显示 / 隐藏主窗口", ap.ShowKeys, showKeyChoices, &a.showKey, a.toggleMainWindow,
 		func(ap *store.AppPrefs, keys string) { ap.ShowKeys = keys })
 }

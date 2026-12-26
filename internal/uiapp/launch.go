@@ -70,12 +70,7 @@ func (a *App) Relaunch(l Launch) {
 	}
 }
 
-// openNewTask opens today's tasks, ready to write a new one.
-func (a *App) openNewTask() {
-	a.startNewTask()
-	a.OpenMainWindow()
-}
-
+// startNewTask opens today's tasks, ready to write a new one.
 func (a *App) startNewTask() {
 	a.navigate("")
 	a.focusNewTask = true
@@ -121,7 +116,7 @@ func (a *App) setJumpList() {
 		return []string{arg}
 	}
 	err := mygo.App.JumpList.SetTasks([]mygo.JumpListTask{
-		{Title: "新建任务", Description: "打开今日事，写一条新任务", Args: with(argNewTask)},
+		{Title: "记一件事", Description: "写下一条新任务", Args: with(argNewTask)},
 		{Title: "开始 / 暂停专注", Description: "开始、暂停或继续这一轮", Args: with(argToggle)},
 		{Title: "专注钟小窗", Description: "打开置顶的专注钟小窗", Args: with(argCompact)},
 	})

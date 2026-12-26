@@ -78,12 +78,12 @@ func (a *App) renderSettingsPanel(c *ui.Context, snap timer.Snapshot, p Palette)
 				for _, sc := range [][2]string{
 					{"空格", "开始 / 暂停 / 继续专注，小窗里也一样"},
 					{"Ctrl+N", "回到今日事并新建任务"},
-					{"Ctrl+F", "搜索所有日子的任务和步骤"},
+					{"Ctrl+F", "搜索所有日子的任务、步骤和备注"},
 					{"Ctrl+1 … Ctrl+5", "切换 今日事 / 专注钟 / 日历 / 统计 / 设置"},
 					{"Ctrl+Z", "撤销上一步：删除、改期、补录、恢复默认……"},
 					{"Esc", "关闭当前浮层或取消编辑，再按一次回到今日事"},
 					{"Tab 到任务上", "空格勾选，F2 改标题，Delete 删除，Alt+↑ / Alt+↓ 调整顺序"},
-					{"右键任务", "开始专注、加步骤、改日期、设闹钟、设重复、改标题、删除"},
+					{"右键任务", "开始专注、加步骤、写备注、改日期、设闹钟与重复、删除"},
 				} {
 					ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, sc[0]).Font(FontMono).FontSize(13).FontWeight(600).TextColor(p.BlueDeep).Width(150).SingleLine()

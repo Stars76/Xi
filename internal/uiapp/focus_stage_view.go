@@ -225,6 +225,9 @@ func (a *App) renderStageBoundTaskCard(c *ui.Context, taskDay string, task store
 			}
 		})
 
+		if task.Note != "" {
+			noteText(c, task.Note, 12, 2, p).Margin(0, 0, 0, 32)
+		}
 		if len(task.Subtasks) > 0 {
 			ui.Scroll(c.Key("stage-sub-scroll")).MaxHeight(108).Gap(5).Padding(4, 0, 0, 32).Children(func() {
 				for _, sub := range task.Subtasks {

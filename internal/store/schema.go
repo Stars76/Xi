@@ -22,7 +22,8 @@ const (
 	MaxBundleBytes = 128 * 1024 * 1024
 	HistoryMax     = 300 // records kept in KeyTimerHistory; older ones are archived by month (history.go)
 	MaxTemplateLen = 32 * 1024
-	MaxTitleLen    = 500 // characters of a task's title kept with a round
+	MaxTitleLen    = 500  // characters of a task's title kept with a round
+	MaxNoteLen     = 5000 // characters of a task's note
 )
 
 const (
@@ -94,6 +95,7 @@ type Task struct {
 	CreatedAt  string    `json:"createdAt,omitempty"`
 	Alarm      string    `json:"alarm,omitempty"`
 	RolledFrom string    `json:"rolledFrom,omitempty"`
+	Note       string    `json:"note,omitempty"`
 }
 
 // DayBucket holds one day's tasks and dismissed daily template IDs.
@@ -319,6 +321,7 @@ type SeaSceneConfig struct {
 type AppPrefs struct {
 	ToggleKeys   string `json:"toggleKeys,omitempty"`   // global shortcut that starts and pauses the round
 	ShowKeys     string `json:"showKeys,omitempty"`     // global shortcut that shows and hides the main window
+	NewKeys      string `json:"newKeys,omitempty"`      // global shortcut to write a task down
 	CheckUpdates bool   `json:"checkUpdates,omitempty"` // look for a new version every week
 	CheckedAt    string `json:"checkedAt,omitempty"`    // when it last did, RFC 3339
 	NewVersion   string `json:"newVersion,omitempty"`   // the newest version found, if the app was older
@@ -674,7 +677,7 @@ func ValidateValue(key string, raw json.RawMessage) ValidationResult {
 			errs = append(errs, KeyApp+"：格式非法")
 			break
 		}
-		for _, s := range []*string{&ap.ToggleKeys, &ap.ShowKeys, &ap.CheckedAt, &ap.NewVersion, &ap.Version} {
+		for _, s := range []*string{&ap.ToggleKeys, &ap.ShowKeys, &ap.NewKeys, &ap.CheckedAt, &ap.NewVersion, &ap.Version} {
 			if len(*s) > 64 {
 				*s = ""
 				repaired = append(repaired, KeyApp+"：过长的内容已丢弃")
@@ -820,6 +823,10 @@ func checkTask(raw json.RawMessage, label string, repaired, dropped *[]string) (
 		if json.Unmarshal(caRaw, &ca) == nil {
 			out.CreatedAt = ca
 		}
+	}
+	if nRaw, ok := m["note"]; ok {
+		_ = json.Unmarshal(nRaw, &out.Note)
+		out.Note = firstRunes(strings.TrimSpace(out.Note), MaxNoteLen)
 	}
 	if alRaw, ok := m["alarm"]; ok && strings.TrimSpace(string(alRaw)) != "null" {
 		var al string

@@ -8,7 +8,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/Stars76/Xi/internal/dateutil"
 	"github.com/Stars76/Xi/internal/store"
 	"github.com/egoist/mygo/ui"
 )
@@ -34,10 +33,11 @@ type taskSearch struct {
 type searchHit struct {
 	day  string
 	task store.Task
-	step string // the step that has a word the title has not
+	// detail is the step or the line of the note that has a word the title has not, which kind says.
+	kind, detail string
 }
 
-// findTasks returns the tasks that have every word of query in their title and steps, those of the
+// findTasks returns the tasks that have every word of query in their title, steps and note, those of the
 // latest day first, and how many more than limit there are.
 func findTasks(days map[string]*store.DayBucket, query string, limit int) (hits []searchHit, more int) {
 	words := strings.Fields(strings.ToLower(query))
@@ -50,11 +50,11 @@ func findTasks(days map[string]*store.DayBucket, query string, limit int) (hits 
 			continue
 		}
 		for _, t := range days[day].Tasks {
-			step, ok := matchTask(t, words)
+			kind, detail, ok := matchTask(t, words)
 			switch {
 			case !ok:
 			case len(hits) < limit:
-				hits = append(hits, searchHit{day: day, task: t, step: step})
+				hits = append(hits, searchHit{day, t, kind, detail})
 			default:
 				more++
 			}
@@ -63,21 +63,32 @@ func findTasks(days map[string]*store.DayBucket, query string, limit int) (hits 
 	return hits, more
 }
 
-func matchTask(t store.Task, words []string) (step string, ok bool) {
-	title := strings.ToLower(t.Title)
+func matchTask(t store.Task, words []string) (kind, detail string, ok bool) {
+	has := func(text, w string) bool { return strings.Contains(strings.ToLower(text), w) }
 	for _, w := range words {
-		if strings.Contains(title, w) {
+		if has(t.Title, w) {
 			continue
 		}
-		i := slices.IndexFunc(t.Subtasks, func(s store.Subtask) bool { return strings.Contains(strings.ToLower(s.Title), w) })
-		if i < 0 {
-			return "", false
+		in, found := "步骤", ""
+		if i := slices.IndexFunc(t.Subtasks, func(s store.Subtask) bool { return has(s.Title, w) }); i >= 0 {
+			found = t.Subtasks[i].Title
+		} else {
+			in = "备注"
+			for line := range strings.Lines(t.Note) {
+				if has(line, w) {
+					found = strings.TrimSpace(line)
+					break
+				}
+			}
 		}
-		if step == "" {
-			step = t.Subtasks[i].Title
+		if found == "" {
+			return "", "", false
+		}
+		if detail == "" {
+			kind, detail = in, found
 		}
 	}
-	return step, true
+	return kind, detail, true
 }
 
 // markWords splits text into spans, with the words found in it in col.
@@ -143,7 +154,7 @@ func (a *App) renderSearch(c *ui.Context, p Palette) {
 		ui.Row(c).FillWidth().Height(52).Shrink(0).Padding(0, 16).Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, IconSearch).Size(16, 16).TextColor(p.BlueDeep)
 			in := ui.TextInputBase(c.Key("search-in"), &s.query).Grow(1).MinWidth(0).FontSize(16).
-				Placeholder("搜索所有日子的任务和步骤").Label("搜索任务").Search()
+				Placeholder("搜索所有日子的任务、步骤和备注").Label("搜索任务").Search()
 			if s.query != s.done {
 				s.hits, s.more = findTasks(a.Todo.Days(), s.query, searchLimit)
 				s.done, s.sel = s.query, 0
@@ -220,12 +231,12 @@ func (a *App) renderSearchHit(c *ui.Context, i int, words []string, p Palette) u
 				if hit.task.Done {
 					title.TextColor(p.Ink3).Strikethrough()
 				}
-				if hit.step != "" {
-					ui.RichText(c, append([]ui.Span{{Text: "步骤 · "}}, markWords(hit.step, words, p.BlueDeep)...)...).
+				if hit.detail != "" {
+					ui.RichText(c, append([]ui.Span{{Text: hit.kind + " · "}}, markWords(hit.detail, words, p.BlueDeep)...)...).
 						FontSize(12).TextColor(p.Ink3).SingleLine()
 				}
 			})
-			ui.Text(c, day+" "+dateutil.WeekdayLabel(hit.day)).FontSize(12).TextColor(p.Ink3).SingleLine()
+			ui.Text(c, fullDayName(hit.day, a.now(), " 星期")).FontSize(12).TextColor(p.Ink3).SingleLine()
 		})
 	})
 	return row
