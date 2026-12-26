@@ -338,7 +338,7 @@ func (a *App) renderTaskList(c *ui.Context, l *taskList, p Palette) {
 	if l.day == l.today {
 		when = "今天的任务都完成了"
 	}
-	ui.Scroll(c.Key("todo-list-scroll")).TrackScroll(&a.todoScroll).Grow(1).MinHeight(0).Padding(0, 4, 14, 0).Children(func() {
+	ui.Scroll(c.Key("todo-list-scroll")).TrackScroll(&a.todoScroll).Grow(1).MinHeight(0).Padding(0, 8, 14, 0).Margin(0, -8, 0, 0).Children(func() {
 		if len(l.open) == 0 && (len(l.done) == 0 || a.onlyOpen) {
 			title, detail := "暂无任务", "在上方输入新任务，回车添加"
 			switch {

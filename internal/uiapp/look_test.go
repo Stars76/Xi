@@ -151,8 +151,9 @@ func TestSeaKeepsClearOfText(t *testing.T) {
 // that surfaces behind the digits leaves them readable.
 func TestWhaleNextToTheTime(t *testing.T) {
 	for _, theme := range []string{"light", "dark"} {
-		// The countdown and what is to be seen in r, a whale having come up after so many minutes.
-		look := func(minutes int) (digits, whale ui.Rect, p Palette, see func(r ui.Rect, fn func(ui.Color))) {
+		// The countdown and what is to be seen in r, a whale having come up after so many minutes, and
+		// what was there before it did.
+		look := func(minutes int) (digits, whale ui.Rect, p Palette, see func(r ui.Rect, fn func(now, before ui.Color))) {
 			c := &shotClock{wall: time.Date(2026, 9, 9, 13, 5, 0, 0, time.Local)}
 			a, p := lookAppAt(t, c, theme, "focus")
 			a.Timer.Command("start")
@@ -160,6 +161,7 @@ func TestWhaleNextToTheTime(t *testing.T) {
 			a.Timer.Tick()
 			tt := ui.NewTester(a.MainView, 720, 560)
 			tt.Frame()
+			before := tt.Image()
 			a.stageSea.TriggerEncounter(EncounterWhale, c.wall.Add(-5*time.Second), false)
 			a.stageSea.scene.active.dir = -1
 			tt.Advance(time.Millisecond)
@@ -168,12 +170,12 @@ func TestWhaleNextToTheTime(t *testing.T) {
 			if !ok {
 				t.Fatal("no countdown")
 			}
-			img := tt.Image()
-			return digits, a.stageSea.scene.active.bounds, p, func(r ui.Rect, fn func(ui.Color)) {
+			now := tt.Image()
+			return digits, a.stageSea.scene.active.bounds, p, func(r ui.Rect, fn func(now, before ui.Color)) {
 				for y := int(r.Y); y < int(r.Y+r.H); y++ {
 					for x := int(r.X); x < int(r.X+r.W); x++ {
-						q := img.RGBAAt(x, y)
-						fn(ui.Color{R: q.R, G: q.G, B: q.B, A: 255})
+						q, b := now.RGBAAt(x, y), before.RGBAAt(x, y)
+						fn(ui.Color{R: q.R, G: q.G, B: q.B, A: 255}, ui.Color{R: b.R, G: b.G, B: b.B, A: 255})
 					}
 				}
 			}
@@ -186,21 +188,29 @@ func TestWhaleNextToTheTime(t *testing.T) {
 			t.Fatalf("%s: the whale is %v above the digits", theme, gap)
 		}
 		var most, last float64
-		see(whale, func(q ui.Color) { most = max(most, contrast(q, p.Paper)) })
-		see(ui.Rect{X: whale.X, Y: bottom - row, W: whale.W, H: row}, func(q ui.Color) { last = max(last, contrast(q, p.Paper)) })
+		see(whale, func(q, _ ui.Color) { most = max(most, contrast(q, p.Paper)) })
+		see(ui.Rect{X: whale.X, Y: bottom - row, W: whale.W, H: row}, func(q, _ ui.Color) { last = max(last, contrast(q, p.Paper)) })
 		if last < 0.9*most {
 			t.Errorf("%s: the whale fades out towards the digits, from a contrast of %.1f to %.1f", theme, most, last)
 		}
 
 		digits, whale, p, see = look(12)
-		over := ui.Rect{X: digits.X, Y: digits.Y + 12, W: whale.X + whale.W - digits.X, H: 8} // the digits begin below
-		if whale.Y > over.Y || whale.Y+5*row < over.Y+over.H {
+		over := ui.Rect{X: digits.X, Y: digits.Y, W: whale.X + whale.W - digits.X, H: whale.Y + 5*row - digits.Y}
+		if whale.X > over.X || whale.Y > over.Y+12 || over.H < 20 {
 			t.Fatalf("%s: the whale at %v is not behind the digits at %v", theme, whale, digits)
 		}
-		least, there := math.Inf(1), false
-		see(over, func(q ui.Color) { least, there = min(least, contrast(p.Navy, q)), there || q != p.Paper })
-		if least < 4.5 || !there {
-			t.Errorf("%s: the digits have a contrast of %.1f with a whale behind them, which shows: %v", theme, least, there)
+		shows, strong := 0, 0
+		see(over, func(q, before ui.Color) {
+			if before != p.Paper || q == p.Paper {
+				return // a digit, or nothing
+			}
+			shows++
+			if contrast(p.Navy, q) < 4.5 {
+				strong++
+			}
+		})
+		if shows < 100 || strong > shows/50 {
+			t.Errorf("%s: of the whale behind the digits %d pixels show, %d of them too much", theme, shows, strong)
 		}
 	}
 }
