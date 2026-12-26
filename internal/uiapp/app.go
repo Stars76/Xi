@@ -110,6 +110,7 @@ type App struct {
 	tplPreviewOf  string // what tplPreview was made of
 	tplShowPrev   bool
 	settingsScrl  ui.ScrollState
+	licensesOpen  bool
 
 	// The data itself: see safety.go.
 	notices      []notice

@@ -150,7 +150,7 @@ Xi/
 ├── resources/icon.png          # 应用图标
 ├── docs/screenshots/           # README 实景展示图
 └── internal/
-    ├── assets/                 # 嵌入图标与托盘模板资源
+    ├── assets/                 # 嵌入的图标、托盘模板与开源许可
     ├── dateutil/               # 本地日期规范化、顺延差值与 HH:MM 闹钟解析
     ├── store/                  # Schema v2 本地存储引擎（原子写入、滚动备份、导入导出）
     ├── timer/                  # 专注钟状态机、多轮计划与任务闹钟调度
@@ -167,4 +167,4 @@ Xi/
 
 ## 开源协议
 
-本项目基于 [MIT License](LICENSE) 开源。
+本项目基于 [MIT License](LICENSE) 开源。程序里用到的其他开源软件及其许可证列在 [licenses.txt](internal/assets/licenses.txt)，应用里可在“设置 → 关于汐”查看；增减依赖后，用 `XI_LICENSES=1` 跑一次 `go test -run TestLicenses .` 重新生成。

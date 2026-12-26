@@ -184,9 +184,9 @@ func BuildNote(st *store.Store, req BuildRequest, now ...time.Time) BuildResult 
 		fileName = fmt.Sprintf("任务-%s-%s.md", slug, dayKey)
 
 	case "weekly":
-		if day, ok := dateutil.ParseKey(req.Day); ok {
+		if _, ok := dateutil.ParseKey(req.Day); ok {
 			sunday := dateutil.ShiftDay(req.Day, 7-dateutil.Weekday(req.Day))
-			if day, _ = dateutil.ParseKey(sunday); sunday < dateutil.TodayKey(curNow) {
+			if day, _ := dateutil.ParseKey(sunday); sunday < dateutil.TodayKey(curNow) {
 				curNow = time.Date(day.Year(), day.Month(), day.Day(), 23, 59, 59, 0, time.Local)
 			}
 		}

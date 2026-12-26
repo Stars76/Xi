@@ -23,11 +23,6 @@ var (
 		Enter:        &ui.Motion{Y: -8, Opacity: 0, Scale: 0.98},
 		Exit:         &ui.Motion{Y: -6, Opacity: 0, Scale: 0.98},
 	}
-	timerDoneCardMotion = ui.ElementTransition{
-		Animation: &ui.Snappy,
-		Enter:     &ui.Motion{Scale: 0.92, Opacity: 0},
-		Exit:      &ui.Motion{Scale: 0.95, Opacity: 0},
-	}
 	// The window is painted at the display's rate while digits roll, so they are quick about it.
 	countdownRoll = ui.ContentTransition{
 		Numeric:   true,

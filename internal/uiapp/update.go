@@ -3,8 +3,11 @@ package uiapp
 import (
 	"context"
 	"errors"
+	"strings"
+	"sync"
 	"time"
 
+	"github.com/Stars76/Xi/internal/assets"
 	"github.com/Stars76/Xi/internal/dateutil"
 	"github.com/Stars76/Xi/internal/release"
 	"github.com/Stars76/Xi/internal/store"
@@ -126,6 +129,43 @@ func (a *App) renderAbout(c *ui.Context, p Palette) {
 			if ui.Switch(c.Key("weekly-check"), &weekly).Label("每周自动检查更新").Changed() {
 				a.updateAppPrefs(func(ap *store.AppPrefs) { ap.CheckUpdates = weekly })
 				a.checkForUpdateIfDue()
+			}
+		})
+		ui.Row(c).FillWidth().Gap(14).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).Gap(3).Children(func() {
+				ui.Text(c, "开源许可").FontSize(14).TextColor(p.Ink2)
+				ui.Text(c, "汐以 MIT 许可证开源，也用到了其他开源软件。").FontSize(12).TextColor(p.Ink3)
+			})
+			if outlineBtn(c, "查看", 13, p).Label("查看开源许可").Clicked() {
+				a.licensesOpen = true
+			}
+		})
+	})
+	a.renderLicenses(c, p)
+}
+
+// licenses are the parts of assets.Licenses: whose, and the text.
+var licenses = sync.OnceValue(func() [][2]string {
+	var parts [][2]string
+	for _, part := range strings.Split("\n"+strings.ReplaceAll(assets.Licenses, "\r", ""), "\n=== ")[1:] {
+		names, text, _ := strings.Cut(part, "\n")
+		parts = append(parts, [2]string{names, strings.TrimSpace(text)})
+	}
+	return parts
+})
+
+func (a *App) renderLicenses(c *ui.Context, p Palette) {
+	dialog(c, "开源许可", &a.licensesOpen, false, p, func(panel ui.Element) {
+		panel.Width(620)
+		dialogTitle(c, "开源许可", p, func() { a.licensesOpen = false })
+		// The keyboard is on the text, to scroll it.
+		ui.Scroll(c.Key("licenses")).Label("许可证原文").TabStop(true).AutoFocus().
+			Shrink(1).MinHeight(0).Gap(20).Padding(2, 10, 4, 0).Children(func() {
+			for _, l := range licenses() {
+				ui.Column(c.Key(l[0])).FillWidth().Gap(6).Children(func() {
+					ui.Text(c, l[0]).FontSize(13).FontWeight(700).TextColor(p.Navy)
+					ui.Text(c, l[1]).FontSize(12).TextColor(p.Ink2).Selectable()
+				})
 			}
 		})
 	})

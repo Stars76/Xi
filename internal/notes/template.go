@@ -64,12 +64,7 @@ type RenderData struct {
 	Lists map[string][]map[string]string
 }
 
-var (
-	eachBlockRe  = regexp.MustCompile(`\{\{#(\w+)\}\}([\s\S]*?)\{\{/\w+\}\}`)
-	emptyBlockRe = regexp.MustCompile(`\{\{\^(\w+)\}\}([\s\S]*?)\{\{/\w+\}\}`)
-	blockTagRe   = regexp.MustCompile(`\{\{([#^])(\w+)\}\}([\s\S]*?)\{\{/(\w+)\}\}`)
-	varRe        = regexp.MustCompile(`\{\{(\w+)\}\}`)
-)
+var varRe = regexp.MustCompile(`\{\{(\w+)\}\}`)
 
 func renderVars(tpl string, vars map[string]string) string {
 	return varRe.ReplaceAllStringFunc(tpl, func(m string) string {

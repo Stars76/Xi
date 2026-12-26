@@ -3,6 +3,7 @@ package uiapp
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Stars76/Xi/internal/notes"
 	"github.com/egoist/mygo/ui"
@@ -135,4 +136,42 @@ func TestTemplatesAreNotLost(t *testing.T) {
 		t.Fatal("nothing has been saved as the template")
 	}
 	wantTexts(t, tt, "模板是空的，想要原来的请点“恢复默认”")
+}
+
+func TestLicensesCanBeRead(t *testing.T) {
+	a, tt := listApp(t, 1060, 2400, "写周报") // the button is at the end of the page
+	a.navigate("settings")
+	tt.Frame()
+	tt.Frame()
+	at := func(s string) float32 {
+		t.Helper()
+		r, ok := tt.Find(s)
+		if !ok {
+			t.Fatalf("%q isn't there", s)
+		}
+		return r.Y
+	}
+	tt.Click("查看")
+	tt.Frame()
+	for _, s := range []string{"MIT License", "Copyright 2009 The Go Authors.", "Apache License", "The go-text authors"} {
+		if !tt.HasText(s) {
+			t.Errorf("the licenses lack %q", s)
+		}
+	}
+	was := at("github.com/egoist/mygo")
+	tt.Key(0, ui.KeyPageDown)
+	for i := 0; i < 30; i++ {
+		tt.Advance(20 * time.Millisecond)
+		tt.Frame()
+	}
+	if now := at("github.com/egoist/mygo"); now >= was {
+		t.Errorf("Page Down doesn't scroll: %v, %v", was, now)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	if a.licensesOpen || tt.HasText("MIT License") || !tt.HasText("设置与备份") {
+		t.Errorf("Escape leaves them open (%v), or the page", a.licensesOpen)
+	}
 }

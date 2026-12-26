@@ -16,7 +16,9 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          # The newest patch release, for the security fixes in the standard library.
+          go-version: "1.27"
+          check-latest: true
           cache: true
 
       - name: Vet
@@ -38,7 +40,9 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          # The newest patch release, for the security fixes in the standard library.
+          go-version: "1.27"
+          check-latest: true
           cache: true
 
       - name: Install native libraries loaded by the UI and audio runtime
