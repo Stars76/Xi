@@ -123,10 +123,10 @@ func (a *App) renderTodoWorkspace(c *ui.Context, snap timer.Snapshot, p Palette)
 }
 
 // heroStatus says what the clock is at, for the card on top of today's list.
-func heroStatus(snap timer.Snapshot) string {
+func (a *App) heroStatus(snap timer.Snapshot) string {
 	t := snap.Timer
 	if t.Phase != "focus" || t.Task == nil || t.Task.Title == "" {
-		return fmt.Sprintf("%s · 今日专注 %d 分钟", clockState(t), snap.Stats.Minutes)
+		return fmt.Sprintf("%s · 今日专注 %s", clockState(t), a.ofGoal(snap.Stats.Minutes))
 	}
 	if t.Idle {
 		return "下一轮 · " + t.Task.Title
@@ -146,7 +146,7 @@ func (a *App) renderTodayHero(c *ui.Context, snap timer.Snapshot, p Palette) {
 					pageTitle(c, "今日", "事", p)
 					a.renderDaySwitch(c, dateutil.DayLabel(a.Todo.TodayKey(), a.now().Year())+" · 今天", p)
 				})
-				ui.Text(c, heroStatus(snap)).FontSize(13).TextColor(p.Ink3).SingleLine()
+				ui.Text(c, a.heroStatus(snap)).FontSize(13).TextColor(p.Ink3).SingleLine()
 			})
 
 			ui.Row(c).Gap(10).Shrink(0).AlignItems(ui.Center).Children(func() {

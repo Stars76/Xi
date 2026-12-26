@@ -361,8 +361,8 @@ func TestBackupList(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	tt := ui.NewTester(a.MainView, 1060, 3000)
-	clickAll(t, tt, "设置与备份")
+	tt := ui.NewTester(a.MainView, 1060, 1400)
+	clickAll(t, tt, "设置与备份", "数据与关于")
 	if !tt.HasText("今天 10:00") || !tt.HasText("9月6日 10:00") || tt.HasText("9月5日 10:00") {
 		t.Fatalf("the newest four: %v", tt.Texts())
 	}

@@ -112,14 +112,13 @@ func (a *App) takeGlobalKeys() {
 // renderGlobalKeys are the rows of the settings page that choose the global shortcuts.
 func (a *App) renderGlobalKeys(c *ui.Context, p Palette) {
 	ap := a.appPrefsSnapshot()
-	row := func(label, chosen string, choices []string, key *globalKey, fn func(), save func(*store.AppPrefs, string)) {
-		ui.Row(c.Key("global-" + label)).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, label).FontSize(14).TextColor(p.Ink2).Grow(1)
+	row := func(label, hint, chosen string, choices []string, key *globalKey, fn func(), save func(*store.AppPrefs, string)) {
+		settingRow(c, label, hint, p, func() {
 			if key.taken {
-				ui.Text(c, "被别的程序占用").FontSize(12).TextColor(p.WarnInk)
+				ui.Text(c, "被别的程序占用").FontSize(12).TextColor(p.WarnInk).SingleLine().Shrink(0)
 			}
 			keys := cmp.Or(chosen, noKeys)
-			if !ui.Select(c, &keys, choices).Label(label).Width(160).Changed() || keys == cmp.Or(chosen, noKeys) {
+			if !ui.Select(c, &keys, choices).Label(label).Width(160).Shrink(0).Changed() || keys == cmp.Or(chosen, noKeys) {
 				return
 			}
 			if keys == noKeys {
@@ -134,11 +133,11 @@ func (a *App) renderGlobalKeys(c *ui.Context, p Palette) {
 			a.updateAppPrefs(func(ap *store.AppPrefs) { save(ap, keys) })
 		})
 	}
-	row("开始 / 暂停专注", ap.ToggleKeys, toggleKeyChoices, &a.toggleKey, a.toggleFromOutside,
+	row("开始 / 暂停专注", "窗口不在眼前时，用一条通知告诉你结果。", ap.ToggleKeys, toggleKeyChoices, &a.toggleKey, a.toggleFromOutside,
 		func(ap *store.AppPrefs, keys string) { ap.ToggleKeys = keys })
-	row("记一件事", ap.NewKeys, newKeyChoices, &a.newKey, a.openNewTask,
+	row("记一件事", "弹出一个小窗，写一句话、回车就记好了。", ap.NewKeys, newKeyChoices, &a.newKey, a.openNewTask,
 		func(ap *store.AppPrefs, keys string) { ap.NewKeys = keys })
-	row("显示 / 隐藏主窗口", ap.ShowKeys, showKeyChoices, &a.showKey, a.toggleMainWindow,
+	row("显示 / 隐藏主窗口", "", ap.ShowKeys, showKeyChoices, &a.showKey, a.toggleMainWindow,
 		func(ap *store.AppPrefs, keys string) { ap.ShowKeys = keys })
 }
 

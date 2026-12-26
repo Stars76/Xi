@@ -354,3 +354,17 @@ func TestRoundOfATaskWithALongTitle(t *testing.T) {
 		t.Errorf("ok %v, errors %q, task %+v", vr.OK, vr.Errors, st.Task)
 	}
 }
+
+func TestGoalThatCanNotBe(t *testing.T) {
+	s := openTestStore(t, t.TempDir())
+	for raw, want := range map[string]int{`120`: 120, `-5`: 0, `100000`: 0} {
+		if r := s.ImportAll([]byte(`{"data":{"sisy-app":{"goalMin":`+raw+`}}}`), "replace"); !r.OK {
+			t.Fatalf("%s: %s", raw, r.Error)
+		}
+		var ap AppPrefs
+		s.GetJSON(KeyApp, &ap)
+		if ap.GoalMin != want {
+			t.Errorf("a goal of %s minutes is read as %d", raw, ap.GoalMin)
+		}
+	}
+}

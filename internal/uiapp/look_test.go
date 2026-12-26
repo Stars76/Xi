@@ -342,11 +342,13 @@ func TestOneButtonStandsOut(t *testing.T) {
 	if !filled(tt, "开始专注", p) || filled(tt, "添加", p) {
 		t.Error("on Today, starting a round stands out and nothing else")
 	}
-	a.navigate("settings")
-	tt = ui.NewTester(a.MainView, 1060, 2200)
-	tt.Frame()
-	if !filled(tt, "导出备份", p) || filled(tt, "添加", p) || filled(tt, "保存模板", p) {
-		t.Error("in the settings, the backup stands out and nothing else")
+	for page, control := range map[int]string{setDailies: "添加", setTemplates: "保存模板", setData: "导出备份"} {
+		openSettings(a, page)
+		tt = ui.NewTester(a.MainView, 1060, 1100)
+		tt.Frame()
+		if filled(tt, control, p) != (page == setData) {
+			t.Errorf("in the settings, the backup stands out and nothing else, but not %q", control)
+		}
 	}
 }
 

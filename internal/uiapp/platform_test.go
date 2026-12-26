@@ -94,8 +94,8 @@ func TestGlobalShortcuts(t *testing.T) {
 	if len(held) != 0 {
 		t.Fatalf("keys taken before anyone chose some: %v", held)
 	}
-	a.navigate("settings")
-	tt := ui.NewTester(a.MainView, 1060, 2400)
+	openSettings(a, setKeys)
+	tt := ui.NewTester(a.MainView, 1060, 1100)
 	clickAll(t, tt, "不使用", "Ctrl+Alt+F")
 	if held["Ctrl+Alt+F"] == nil {
 		t.Fatalf("holds %v after choosing Ctrl+Alt+F", held)
@@ -123,8 +123,8 @@ func TestGlobalShortcuts(t *testing.T) {
 	if held["Ctrl+Alt+H"] == nil || held["Ctrl+Alt+N"] == nil || !b.toggleKey.taken || b.showKey.taken {
 		t.Errorf("after a restart: %v, taken %v and %v", held, b.toggleKey.taken, b.showKey.taken)
 	}
-	b.navigate("settings")
-	tt = ui.NewTester(b.MainView, 1060, 2400)
+	openSettings(b, setKeys)
+	tt = ui.NewTester(b.MainView, 1060, 1100)
 	wantTexts(t, tt, "被别的程序占用")
 	clickAll(t, tt, "Ctrl+Alt+F", "不使用")
 	if b.appPrefsSnapshot().ToggleKeys != "" || tt.HasText("被别的程序占用") {
@@ -198,12 +198,15 @@ func TestCheckForUpdate(t *testing.T) {
 		t.Fatal("asked GitHub though nobody turned it on")
 	}
 
-	a.navigate("settings")
-	tt := ui.NewTester(a.MainView, 1060, 2400)
+	openSettings(a, setData)
+	tt := ui.NewTester(a.MainView, 1060, 1100)
 	clickAll(t, tt, "检查更新")
 	wait()
 	tt.Frame()
-	wantTexts(t, tt, "版本 "+AppVersion+"，有新版本 9.0.0", "去下载", "新版")
+	wantTexts(t, tt, "版本 "+AppVersion, "有新版本 9.0.0", "去下载", "新版")
+	a.settingsTab = setGeneral
+	clickAll(t, tt, "今日事", "设置与备份") // where the badge is
+	wantTexts(t, tt, "有新版本 9.0.0")
 
 	latest = "v" + AppVersion
 	a.checkForUpdate(true)
@@ -211,7 +214,7 @@ func TestCheckForUpdate(t *testing.T) {
 	wait()
 	time.Sleep(50 * time.Millisecond)
 	tt.Frame()
-	wantTexts(t, tt, "版本 "+AppVersion+"，9月9日检查时是最新版", "检查更新", "已经是最新版")
+	wantTexts(t, tt, "9月9日检查时是最新版", "检查更新", "已经是最新版")
 	if slices.Contains(tt.Texts(), "新版") {
 		t.Error("the sidebar still promises a new version")
 	}

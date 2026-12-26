@@ -122,8 +122,8 @@ type bar struct {
 	rail        ui.Color // behind it, for its place to show without it as well
 }
 
-// drawBars draws them side by side, on a grid.
-func drawBars(pt *ui.Painter, r ui.Rect, bars []bar, p Palette) {
+// drawBars draws them side by side, on a grid, with a broken line at the height of the goal unless that is 0.
+func drawBars(pt *ui.Painter, r ui.Rect, bars []bar, goal float32, p Palette) {
 	const topPad, botPad = float32(22), float32(26)
 	chartH := r.H - topPad - botPad
 	base := r.Y + topPad + chartH
@@ -134,25 +134,33 @@ func drawBars(pt *ui.Painter, r ui.Rect, bars []bar, p Palette) {
 	slot := r.W / float32(len(bars))
 	w := min(34, slot*0.58)
 	round := min(6, w/2)
+	words := func(s string, x, y, size float32, weight int, ink ui.Color) {
+		sw, _ := pt.MeasureText(80, ui.Span{Text: s, Size: size, Weight: weight})
+		pt.Text(max(r.X, min(x+(w-sw)/2, r.X+r.W-sw)), y, s, size, ink)
+	}
 	for i, b := range bars {
 		x := r.X + slot*float32(i) + (slot-w)/2
-		words := func(s string, y, size float32, weight int, ink ui.Color) {
-			sw, _ := pt.MeasureText(80, ui.Span{Text: s, Size: size, Weight: weight})
-			pt.Text(max(r.X, min(x+(w-sw)/2, r.X+r.W-sw)), y, s, size, ink)
-		}
 		if b.rail != (ui.Color{}) {
 			pt.Fill(ui.Rect{X: x, Y: r.Y + topPad, W: w, H: chartH}, b.rail, round)
 		}
+	}
+	if goal > 0 {
+		for x := r.X; x < r.X+r.W; x += 7 {
+			pt.Line(x, base-chartH*goal, min(x+4, r.X+r.W), base-chartH*goal, 1, p.BlueDeep.Alpha(0.6))
+		}
+	}
+	for i, b := range bars {
+		x := r.X + slot*float32(i) + (slot-w)/2
 		h := float32(0)
 		if b.height > 0.005 {
 			h = max(6, chartH*b.height)
 			pt.FillGradient(ui.Rect{X: x, Y: base - h, W: w, H: h}, ui.LinearGradient{From: p.Blue2, To: p.Blue, Angle: 180}, round)
 		}
 		if b.value != "" {
-			words(b.value, base-h-16, 10.5, 600, p.BlueDeep)
+			words(b.value, x, base-h-16, 10.5, 600, p.BlueDeep)
 		}
 		if b.name != "" {
-			words(b.name, base+8, 11, 0, b.ink)
+			words(b.name, x, base+8, 11, 0, b.ink)
 		}
 	}
 }
@@ -171,7 +179,8 @@ func rangeCard(c *ui.Context, key, title, words string, p Palette, fn func()) {
 
 // renderDayBars shows the focus of each day. A click on one leads to its timeline.
 func (a *App) renderDayBars(c *ui.Context, sum rangeSummary, p Palette) {
-	days, passed, most := len(sum.ByDay), sum.passed(), slices.Max(sum.ByDay)
+	days, passed, most, goal := len(sum.ByDay), sum.passed(), slices.Max(sum.ByDay), a.goal()
+	top, reached := max(1, most, goal), 0
 	month := days > 7
 	name := func(i int) string {
 		return dateutil.DayLabel(sum.day(i), a.now().Year()) + " " + dateutil.WeekdayLabel(sum.day(i))
@@ -181,10 +190,16 @@ func (a *App) renderDayBars(c *ui.Context, sum rangeSummary, p Palette) {
 		if n > 0 {
 			all = append(all, fmt.Sprintf("%s %d 分钟", name(i), n))
 		}
+		if n >= goal {
+			reached++
+		}
 	}
 	average := "还没有专注记录"
 	if sum.Minutes > 0 {
 		average = fmt.Sprintf("日均 %d 分钟", (sum.Minutes+passed/2)/passed)
+		if goal > 0 {
+			average += fmt.Sprintf(" · %d 天达到目标", reached)
+		}
 	}
 	rangeCard(c, "range-days", "每日专注", average, p, func() {
 		box := ui.Box(c.Key("range-days-chart")).FillWidth().Height(150).Radius(8).Focusable().
@@ -220,7 +235,7 @@ func (a *App) renderDayBars(c *ui.Context, sum rangeSummary, p Palette) {
 
 		heights := make([]float32, days)
 		for i, n := range sum.ByDay {
-			heights[i] = box.AnimateTo(fmt.Sprint("day-", i), float32(n)/float32(max(1, most)), ui.Snappy)
+			heights[i] = box.AnimateTo(fmt.Sprint("day-", i), float32(n)/float32(top), ui.Snappy)
 		}
 		box.Draw(func(pt *ui.Painter, r ui.Rect) {
 			var bars []bar
@@ -246,7 +261,7 @@ func (a *App) renderDayBars(c *ui.Context, sum rangeSummary, p Palette) {
 				}
 				bars = append(bars, b)
 			}
-			drawBars(pt, r, bars, p)
+			drawBars(pt, r, bars, float32(goal)/float32(top), p)
 		})
 
 		words, ink := a.comparedWords(sum), p.Ink3

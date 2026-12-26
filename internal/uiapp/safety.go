@@ -363,8 +363,7 @@ func (a *App) renderBackups(c *ui.Context, p Palette) {
 	if !a.allBackups && len(list) > few+1 {
 		shown = list[:few]
 	}
-	ui.Column(c).FillWidth().Margin(8, 0, 0, 0).Children(func() {
-		ui.Text(c, "自动备份").FontSize(14).FontWeight(600).TextColor(p.Ink)
+	ui.Column(c).FillWidth().Padding(12, 0).Children(func() {
 		ui.Text(c, "每天第一次打开时留一份，恢复备份和清空之前也会，各保留最近 10 份。").FontSize(12).TextColor(p.Ink3).Margin(3, 0, 4, 0)
 		if len(list) == 0 {
 			ui.Text(c, "还没有备份，明天打开时会有第一份。").FontSize(13).TextColor(p.Ink3).Margin(4, 0, 0, 0)

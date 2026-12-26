@@ -466,10 +466,19 @@ func planLength(d timer.PlanPreset) string {
 	return fmt.Sprintf("%d 小时 %d 分钟", h, m)
 }
 
-// numberRow is a labelled number from lo to hi that the user types, or changes in steps. It reports a change.
-// What is typed counts as soon as it is such a number, and else gives way to the one before.
+// numberRow is a labelled numberField.
 func numberRow(c *ui.Context, label, unit string, v *int, lo, hi, step int, fs float32, p Palette) (changed bool) {
-	row := ui.Row(c.Key("num-" + label)).FillWidth().Gap(6).AlignItems(ui.Center)
+	ui.Row(c.Key("num-" + label)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, label).FontSize(fs).TextColor(p.Ink2).Grow(1).SingleLine()
+		changed = numberField(c, label, unit, v, lo, hi, step, fs, p)
+	})
+	return changed
+}
+
+// numberField is a number from lo to hi that the user types, or changes in steps. It reports a change.
+// What is typed counts as soon as it is such a number, and else gives way to the one before.
+func numberField(c *ui.Context, label, unit string, v *int, lo, hi, step int, fs float32, p Palette) (changed bool) {
+	row := ui.Row(c.Key("field-" + label)).Shrink(0).Gap(6).AlignItems(ui.Center)
 	text := ui.Local(row, "text", func() string { return strconv.Itoa(*v) })
 	set := func(n int) {
 		if n = max(lo, min(n, hi)); n != *v {
@@ -479,7 +488,6 @@ func numberRow(c *ui.Context, label, unit string, v *int, lo, hi, step int, fs f
 	}
 	more, less := func() { set((*v/step + 1) * step) }, func() { set((*v - 1) / step * step) }
 	row.Children(func() {
-		ui.Text(c, label).FontSize(fs).TextColor(p.Ink2).Grow(1).SingleLine()
 		ui.Row(c).Gap(4).Shrink(0).AlignItems(ui.Center).Children(func() {
 			in := ui.TextInput(c, text).Width(80).Label(label+"（"+unit+"）").Range(float64(lo), float64(hi), float64(*v))
 			switch n, err := strconv.Atoi(strings.TrimSpace(*text)); {
@@ -536,88 +544,35 @@ func (a *App) renderPlanForm(c *ui.Context, d *timer.PlanPreset, p Palette) {
 	})
 }
 
-// renderTimerSettings is the dialog with the settings of the clock, which the Settings page has too.
+// renderTimerSettings is the dialog with the settings of the clock. The others are on the Settings page.
 func (a *App) renderTimerSettings(c *ui.Context, snap timer.Snapshot, p Palette, pip bool) {
 	if a.clockDialogPip != pip {
 		return
 	}
+	const fs = 13
+	row := func(title, _ string, control func()) {
+		ui.Row(c.Key("row-" + title)).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, title).FontSize(fs).TextColor(p.Ink2).Grow(1).SingleLine()
+			control()
+		})
+	}
 	dialog(c, "专注钟设置", &a.timerShowSet, pip, p, func(ui.Element) {
 		dialogTitle(c, "专注钟设置", p, func() { a.timerShowSet = false })
 		ui.Scroll(c.Key("tset-scroll")).Shrink(1).MinHeight(0).Gap(10).Padding(0, 10, 0, 0).Children(func() {
-			a.renderTimerPrefRows(c, snap, p, 13, true)
-		})
-	})
-}
-
-// renderTimerPrefRows renders the focus-clock preference rows. The quick overlay in the Focus Clock
-// and the Settings page share it, so every preference is reachable from the one Settings page.
-func (a *App) renderTimerPrefRows(c *ui.Context, snap timer.Snapshot, p Palette, fs float32, withTheme bool) {
-	prefs := snap.Prefs
-	boolRow := func(label string, val bool, apply func(bool)) {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Text(c, label).FontSize(fs).TextColor(p.Ink2).Grow(1)
-			v := val
-			if ui.Switch(c.Key("tsw-"+label), &v).Label(label).Changed() {
-				apply(v)
+			a.lengthRows(c, snap.Prefs, fs, p, row)
+			a.signalRows(c, snap.Prefs, row)
+			row("动画", "", func() { a.motionChoice(c, snap.Prefs) })
+			row("主题", "", func() { a.themeChoice(c, snap.Prefs) })
+			if ui.Button(c, "全部设置").AlignSelf(ui.Start).Height(28).Padding(0, 12).FontSize(12).Clicked() {
+				a.timerShowSet = false
+				a.navigate("settings")
+				a.settingsTab = setGeneral
+				if pip {
+					a.OpenMainWindow() // where they are
+				}
 			}
 		})
-	}
-	mins := timer.Phases{Focus: (prefs.Phases.Focus + 30) / 60, Short: (prefs.Phases.Short + 30) / 60, Long: (prefs.Phases.Long + 30) / 60}
-	if numberRow(c, "专注", "分钟", &mins.Focus, 1, store.MaxPhaseMin, 5, fs, p) {
-		sec := mins.Focus * 60
-		a.Timer.SetPrefs(timer.PrefsPatch{FocusSec: &sec})
-	}
-	if numberRow(c, "短休息", "分钟", &mins.Short, 1, store.MaxPhaseMin, 1, fs, p) {
-		sec := mins.Short * 60
-		a.Timer.SetPrefs(timer.PrefsPatch{ShortSec: &sec})
-	}
-	if numberRow(c, "长休息", "分钟", &mins.Long, 1, store.MaxPhaseMin, 5, fs, p) {
-		sec := mins.Long * 60
-		a.Timer.SetPrefs(timer.PrefsPatch{LongSec: &sec})
-	}
-
-	boolRow("提示音", prefs.Sound, func(v bool) { a.Timer.SetPrefs(timer.PrefsPatch{Sound: &v}) })
-	boolRow("系统通知", prefs.Notify, func(v bool) { a.Timer.SetPrefs(timer.PrefsPatch{Notify: &v}) })
-
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-		ui.Text(c, "动画").FontSize(fs).TextColor(p.Ink2).Grow(1)
-		mIdx := 0
-		if prefs.Motion == "calm" {
-			mIdx = 1
-		} else if prefs.Motion == "off" {
-			mIdx = 2
-		}
-		if ui.Segmented(c, &mIdx, "流畅", "舒缓", "关闭").Label("动画档位").Changed() {
-			m := []string{"full", "calm", "off"}[mIdx]
-			a.Timer.SetPrefs(timer.PrefsPatch{Motion: &m})
-		}
 	})
-
-	if withTheme {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-			ui.Text(c, "外观").FontSize(fs).TextColor(p.Ink2).Grow(1)
-			tIdx := 0
-			if prefs.Theme == "dark" {
-				tIdx = 1
-			} else if prefs.Theme == "system" {
-				tIdx = 2
-			}
-			if ui.Segmented(c, &tIdx, "浅色", "深色", "系统").Label("小窗外观").Changed() {
-				m := []string{"light", "dark", "system"}[tIdx]
-				a.Timer.SetPrefs(timer.PrefsPatch{Theme: &m})
-			}
-		})
-	}
-
-	boolRow("高对比度", prefs.HighContrast, func(v bool) { a.Timer.SetPrefs(timer.PrefsPatch{HighContrast: &v}) })
-	boolRow("显示秒", prefs.ShowSeconds, func(v bool) { a.Timer.SetPrefs(timer.PrefsPatch{ShowSeconds: &v}) })
-	boolRow("托盘常驻", prefs.Tray, func(v bool) {
-		a.Timer.SetPrefs(timer.PrefsPatch{Tray: &v})
-		a.showTray(v)
-	})
-	if prefs.Tray {
-		boolRow("关闭主窗时留在托盘", prefs.CloseToTray, func(v bool) { a.Timer.SetPrefs(timer.PrefsPatch{CloseToTray: &v}) })
-	}
 }
 
 // confettiTime is how long the confetti of a finished round flies.
@@ -702,6 +657,12 @@ func (a *App) renderTimerDoneBody(c *ui.Context, ev *timer.Event, p Palette, pip
 	})
 	ui.Text(c, title).FontSize(18).FontWeight(800).TextColor(p.Navy)
 	ui.Text(c, sub).FontSize(13).TextColor(p.Ink3).TextAlign(ui.Center)
+	if news, reached := a.goalNews(ev); news != "" {
+		line := ui.Text(c, news).FontSize(13).TextColor(p.Ink3).TextAlign(ui.Center)
+		if reached {
+			line.FontWeight(700).TextColor(p.BlueDeep)
+		}
+	}
 	if ev.PauseCount > 0 {
 		ui.Textf(c, "中途暂停 %d 次，共 %d 分钟，不算在内", ev.PauseCount, (ev.PausedMs+30000)/60000).FontSize(12).TextColor(p.Ink3)
 	}

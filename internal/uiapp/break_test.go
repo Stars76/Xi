@@ -291,7 +291,7 @@ func TestEditAPlan(t *testing.T) {
 func TestLengthsInSettings(t *testing.T) {
 	c := &shotClock{wall: time.Date(2026, 9, 9, 10, 0, 0, 0, time.Local)}
 	a := newClockApp(t, t.TempDir(), c)
-	a.navigate("settings")
+	openSettings(a, setFocus)
 	tt := ui.NewTester(a.MainView, 1060, 780)
 	fill(t, tt, "专注（分钟）", "40")
 	fill(t, tt, "短休息（分钟）", "8")

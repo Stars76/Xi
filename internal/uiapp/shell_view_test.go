@@ -58,6 +58,7 @@ func TestKeyboardStaysPut(t *testing.T) {
 	a, tt := listApp(t, 1060, 780, "写周报")
 	still := "off"
 	a.Timer.SetPrefs(timer.PrefsPatch{Motion: &still})
+	a.settingsTab = setDailies
 	for _, at := range []struct{ page, control string }{
 		{"", "新任务"}, {"focus", "开始专注"}, {"calendar", "下个月"}, {"stats", "复制周报"}, {"settings", "新重复任务"}} {
 		a.navigate(at.page)
@@ -190,10 +191,10 @@ func TestTextAsLargeAsInWindows(t *testing.T) {
 }
 
 func TestNothingToUndoInOtherData(t *testing.T) {
-	a, tt := listApp(t, 1060, 2400, "写周报", "买菜")
+	a, tt := listApp(t, 1060, 1100, "写周报", "买菜")
 	chooseMenu(t, tt, "写周报", "删除任务")
 	wantTasks(t, a, "买菜")
-	a.navigate("settings")
+	openSettings(a, setData)
 	tt.Frame()
 	clickAll(t, tt, "清空全部数据…", "清空")
 	tt.Advance(300 * time.Millisecond) // the message fades

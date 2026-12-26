@@ -176,7 +176,7 @@ func TestRepeatLabels(t *testing.T) {
 func TestRepeatOnSomeDays(t *testing.T) {
 	c := &shotClock{wall: time.Date(2026, 9, 9, 10, 0, 0, 0, time.Local)} // a Wednesday
 	a := newClockApp(t, t.TempDir(), c)
-	a.navigate("settings")
+	openSettings(a, setDailies)
 	tt := ui.NewTester(a.MainView, 1060, 1500)
 	add := func(title string, picks ...string) {
 		t.Helper()

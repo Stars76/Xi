@@ -9,14 +9,13 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// The repeating tasks, in the settings. The time to remind of one is typed after its title, as it is for a
+// The repeating tasks, on their page of the settings. The time to remind of one is typed after its title, as it is for a
 // task of the list.
 
 const newDaily = "+" // the field for a new one, among the places for the keyboard
 
 func (a *App) renderDailies(c *ui.Context, p Palette) {
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		ui.Text(c, "重复任务").FontSize(16).FontWeight(700).TextColor(p.Navy)
+	ui.Column(c).FillWidth().Padding(12, 0, 14, 0).Gap(8).Children(func() {
 		ui.Text(c, "到了那天自动出现在今日事里，没做完就留到下一次。可以写成一句话，如“每周一倒垃圾 21:00”。").
 			FontSize(13).TextColor(p.Ink3)
 		for _, dt := range a.Todo.DailyConfig().Tasks {

@@ -9,10 +9,16 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func settingsApp(t *testing.T) (*App, *ui.Tester) {
-	t.Helper()
-	a, tt := listApp(t, 1060, 1800, "写周报")
+// openSettings opens one of the pages of the settings.
+func openSettings(a *App, page int) {
 	a.navigate("settings")
+	a.settingsTab = page
+}
+
+func settingsApp(t *testing.T, page int) (*App, *ui.Tester) {
+	t.Helper()
+	a, tt := listApp(t, 1060, 1100, "写周报")
+	openSettings(a, page)
 	tt.Frame()
 	tt.Frame()
 	return a, tt
@@ -27,7 +33,7 @@ func dailies(a *App) string {
 }
 
 func TestRepeatingTasksByKeyboard(t *testing.T) {
-	a, tt := settingsApp(t)
+	a, tt := settingsApp(t, setDailies)
 	clickAll(t, tt, "新重复任务")
 	for _, s := range []string{"倒垃圾 21：00", "读书", "浇花"} {
 		tt.Type(s)
@@ -85,7 +91,7 @@ func TestRepeatingTasksByKeyboard(t *testing.T) {
 }
 
 func TestTemplatesAreNotLost(t *testing.T) {
-	a, tt := settingsApp(t)
+	a, tt := settingsApp(t, setTemplates)
 	first := func() string { return strings.SplitN(a.tplDraft[0], "\n", 2)[0] }
 	original := a.tplDraft[0]
 	clickAll(t, tt, "模板内容")
@@ -139,10 +145,7 @@ func TestTemplatesAreNotLost(t *testing.T) {
 }
 
 func TestLicensesCanBeRead(t *testing.T) {
-	a, tt := listApp(t, 1060, 2400, "写周报") // the button is at the end of the page
-	a.navigate("settings")
-	tt.Frame()
-	tt.Frame()
+	a, tt := settingsApp(t, setData)
 	at := func(s string) float32 {
 		t.Helper()
 		r, ok := tt.Find(s)
@@ -173,5 +176,52 @@ func TestLicensesCanBeRead(t *testing.T) {
 	tt.Frame()
 	if a.licensesOpen || tt.HasText("MIT License") || !tt.HasText("设置与备份") {
 		t.Errorf("Escape leaves them open (%v), or the page", a.licensesOpen)
+	}
+}
+
+func TestPagesOfTheSettings(t *testing.T) {
+	a, tt := settingsApp(t, setGeneral)
+	for page, has := range []([]string){
+		setGeneral:   {"主题", "动画", "高对比度", "托盘图标", "关闭窗口后继续运行"},
+		setFocus:     {"短休息", "每日目标", "多轮计划", "提示音", "系统通知", "显示秒"},
+		setDailies:   {"新重复任务"},
+		setTemplates: {"模板内容", "保存模板"},
+		setKeys:      {"记一件事", "切换页面", "Ctrl", "Shift", "Alt", "↑"},
+		setData:      {"导出备份", "从文件恢复…", "清空全部数据…", "打开日志文件夹", "版本 " + AppVersion, "查看开源许可"},
+	} {
+		names := []string{"通用", "专注", "重复任务", "笔记模板", "快捷键", "数据与关于"}
+		clickAll(t, tt, names[page])
+		wantTexts(t, tt, has...)
+		if a.settingsTab != page {
+			t.Errorf("%s leads to page %d", names[page], a.settingsTab)
+		}
+	}
+	// It is still that page after a look at another one.
+	clickAll(t, tt, "今日事", "设置与备份")
+	wantTexts(t, tt, "导出备份")
+
+	clickAll(t, tt, "通用")
+	flip(t, tt, "高对比度")
+	clickAll(t, tt, "舒缓", "深色")
+	if got := a.Timer.Prefs(); !got.HighContrast || got.Motion != "calm" || got.Theme != "dark" {
+		t.Errorf("the settings are %+v", got)
+	}
+	flip(t, tt, "关闭窗口后继续运行")
+	clickAll(t, tt, "专注")
+	flip(t, tt, "提示音")
+	flip(t, tt, "系统通知")
+	flip(t, tt, "显示秒")
+	if got := a.Timer.Prefs(); got.CloseToTray || got.Sound || got.Notify || got.ShowSeconds {
+		t.Errorf("the settings are %+v", got)
+	}
+	clickAll(t, tt, "选择与修改多轮计划")
+	if a.activeOverlay != "focus" || !a.timerShowSetup {
+		t.Errorf("the plans are on the page %q, shown: %v", a.activeOverlay, a.timerShowSetup)
+	}
+	a.openClockDialog(&a.timerShowSet, false)
+	tt.Frame()
+	clickAll(t, tt, "全部设置")
+	if a.activeOverlay != "settings" || a.settingsTab != setGeneral || a.timerShowSet {
+		t.Errorf("全部设置 leads to %q, page %d", a.activeOverlay, a.settingsTab)
 	}
 }

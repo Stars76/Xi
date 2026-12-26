@@ -96,52 +96,37 @@ func (a *App) renderAbout(c *ui.Context, p Palette) {
 	a.mu.Lock()
 	busy := a.updateBusy
 	a.mu.Unlock()
-	ui.Column(c).FillWidth().Gap(10).Children(func() {
-		ui.Text(c, "关于汐").FontSize(16).FontWeight(700).TextColor(p.Navy)
-		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			state := "版本 " + AppVersion
-			found := a.newVersion()
-			if found != "" {
-				state += "，有新版本 " + found
-			} else if at, err := time.Parse(time.RFC3339, ap.CheckedAt); err == nil {
-				state += "，" + dateutil.DayLabel(dateutil.TodayKey(at.Local()), a.now().Year()) + "检查时是最新版"
+	state, found := "", a.newVersion()
+	if found != "" {
+		state = "有新版本 " + found
+	} else if at, err := time.Parse(time.RFC3339, ap.CheckedAt); err == nil {
+		state = dateutil.DayLabel(dateutil.TodayKey(at.Local()), a.now().Year()) + "检查时是最新版"
+	}
+	settingRow(c, "版本 "+AppVersion, state, p, func() {
+		switch {
+		case found != "":
+			if outlineBtn(c, "去下载", 13, p).Clicked() {
+				a.openDownloadPage()
 			}
-			ui.Text(c, state).FontSize(14).TextColor(p.Ink2).Grow(1)
-			switch {
-			case found != "":
-				if outlineBtn(c, "去下载", 13, p).Clicked() {
-					a.openDownloadPage()
-				}
-			case busy:
-				outlineBtn(c, "正在检查…", 13, p).Disabled(true)
-			default:
-				if outlineBtn(c, "检查更新", 13, p).Clicked() {
-					a.checkForUpdate(true)
-				}
+		case busy:
+			outlineBtn(c, "正在检查…", 13, p).Disabled(true)
+		default:
+			if outlineBtn(c, "检查更新", 13, p).Clicked() {
+				a.checkForUpdate(true)
 			}
-		})
-		ui.Row(c).FillWidth().Gap(14).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).Gap(3).Children(func() {
-				ui.Text(c, "每周自动检查更新").FontSize(14).TextColor(p.Ink2)
-				ui.Text(c, "只向 GitHub 查询最新的版本号，不发送你的任何数据，也不会自动下载。").FontSize(12).TextColor(p.Ink3)
-			})
-			weekly := ap.CheckUpdates
-			if ui.Switch(c.Key("weekly-check"), &weekly).Label("每周自动检查更新").Changed() {
-				a.updateAppPrefs(func(ap *store.AppPrefs) { ap.CheckUpdates = weekly })
-				a.checkForUpdateIfDue()
-			}
-		})
-		ui.Row(c).FillWidth().Gap(14).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).Gap(3).Children(func() {
-				ui.Text(c, "开源许可").FontSize(14).TextColor(p.Ink2)
-				ui.Text(c, "汐以 MIT 许可证开源，也用到了其他开源软件。").FontSize(12).TextColor(p.Ink3)
-			})
-			if outlineBtn(c, "查看", 13, p).Label("查看开源许可").Clicked() {
-				a.licensesOpen = true
-			}
+		}
+	})
+	settingRow(c, "每周自动检查更新", "只向 GitHub 查询最新的版本号，不发送你的任何数据，也不会自动下载。", p, func() {
+		onOff(c, "每周自动检查更新", ap.CheckUpdates, func(on bool) {
+			a.updateAppPrefs(func(ap *store.AppPrefs) { ap.CheckUpdates = on })
+			a.checkForUpdateIfDue()
 		})
 	})
-	a.renderLicenses(c, p)
+	settingRow(c, "开源许可", "汐以 MIT 许可证开源，也用到了其他开源软件。", p, func() {
+		if outlineBtn(c, "查看", 13, p).Label("查看开源许可").Clicked() {
+			a.licensesOpen = true
+		}
+	})
 }
 
 // licenses are the parts of assets.Licenses: whose, and the text.

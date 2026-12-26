@@ -112,6 +112,7 @@ func (a *App) addTask(c *ui.Context, ph dateutil.Phrase) bool {
 		first := ph.Repeat.Next(a.Todo.TodayKey())
 		a.pointTo(c, repeatLabel(*ph.Repeat)+"重复，从"+fullDayName(first, a.now(), " 星期")+"开始", func() {
 			a.navigate("settings")
+			a.settingsTab = setDailies
 			for _, dt := range a.Todo.DailyConfig().Tasks {
 				a.focusDaily = dt.ID // the last one is the one added
 			}

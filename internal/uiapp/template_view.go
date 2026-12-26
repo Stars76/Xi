@@ -44,8 +44,7 @@ func (a *App) renderTemplates(c *ui.Context, p Palette) {
 	small := func(label string) ui.Element {
 		return ui.Button(c.Key("tpl-"+label), label).Height(28).Padding(0, 12).FontSize(12)
 	}
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		ui.Text(c, "笔记模板").FontSize(16).FontWeight(700).TextColor(p.Navy)
+	ui.Column(c).FillWidth().Padding(12, 0, 16, 0).Gap(8).Children(func() {
 		ui.Text(c, "复盘和周报按这里的模板写成 Markdown：复制后直接粘贴进 Obsidian、Notion，或存为 .md 文件。").FontSize(13).TextColor(p.Ink3)
 		ui.Segmented(c, &a.tplTab, "每日复盘", "单任务", "周报").Label("选择模板").AlignSelf(ui.Start)
 

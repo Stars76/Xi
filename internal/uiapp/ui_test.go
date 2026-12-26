@@ -82,7 +82,7 @@ func TestMainViewTodoAndPanels(t *testing.T) {
 	if err := tt.Click("设置与备份"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("外观主题") {
+	if !tt.HasText("外观") {
 		t.Fatal("expected settings panel")
 	}
 	if err := tt.Click("深色"); err != nil {
@@ -644,10 +644,6 @@ func TestP1KeyboardMenuAndPersistedLayout(t *testing.T) {
 		if a.activeOverlay != want {
 			t.Fatalf("Ctrl+%d: expected page %q, got %q", i+1, want, a.activeOverlay)
 		}
-	}
-	// The Settings page now carries the focus-clock preferences and the shortcut reference.
-	if !tt.HasText("专注与提醒") || !tt.HasText("提示音") || !tt.HasText("快捷键") {
-		t.Fatalf("expected timer prefs + shortcuts on settings page, texts=%v", tt.Texts())
 	}
 
 	// Ctrl+N returns to Today with the new-task input focused: typing goes straight into it.

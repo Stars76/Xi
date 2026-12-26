@@ -374,7 +374,7 @@ func (a *App) handleGlobalShortcuts(c *ui.Context, snap timer.Snapshot) {
 }
 
 func (a *App) renderSidebar(c *ui.Context, snap timer.Snapshot, p Palette, rail bool) {
-	_, doneCount, totalCount := a.todayTideLevel(snap)
+	doneCount, totalCount := a.todayCount()
 	openCount := totalCount - doneCount
 
 	if rail {
@@ -456,8 +456,14 @@ func (a *App) renderSidebar(c *ui.Context, snap timer.Snapshot, p Palette, rail 
 				Background(p.Paper).Border(1, p.Line).
 				Shadow(0, 4, 14, 0, p.CardShadow).Gap(8).Children(func() {
 				ui.Text(c, "今天").FontSize(12).FontWeight(700).TextColor(p.Navy)
-				ui.Textf(c, "专注 %d 分钟 · %d 轮", snap.Stats.Minutes, snap.Stats.Rounds).
-					FontSize(11).FontFeatures("tnum").TextColor(p.Ink2).SingleLine()
+				focus, goal := fmt.Sprintf("专注 %d 分钟 · %d 轮", snap.Stats.Minutes, snap.Stats.Rounds), a.goal()
+				if goal > 0 {
+					focus = "专注 " + a.ofGoal(snap.Stats.Minutes)
+				}
+				ui.Text(c, focus).FontSize(11).FontFeatures("tnum").TextColor(p.Ink2).SingleLine()
+				if goal > 0 {
+					ui.Progress(c, min(1, float64(snap.Stats.Minutes)/float64(goal))).FillWidth().Height(4).TextColor(p.BlueDeep).Label("每日目标")
+				}
 				ui.Textf(c, "完成 %d/%d 项", doneCount, totalCount).
 					FontSize(11).FontFeatures("tnum").TextColor(p.Ink2).SingleLine()
 				// Pure at-a-glance summary: the pop-out windows are opened from the Focus Clock toolbar.

@@ -113,7 +113,7 @@ type App struct {
 	tplPreview    string
 	tplPreviewOf  string // what tplPreview was made of
 	tplShowPrev   bool
-	settingsScrl  ui.ScrollState
+	settingsTab   int // which page of the settings shows: setGeneral and so on
 	licensesOpen  bool
 
 	// The data itself: see safety.go.
@@ -705,26 +705,15 @@ func mainChipSignature(snap timer.Snapshot) string {
 		t.Phase, t.TotalSec, t.Running, t.Paused, t.Idle, taskKey, snap.Prefs.Theme, snap.Prefs.CloseToTray)
 }
 
-// todayTideLevel returns a normalized [0.26..0.96] tide level combining today's task progress and focus minutes.
-func (a *App) todayTideLevel(snap timer.Snapshot) (level float64, doneCount, totalCount int) {
+// todayCount returns how many tasks today has, and how many of them are done.
+func (a *App) todayCount() (done, total int) {
 	tasks := a.Todo.TasksForDay(a.Todo.TodayKey())
-	totalCount = len(tasks)
 	for _, t := range tasks {
 		if t.Done {
-			doneCount++
+			done++
 		}
 	}
-	taskRatio := 0.0
-	if totalCount > 0 {
-		taskRatio = float64(doneCount) / float64(totalCount)
-	}
-	focusRatio := float64(snap.Stats.Minutes) / 120.0
-	if focusRatio > 1 {
-		focusRatio = 1
-	}
-	combined := taskRatio*0.58 + focusRatio*0.42
-	level = 0.26 + combined*0.70
-	return level, doneCount, totalCount
+	return done, len(tasks)
 }
 
 func (a *App) onTimerBroadcast(snap timer.Snapshot) {
@@ -1195,6 +1184,9 @@ func (a *App) navigate(id string) {
 		a.statsShowAllRecs, a.statsAllTasks = false, false
 		a.markStatsDirty()
 	case "settings":
+		if a.newVersion() != "" {
+			a.settingsTab = setData // which is what the badge in the sidebar is about
+		}
 		a.autostartLoaded = false
 		a.mu.Lock()
 		a.recoveryDirty = true

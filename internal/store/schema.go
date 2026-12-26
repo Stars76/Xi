@@ -328,7 +328,10 @@ type AppPrefs struct {
 	Version      string `json:"version,omitempty"`      // the app that used this data last
 	Unpinned     bool   `json:"unpinned,omitempty"`     // the floating window doesn't stay above the others
 	Pill         bool   `json:"pill,omitempty"`         // it was folded into the pill when it was last seen
+	GoalMin      int    `json:"goalMin,omitempty"`      // how many minutes of focus a day is meant to have, 0 for no goal
 }
+
+const MaxGoalMin = 24 * 60
 
 func DefaultSeaSceneConfig() SeaSceneConfig {
 	return SeaSceneConfig{
@@ -682,6 +685,10 @@ func ValidateValue(key string, raw json.RawMessage) ValidationResult {
 				*s = ""
 				repaired = append(repaired, KeyApp+"：过长的内容已丢弃")
 			}
+		}
+		if ap.GoalMin < 0 || ap.GoalMin > MaxGoalMin {
+			ap.GoalMin = 0
+			repaired = append(repaired, KeyApp+"：每日目标不合理，已去掉")
 		}
 		res.Raw = mustMarshal(ap)
 

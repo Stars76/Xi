@@ -294,7 +294,7 @@ func (a *App) renderRangeStatsTab(c *ui.Context, sum rangeSummary, p Palette) {
 					}
 					bars = append(bars, b)
 				}
-				drawBars(pt, r, bars, p)
+				drawBars(pt, r, bars, 0, p)
 			})
 		})
 
