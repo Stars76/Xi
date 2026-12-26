@@ -74,6 +74,7 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 			TodayRounds:  snap.Stats.Rounds,
 			Now:          a.liveNow(),
 			OnEncounter:  a.recordNaturalEncounter,
+			MaxFPS:       frameCap(c, restFPS),
 		})
 
 		// Layer 2: Foreground immersive stage
@@ -97,11 +98,7 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 				}
 				ui.Row(c).Height(26).Padding(0, 10).Radius(999).Background(p.TimerChipBg).Border(1, p.BorderSubtle).
 					Gap(6).AlignItems(ui.Center).Children(func() {
-					dot := ui.Box(c).Size(6, 6).Radius(999).Background(dotCol)
-					if t.Running {
-						pulse := dot.Loop("stage-dot-pulse", 1600*time.Millisecond, ui.EaseInOut)
-						dot.Opacity(0.35 + 0.65*pulse)
-					}
+					statusDot(c, 6, dotCol, t.Running, prefs.Motion)
 					ui.Text(c, stText).FontSize(12).FontWeight(700).TextColor(p.Ink2).SingleLine()
 				})
 
@@ -148,10 +145,9 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 					if prefs.HighContrast {
 						weight = 800
 					}
-					ui.Text(c, timeStr).Font(FontNum).FontSize(92).FontWeight(weight).
+					rollDigits(c, ui.Text(c, timeStr).Font(FontNum).FontSize(92).FontWeight(weight).
 						FontFeatures("tnum").TextColor(p.Navy).
-						TextShadow(0, 0, 22, p.TimerNumGlow).
-						ContentTransition(countdownRoll).SingleLine()
+						TextShadow(0, 0, 22, p.TimerNumGlow).SingleLine(), prefs.Motion)
 					if t.Plan != nil {
 						ui.Textf(c, "%s · 第 %d / %d 段", t.Plan.Name, t.Plan.Index+1, t.Plan.Total).
 							FontSize(13).FontWeight(700).TextColor(p.BlueDeep).

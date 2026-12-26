@@ -209,8 +209,8 @@ func (a *App) renderTodoWorkspace(c *ui.Context, snap timer.Snapshot, p Palette)
 						// Right: pure countdown on paper + clean action cluster
 						ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 							timeStr := dateutil.FmtDuration(t.LeftSec, prefs.ShowSeconds)
-							ui.Text(c, timeStr).Font(FontNum).FontSize(32).FontWeight(700).FontFeatures("tnum").
-								TextColor(p.Navy).ContentTransition(countdownRoll).SingleLine()
+							rollDigits(c, ui.Text(c, timeStr).Font(FontNum).FontSize(32).FontWeight(700).FontFeatures("tnum").
+								TextColor(p.Navy).SingleLine(), prefs.Motion)
 
 							ui.Box(c).Width(1).Height(24).Background(p.LineSoft)
 
@@ -262,6 +262,7 @@ func (a *App) renderTodoWorkspace(c *ui.Context, snap timer.Snapshot, p Palette)
 						PointerY:     rpy,
 						PointerIn:    rpIn,
 						Now:          a.liveNow(),
+						MaxFPS:       frameCap(c, restFPS),
 					})
 				})
 			} else {

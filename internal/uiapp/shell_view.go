@@ -612,11 +612,7 @@ func (a *App) renderShellTimerChip(c *ui.Context, snap timer.Snapshot, p Palette
 	}
 	chip.Children(func() {
 		ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
-			dot := ui.Box(c).Size(6.5, 6.5).Radius(999).Background(dotCol)
-			if t.Running {
-				pulse := dot.Loop("shell-dot-pulse", 1600*time.Millisecond, ui.EaseInOut)
-				dot.Opacity(0.35 + 0.65*pulse)
-			}
+			statusDot(c, 6.5, dotCol, t.Running, snap.Prefs.Motion)
 			if t.Task != nil && t.Task.Title != "" {
 				ui.Text(c, t.Task.Title).FontSize(13).FontWeight(700).TextColor(p.Navy).MaxWidth(120).SingleLine()
 				ui.Text(c, "·").FontSize(13).TextColor(p.Ink4)

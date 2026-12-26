@@ -24,9 +24,11 @@ var (
 		Enter:     &ui.Motion{Scale: 0.92, Opacity: 0},
 		Exit:      &ui.Motion{Scale: 0.95, Opacity: 0},
 	}
+	// The window is painted at the display's rate while digits roll, so they are quick about it.
 	countdownRoll = ui.ContentTransition{
-		Numeric: true,
-		Down:    true,
+		Numeric:   true,
+		Down:      true,
+		Animation: &ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut},
 	}
 )
 
@@ -121,6 +123,7 @@ func (a *App) TimerView(c *ui.Context) {
 			TodayRounds:  snap.Stats.Rounds,
 			Now:          a.liveNow(),
 			OnEncounter:  a.recordNaturalEncounter,
+			MaxFPS:       frameCap(c, restPipFPS),
 		})
 
 		// Layer 2: Main foreground column (explicit Absolute + ZIndex(2) so it ALWAYS sits cleanly ABOVE the sea & veils)
@@ -179,10 +182,9 @@ func (a *App) TimerView(c *ui.Context) {
 					if prefs.HighContrast {
 						weight = 800
 					}
-					ui.Text(c, timeStr).Font(FontNum).FontSize(68).FontWeight(weight).
+					rollDigits(c, ui.Text(c, timeStr).Font(FontNum).FontSize(68).FontWeight(weight).
 						FontFeatures("tnum").TextColor(p.Navy).
-						TextShadow(0, 0, 18, p.TimerNumGlow).
-						ContentTransition(countdownRoll).SingleLine()
+						TextShadow(0, 0, 18, p.TimerNumGlow).SingleLine(), prefs.Motion)
 					if t.Plan != nil {
 						ui.Textf(c, "%s · %d/%d", t.Plan.Name, t.Plan.Index+1, t.Plan.Total).
 							FontSize(12).FontWeight(700).TextColor(p.BlueDeep).
@@ -241,13 +243,9 @@ func (a *App) renderTimerMiniPill(c *ui.Context, snap timer.Snapshot, p Palette)
 	bar.Children(func() {
 		// Foreground compact capsule row
 		ui.Row(c).Fill().Padding(0, 8, 2, 13).Gap(6).AlignItems(ui.Center).Children(func() {
-			dot := ui.Box(c).Size(7.5, 7.5).Radius(999).Background(dotCol)
-			if t.Running {
-				pulse := dot.Loop("pill-dot-pulse", 1600*time.Millisecond, ui.EaseInOut)
-				dot.Opacity(0.35 + 0.65*pulse)
-			}
-			ui.Text(c, timeStr).Font(FontNum).FontSize(22).FontWeight(700).FontFeatures("tnum").
-				TextColor(p.Navy).ContentTransition(countdownRoll).SingleLine()
+			statusDot(c, 7.5, dotCol, t.Running, prefs.Motion)
+			rollDigits(c, ui.Text(c, timeStr).Font(FontNum).FontSize(22).FontWeight(700).FontFeatures("tnum").
+				TextColor(p.Navy).SingleLine(), prefs.Motion)
 
 			ui.Spacer(c)
 
@@ -350,11 +348,7 @@ func (a *App) renderTimerDock(c *ui.Context, snap timer.Snapshot, p Palette) {
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Row(c).Height(32).Padding(0, 10).Radius(999).Background(chipBg).Border(1, chipBorder).
 				Transition(colorFadeFast).Gap(6).AlignItems(ui.Center).Children(func() {
-				dot := ui.Box(c).Size(6, 6).Radius(999).Background(dotCol)
-				if t.Running {
-					pulse := dot.Loop("timer-dot-pulse", 1600*time.Millisecond, ui.EaseInOut)
-					dot.Opacity(0.35 + 0.65*pulse)
-				}
+				statusDot(c, 6, dotCol, t.Running, snap.Prefs.Motion)
 				ui.Text(c, chipText).FontSize(12).FontWeight(700).FontFeatures("tnum").TextColor(chipInk).SingleLine()
 			})
 			ui.Spacer(c)

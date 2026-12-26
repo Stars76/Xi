@@ -668,13 +668,18 @@ func (a *App) onTimerBroadcast(snap timer.Snapshot) {
 	}
 	a.mu.Unlock()
 
-	liveMain := a.activeOverlay == "focus" || (a.activeOverlay == "" && snap.Timer.Running)
-	if (mainChanged || liveMain) && a.MainWin != nil && !a.MainWin.IsDestroyed() && a.MainWin.IsVisible() {
+	if (mainChanged || a.mainShowsTime(snap)) && a.MainWin != nil && !a.MainWin.IsDestroyed() && a.MainWin.IsVisible() {
 		a.MainWin.Invalidate()
 	}
 	if a.TimerWin != nil && !a.TimerWin.IsDestroyed() && a.TimerWin.IsVisible() {
 		a.TimerWin.Invalidate()
 	}
+}
+
+// mainShowsTime reports whether the main window has a clock to keep going. Every page shows the
+// remaining time while a round runs, in the title bar if nowhere else.
+func (a *App) mainShowsTime(snap timer.Snapshot) bool {
+	return snap.Timer.Running || a.activeOverlay == "focus"
 }
 
 func (a *App) onTimerEvent(ev timer.Event) {
