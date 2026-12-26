@@ -48,6 +48,27 @@ func marshalPretty(v any) ([]byte, error) {
 	return json.MarshalIndent(v, "", "  ")
 }
 
+// turnBtn turns a page to the day, the week or the month beside. It keeps the keyboard, though what is around it
+// is new then.
+func (a *App) turnBtn(c *ui.Context, icon *ui.SVG, name string, p Palette) ui.Element {
+	b := iconBtn(c.Key(name), icon, name, name, p)
+	if a.focusTurn == name {
+		a.focusTurn = ""
+		b.Focus()
+	}
+	if b.Clicked() && b.FocusVisible() {
+		a.focusTurn = name
+	}
+	return b
+}
+
+// turnedBack gives the keyboard to the button to turn as b, which had it, goes away.
+func (a *App) turnedBack(b ui.Element, name string) {
+	if b.FocusVisible() {
+		a.focusTurn = name
+	}
+}
+
 func iconBtn(c *ui.Context, icon *ui.SVG, label, tip string, p Palette) ui.Element {
 	b := ui.ButtonBase(c).Size(32, 32).Radius(8).Center().Label(label).Tooltip(tip).
 		Transition(colorFadeFast)
@@ -275,7 +296,7 @@ func fitText(c *ui.Context, minW, minH float32) {
 // page, and then leaves the page for the tasks. Dialogs close by themselves.
 func (a *App) leave() {
 	switch stats := a.activeOverlay == "stats"; {
-	case a.activeOverlay == "settings" && a.editingDid != "":
+	case a.activeOverlay == "settings" && a.settingsTab == setDailies && a.editingDid != "":
 		a.editingDid = ""
 	case stats && a.tlFormOpen:
 		a.closeTimeForm()
@@ -598,7 +619,7 @@ func (a *App) renderRightTimelineDrawer(c *ui.Context, p Palette) {
 func (a *App) renderShellTimerChip(c *ui.Context, snap timer.Snapshot, p Palette) {
 	t := snap.Timer
 	// Today and the Focus Clock show the clock themselves.
-	if a.activeOverlay == "" || a.activeOverlay == "focus" || t.Idle && t.Phase == "focus" {
+	if a.activeOverlay == "" && a.Todo.IsToday() || a.activeOverlay == "focus" || t.Idle && t.Phase == "focus" {
 		return
 	}
 	dotCol, chipBg, chipBorder, textCol := clockLook(t, p)

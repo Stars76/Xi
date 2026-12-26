@@ -185,13 +185,16 @@ func (a *AlarmScheduler) dueLocked(now time.Time) []DueAlarm {
 		// Unfinished tasks of earlier days count for today: they move there once the new day begins.
 		old := bucketDay < today
 		for _, t := range bucket.Tasks {
-			if t.ID == "" || t.Alarm == "" || t.Done || (old && staysBehind(t, bucketDay)) {
+			if t.ID == "" || t.Alarm == "" || t.Done {
 				continue
 			}
 			if day, clock, ok := strings.Cut(t.Snooze, " "); ok {
 				if at, ok := alarmTime(day, clock); ok && !at.Before(from) && !at.After(now) {
 					add(t, day, clock, at)
 				}
+			}
+			if old && staysBehind(t, bucketDay) {
+				continue
 			}
 			day := today
 			at, ok := alarmTime(day, t.Alarm)

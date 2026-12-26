@@ -16,21 +16,24 @@ import (
 // The field for a new task. A line typed in it says what to do, and may say when; a list pasted into it
 // makes a task of each line.
 
-// readDraft reads what is in the field.
+// readDraft reads what is in the field. What it says about a time is a part of the title once the user has said
+// so, for as long as the line begins the same.
 func (a *App) readDraft() dateutil.Phrase {
-	if a.newTaskDraft == "" {
-		a.plainDraft = false
-	}
-	if a.plainDraft {
+	if begin := []rune(a.plainDraft); len(begin) > 0 && strings.HasPrefix(a.newTaskDraft, string(begin[:min(2, len(begin))])) {
 		return dateutil.Phrase{Title: strings.TrimSpace(a.newTaskDraft)}
 	}
+	a.plainDraft = ""
 	return a.readTask(a.newTaskDraft, a.Todo.ViewDay())
 }
 
 // readTask reads a task as it was typed, which is for day if it says nothing else. One to be reminded of at
 // some time needs a day for that.
 func (a *App) readTask(typed, day string) dateutil.Phrase {
-	ph := dateutil.ReadPhrase(typed, a.now())
+	list := day
+	if list == dateutil.Someday {
+		list = a.Todo.TodayKey() // from where it gets the next day on which it is that late
+	}
+	ph := dateutil.ReadPhrase(typed, list, a.now())
 	if ph.Alarm != "" && ph.Repeat == nil && cmp.Or(ph.Day, day) == dateutil.Someday {
 		ph.Day = nextAt(ph.Alarm, a.now())
 	}
@@ -61,17 +64,32 @@ func (a *App) whenLabel(ph dateutil.Phrase) string {
 	return strings.Join(parts, " · ")
 }
 
-// putTask adds a task to the day it names, or the one in view. One that comes back is on today's list if
-// it comes today, and on none otherwise. undo is nil if there was nothing to add.
-func (a *App) putTask(ph dateutil.Phrase) (day string, task store.Task, undo func()) {
-	if ph.Repeat == nil {
+// putTask adds a task to the day it names, or the one in view, with its steps. One that comes back is on today's
+// list if it comes today. Otherwise it is on none yet, unless it has steps: they are with the first one, on its
+// day. undo is nil if there was nothing to add.
+func (a *App) putTask(ph dateutil.Phrase, steps ...string) (day string, task store.Task, undo func()) {
+	today := a.Todo.TodayKey()
+	if ph.Repeat == nil || len(steps) > 0 && !ph.Repeat.On(today) {
 		day = cmp.Or(ph.Day, a.Todo.ViewDay())
+		if ph.Repeat != nil {
+			day = ph.Repeat.Next(today)
+		}
 		added := a.Todo.AddTaskOn(day, ph.Title, ph.Alarm)
 		if added == nil {
 			return "", task, nil
 		}
 		task = *added
-		return day, task, func() { a.Todo.TakeBack(day, task.ID) }
+		a.Todo.AddSteps(day, task.ID, steps)
+		comeNoMore := func() {}
+		if ph.Repeat != nil {
+			if undo, ok := a.Todo.RepeatTask(day, task.ID, ph.Repeat); ok {
+				comeNoMore = undo
+			}
+		}
+		return day, task, func() {
+			comeNoMore()
+			a.Todo.TakeBack(day, task.ID)
+		}
 	}
 
 	dt := a.Todo.AddDaily(ph.Title, *ph.Repeat)
@@ -81,11 +99,11 @@ func (a *App) putTask(ph dateutil.Phrase) (day string, task store.Task, undo fun
 	if ph.Alarm != "" {
 		a.Todo.SetDailyAlarm(dt.ID, ph.Alarm)
 	}
-	today := a.Todo.TodayKey()
 	tasks := a.Todo.TasksForDay(today)
 	if i := slices.IndexFunc(tasks, func(t store.Task) bool { return t.DailyID == dt.ID }); i >= 0 {
 		day, task = today, tasks[i]
 		a.Todo.MoveTaskIndex(i, 0)
+		a.Todo.AddSteps(day, task.ID, steps)
 	}
 	return day, task, func() {
 		a.Todo.RemoveDaily(dt.ID)
@@ -188,11 +206,10 @@ func (a *App) addPasted(c *ui.Context) {
 	a.pasted = nil
 	var undos []func()
 	for _, t := range slices.Backward(list) {
-		day, task, undo := a.putTask(a.readTask(t.title, a.Todo.ViewDay()))
+		day, _, undo := a.putTask(a.readTask(t.title, a.Todo.ViewDay()), t.steps...)
 		if undo == nil {
 			continue
 		}
-		a.Todo.AddSteps(day, task.ID, t.steps)
 		undos = append(undos, undo)
 		if day != a.Todo.ViewDay() {
 			elsewhere++
@@ -246,7 +263,7 @@ func (a *App) whenChip(c *ui.Context, when string, p Palette) ui.Element {
 		ui.Icon(c, IconClose).Size(9, 9).TextColor(p.Ink3)
 	})
 	if chip.Clicked() {
-		a.plainDraft, a.focusNewTask = true, true
+		a.plainDraft, a.focusNewTask = a.newTaskDraft, true
 	}
 	return chip
 }
@@ -281,7 +298,7 @@ func (a *App) renderNewTask(c *ui.Context, l *taskList, p Palette) {
 		}
 		add := outlineBtn(c, "添加", 14, p).Height(44).Padding(0, 18).Radius(10)
 		if (in.Submitted() || add.Clicked()) && a.addTask(c, a.readDraft()) {
-			a.newTaskDraft, a.plainDraft = "", false
+			a.newTaskDraft = ""
 		}
 	})
 }

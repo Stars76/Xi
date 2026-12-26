@@ -84,18 +84,19 @@ func (a *App) renderCalendarOverlay(c *ui.Context, p Palette) {
 		card.Children(func() {
 			ui.Row(c).FillWidth().Height(56).Padding(0, 22).AlignItems(ui.Center).
 				Background(p.Surface).BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Gap(8).Children(func() {
-				if iconBtn(c, IconLeft, "上个月", "上个月", p).Clicked() {
+				if a.turnBtn(c, IconLeft, "上个月", p).Clicked() {
 					turn(-1)
 				}
 				ui.Spacer(c)
 				ui.Textf(c, "%d年%d月", y, int(m)).Font(FontNum).FontSize(22).FontWeight(700).TextColor(p.Navy)
 				if y != now.Year() || m != now.Month() {
-					if outlineBtn(c, "回到本月", 11, p).Height(24).Padding(0, 9).Radius(999).Clicked() {
+					if back := outlineBtn(c, "回到本月", 11, p).Height(24).Padding(0, 9).Radius(999); back.Clicked() {
 						a.calMonth = time.Date(now.Year(), now.Month(), 1, 12, 0, 0, 0, time.Local)
+						a.turnedBack(back, "上个月")
 					}
 				}
 				ui.Spacer(c)
-				if iconBtn(c, IconRight, "下个月", "下个月", p).Clicked() {
+				if a.turnBtn(c, IconRight, "下个月", p).Clicked() {
 					turn(1)
 				}
 			})

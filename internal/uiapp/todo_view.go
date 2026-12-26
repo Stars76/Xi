@@ -205,7 +205,7 @@ func (a *App) renderDaySwitch(c *ui.Context, label string, p Palette) {
 		}{{-1, IconLeft, "前一天", ""}, {0, nil, "", label}, {1, IconRight, "后一天", ""}} {
 			if step.by == 0 {
 				ui.Text(c, step.text).Font(FontMono).FontSize(12).FontWeight(600).TextColor(p.Ink2).Padding(0, 4).SingleLine()
-			} else if iconBtn(c, step.icon, step.label, step.label, p).Size(24, 24).Clicked() {
+			} else if a.turnBtn(c, step.icon, step.label, p).Size(24, 24).Clicked() {
 				a.goDay(dateutil.ShiftDay(day, step.by))
 			}
 		}
@@ -228,8 +228,9 @@ func (a *App) renderDayHeader(c *ui.Context, l *taskList, p Palette) {
 			pageTitle(c, word, "事", p)
 			a.renderDaySwitch(c, dateutil.DayLabel(l.day, a.now().Year())+" "+dateutil.WeekdayLabel(l.day), p)
 		}
-		if outlineBtn(c, "回今天", 12, p).Height(28).Padding(0, 10).Clicked() {
+		if back := outlineBtn(c, "回今天", 12, p).Height(28).Padding(0, 10); back.Clicked() {
 			a.goDay(l.today)
+			a.turnedBack(back, "前一天")
 		}
 		ui.Spacer(c)
 		line := fmt.Sprintf("已安排 %d 项", len(l.open)+len(l.done))
@@ -407,7 +408,7 @@ func (a *App) renderFirstTask(c *ui.Context, p Palette) {
 		ui.Row(c).Gap(8).Wrap().Justify(ui.Center).Margin(6, 0, 0, 0).Children(func() {
 			for _, s := range firstTasks {
 				if outlineBtn(c.Key("first-"+s), s, 13, p).Radius(999).Clicked() {
-					a.newTaskDraft, a.plainDraft, a.focusNewTask = s, false, true
+					a.newTaskDraft, a.plainDraft, a.focusNewTask = s, "", true
 				}
 			}
 		})

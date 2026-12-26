@@ -133,6 +133,26 @@ func TestRescheduleRepeatingTask(t *testing.T) {
 	}
 }
 
+// The first of a repeating task that begins on a later day can move from there, and does not come again.
+func TestFirstOneMoves(t *testing.T) {
+	const thursday, friday = "2026-09-10", "2026-09-11"
+	for _, to := range []string{friday, "2026-09-09"} {
+		svc, _, next := newListEnv(t) // on Wednesday
+		id := svc.AddTaskOn(thursday, "交周报", "").ID
+		svc.RepeatTask(thursday, id, &dateutil.Repeat{Weekdays: []int{4}})
+		undo, _ := svc.RescheduleTask(thursday, id, to)
+		if to == friday {
+			next()
+			wantTitles(t, svc, thursday)
+			wantTitles(t, svc, friday, "交周报")
+			continue
+		}
+		undo()
+		next()
+		wantTitles(t, svc, thursday, "交周报")
+	}
+}
+
 func TestTasksOfTheWeek(t *testing.T) {
 	svc, _, next := newListEnv(t)
 	svc.AddDaily("站会纪要", dateutil.Repeat{Weekdays: []int{5, 3, 1}})

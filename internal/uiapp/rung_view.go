@@ -17,7 +17,8 @@ import (
 
 // rungAlarm is an alarm that nobody has answered yet.
 type rungAlarm struct {
-	task  string    // its ID, or that of the repeating task it is one of
+	task  string    // its ID, or "" while its day does not have it yet, as the computer has just woken up
+	daily string    // the repeating task it is one of, or ""
 	alarm string    // the time the task had then
 	at    time.Time // when it was due
 	rang  time.Time
@@ -28,12 +29,13 @@ type rungAlarm struct {
 func (a *App) alarmDue(title, body string, due []timer.DueAlarm) {
 	a.mu.Lock()
 	for _, d := range due {
-		id := d.Task.ID
-		if d.Task.DailyID != "" {
-			id = d.Task.DailyID
+		r := rungAlarm{d.Task.ID, d.Task.DailyID, d.Task.Alarm, d.At, a.now()}
+		if r.task == r.daily {
+			r.task = ""
 		}
-		a.rung = slices.DeleteFunc(a.rung, func(r rungAlarm) bool { return r.task == id })
-		a.rung = append(a.rung, rungAlarm{id, d.Task.Alarm, d.At, a.now()})
+		// It takes the place of the one before.
+		a.rung = slices.DeleteFunc(a.rung, func(o rungAlarm) bool { return o.task == d.Task.ID || r.daily != "" && o.daily == r.daily })
+		a.rung = append(a.rung, r)
 	}
 	a.mu.Unlock()
 	if a.Timer.Prefs().Sound {
@@ -52,38 +54,42 @@ func (a *App) openRung() {
 	a.OpenMainWindow()
 }
 
-// showRung has the main window show that task among today's.
+// showRung has the main window show that task in its list.
 func (a *App) showRung() {
 	a.navigate("")
-	if _, task, _ := a.lastRung(); task.ID != "" {
-		a.showTask(a.Todo.TodayKey(), task)
+	if _, day, task, _ := a.lastRung(); task.ID != "" {
+		a.showTask(day, task)
 	}
 }
 
-// lastRung returns the alarm that rang last, with its task among today's, and how many more there are. It
-// drops those that are settled: their task is done or gone, or is to remind at another time.
-func (a *App) lastRung() (r rungAlarm, task store.Task, more int) {
+// lastRung returns the alarm that rang last, with its task and the day that is on now, and how many more there
+// are. It drops those that are settled: their task is done, gone or put off, or is to remind at another time.
+func (a *App) lastRung() (r rungAlarm, day string, task store.Task, more int) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	var left []rungAlarm
 	for _, o := range a.rung {
-		tasks := a.Todo.TasksForDay(a.Todo.TodayKey())
-		i := slices.IndexFunc(tasks, func(t store.Task) bool {
-			return !t.Done && t.Alarm == o.alarm && (t.ID == o.task || t.DailyID == o.task)
-		})
+		if o.task == "" {
+			for _, t := range a.Todo.TasksForDay(dateutil.TodayKey(o.at)) {
+				if t.DailyID == o.daily {
+					o.task = t.ID
+				}
+			}
+		}
+		on, t, ok := a.Todo.Find(o.task)
 		switch {
-		case i >= 0:
+		case ok && on <= a.Todo.TodayKey() && !t.Done && t.Alarm == o.alarm:
 			if task.ID != "" {
 				more++
 			}
-			r, task = o, tasks[i]
-		case a.now().Sub(o.rang) >= time.Minute: // until then the day may be about to begin, and bring it along
+			r, day, task = o, on, t
+		case o.task != "" || a.now().Sub(o.rang) >= time.Minute: // until then its day may be about to begin
 			continue
 		}
 		left = append(left, o)
 	}
 	a.rung = left
-	return r, task, more
+	return r, day, task, more
 }
 
 // answered takes an alarm off the strip.
@@ -93,16 +99,23 @@ func (a *App) answered(r rungAlarm) {
 	a.mu.Unlock()
 }
 
+// unanswered puts it back there.
+func (a *App) unanswered(r rungAlarm) {
+	a.mu.Lock()
+	a.rung = append(a.rung, r)
+	a.mu.Unlock()
+}
+
 // renderRung is the strip.
 func (a *App) renderRung(c *ui.Context, p Palette) {
-	r, task, more := a.lastRung()
+	r, day, task, more := a.lastRung()
 	if task.ID == "" {
 		return
 	}
-	day, now := a.Todo.TodayKey(), a.now()
-	when := r.alarm
-	if dateutil.TodayKey(r.at) != day {
-		when = "昨天 " + when
+	today, now := a.Todo.TodayKey(), a.now()
+	when := r.at.Format("15:04")
+	if on := dateutil.TodayKey(r.at); on != today {
+		when = dayName(on, now) + " " + when
 	}
 	ui.Row(c.Key("rung-"+task.ID)).FillWidth().MinHeight(46).Shrink(0).Padding(7, 12, 7, 18).Gap(8).AlignItems(ui.Center).
 		Background(p.AccentSoft).BorderWidth(0, 0, 1, 0).BorderColor(p.AccentVeil).Role(ui.RoleAlert).
@@ -125,7 +138,7 @@ func (a *App) renderRung(c *ui.Context, p Palette) {
 			a.showTask(day, task)
 		}
 
-		if ref := a.Timer.Snapshot().Timer.Task; ref == nil || ref.ID != task.ID {
+		if s := a.Timer.Snapshot().Timer; day == today && (s.Idle || s.Task == nil || s.Task.ID != task.ID) {
 			if outlineBtn(c.Key("rung-focus"), "开始专注", 13, p).Height(30).Shrink(0).Clicked() {
 				a.focusOn(c, task.ID, day, func() {
 					a.answered(r)
@@ -145,7 +158,7 @@ func (a *App) renderRung(c *ui.Context, p Palette) {
 			}
 			m.Separator()
 			if m.Item("推到明天").Chosen() {
-				a.rescheduleTask(c, day, task.ID, dateutil.ShiftDay(day, 1))
+				a.putOff(c, r, day, task)
 			}
 		}, ui.PopoverMenuButtonOptions{At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd})
 		if outlineBtn(c.Key("rung-done"), "完成", 13, p).Height(30).Shrink(0).Label("完成 " + task.Title).Clicked() {
@@ -166,9 +179,23 @@ func (a *App) snooze(c *ui.Context, r rungAlarm, day string, task store.Task, at
 	a.answered(r)
 	a.undoable(c, at.Format("15:04")+" 再提醒「"+shorten(task.Title)+"」", func() {
 		undo()
-		a.mu.Lock()
-		a.rung = append(a.rung, r)
-		a.mu.Unlock()
+		a.unanswered(r)
+	})
+}
+
+// putOff moves a task that has just reminded to tomorrow.
+func (a *App) putOff(c *ui.Context, r rungAlarm, day string, task store.Task) {
+	tomorrow := dateutil.ShiftDay(a.Todo.TodayKey(), 1)
+	undo, ok := a.moveTask(day, task.ID, tomorrow)
+	if !ok {
+		return
+	}
+	a.answered(r)
+	a.markStatsDirty()
+	a.undoable(c, a.movedTo(tomorrow), func() {
+		undo()
+		a.unanswered(r)
+		a.markStatsDirty()
 	})
 }
 

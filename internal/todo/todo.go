@@ -56,10 +56,10 @@ func (s *Service) persist() bool {
 		days[k] = s.state.Days[k]
 	}
 	res := s.st.SaveTasks(s.state.ViewDay, days)
+	if res.Error != "" && s.log != nil {
+		s.log.Error("保存今日事失败", res.Error)
+	}
 	if !res.OK {
-		if s.log != nil {
-			s.log.Error("保存今日事失败", res.Error)
-		}
 		return false
 	}
 	clear(s.changed)
@@ -346,25 +346,20 @@ func (s *Service) AddTaskOn(day, title, alarm string) *store.Task {
 	return &dd.Tasks[0]
 }
 
+// SetTaskTitle, SetTaskNote, SetSubTitle and AddSubtask take what has been typed about a task. They find it
+// on whatever day it is: it may have moved while that was being typed.
 func (s *Service) SetTaskTitle(id, title string) bool {
-	t, _ := s.findTask(id)
 	v := strings.TrimSpace(title)
-	if t == nil || v == "" {
-		return false
-	}
-	t.Title = v
-	s.persist()
-	return true
+	return v != "" && s.changeFound(id, func(t *store.Task) { t.Title = v })
 }
 
 // changeTask changes the task id of day, and reports whether it is there.
 func (s *Service) changeTask(day, id string, change func(*store.Task)) bool {
-	dd := s.day(day)
-	i := slices.IndexFunc(dd.Tasks, func(t store.Task) bool { return t.ID == id })
+	i := slices.IndexFunc(s.TasksForDay(day), func(t store.Task) bool { return t.ID == id })
 	if i < 0 {
 		return false
 	}
-	change(&dd.Tasks[i])
+	change(&s.day(dateutil.NormalizeKey(day)).Tasks[i])
 	s.persist()
 	return true
 }
@@ -377,6 +372,25 @@ func (s *Service) taskOf(day, id string) (store.Task, bool) {
 		}
 	}
 	return store.Task{}, false
+}
+
+// Find returns the task id, to look at, with the day that it is on.
+func (s *Service) Find(id string) (day string, t store.Task, ok bool) {
+	if t, ok := s.taskOf(s.state.ViewDay, id); ok {
+		return s.state.ViewDay, t, true
+	}
+	for day := range s.state.Days {
+		if t, ok := s.taskOf(day, id); ok {
+			return day, t, true
+		}
+	}
+	return "", store.Task{}, false
+}
+
+// changeFound is changeTask for a task on whatever day it is.
+func (s *Service) changeFound(id string, change func(*store.Task)) bool {
+	day, _, _ := s.Find(id)
+	return s.changeTask(day, id, change)
 }
 
 // SnoozeTask has a task of day remind once more, at a time of its own beside its alarm. undo takes that back.
@@ -457,9 +471,9 @@ func (s *Service) NotDone(day, id string) bool {
 	return true
 }
 
-// SetTaskNote sets the note of a task of the day in view, or takes it away for "".
+// SetTaskNote sets the note of a task, or takes it away for "".
 func (s *Service) SetTaskNote(id, note string) bool {
-	return s.changeTask(s.state.ViewDay, id, func(t *store.Task) { t.Note = strings.TrimSpace(note) })
+	return s.changeFound(id, func(t *store.Task) { t.Note = strings.TrimSpace(note) })
 }
 
 // TakeBack removes a task of day that has just been added, as if it had never been.
@@ -500,9 +514,7 @@ func (s *Service) RestoreTask(day string, task store.Task, idx int) bool {
 	}
 	dd.Tasks = slices.Insert(dd.Tasks, idx, task)
 	s.persist()
-	if day < s.TodayKey() {
-		s.RolloverOpenTasks()
-	}
+	s.catchUp(day)
 	return true
 }
 
@@ -521,7 +533,7 @@ func (s *Service) RescheduleTask(from, id, day string) (undo func() bool, ok boo
 	moved.Snooze = ""
 	src, dst := s.day(from), s.day(to)
 	idx := slices.IndexFunc(src.Tasks, func(t store.Task) bool { return t.ID == id })
-	dismiss := was.DailyID != "" && from == today && !src.DismissedDaily[was.DailyID]
+	dismiss := was.DailyID != "" && !src.DismissedDaily[was.DailyID] && (from == today || s.beginsOn(was.DailyID, from))
 	if dismiss {
 		src.DismissedDaily[was.DailyID] = true // or SyncDaily brings another one
 	}
@@ -553,8 +565,22 @@ func (s *Service) RescheduleTask(from, id, day string) (undo func() bool, ok boo
 		}
 		src.Tasks = slices.Insert(src.Tasks, min(idx, len(src.Tasks)), back)
 		s.persist()
+		s.catchUp(from)
 		return true
 	}, true
+}
+
+// catchUp carries on to today what has come back to day, if that has gone by since.
+func (s *Service) catchUp(day string) {
+	if day < s.TodayKey() {
+		s.RolloverOpenTasks()
+		s.SyncDaily()
+	}
+}
+
+// beginsOn reports whether day is the first on which the repeating task id comes.
+func (s *Service) beginsOn(id, day string) bool {
+	return slices.ContainsFunc(s.DailyConfig().Tasks, func(dt store.DailyTemplate) bool { return dt.ID == id && dt.From == day })
 }
 
 // MoveTask moves a task before or after another one in the list in view, today's or a later one.
@@ -628,17 +654,17 @@ func (s *Service) MoveTaskIndex(from, to int) bool {
 	return true
 }
 
-func (s *Service) AddSubtask(taskID, title string) *store.Subtask {
-	t, _ := s.findTask(taskID)
+func (s *Service) AddSubtask(taskID, title string) (sub *store.Subtask) {
 	v := strings.TrimSpace(title)
-	if t == nil || v == "" {
+	if v == "" {
 		return nil
 	}
-	sub := store.Subtask{ID: store.RandID("s"), Title: v, Minutes: 5, Done: false}
-	t.Subtasks = append(t.Subtasks, sub)
-	t.Done = false
-	s.persist()
-	return &t.Subtasks[len(t.Subtasks)-1]
+	s.changeFound(taskID, func(t *store.Task) {
+		t.Subtasks = append(t.Subtasks, store.Subtask{ID: store.RandID("s"), Title: v, Minutes: 5})
+		t.Done = false
+		sub = &t.Subtasks[len(t.Subtasks)-1]
+	})
+	return sub
 }
 
 // AddSteps adds steps to a task of day.
@@ -653,20 +679,18 @@ func (s *Service) AddSteps(day, id string, titles []string) {
 	})
 }
 
-func (s *Service) SetSubTitle(taskID, subID, title string) bool {
-	t, _ := s.findTask(taskID)
+func (s *Service) SetSubTitle(taskID, subID, title string) (ok bool) {
 	v := strings.TrimSpace(title)
-	if t == nil || v == "" {
+	if v == "" {
 		return false
 	}
-	for i := range t.Subtasks {
-		if t.Subtasks[i].ID == subID {
+	s.changeFound(taskID, func(t *store.Task) {
+		i := slices.IndexFunc(t.Subtasks, func(sub store.Subtask) bool { return sub.ID == subID })
+		if ok = i >= 0; ok {
 			t.Subtasks[i].Title = v
-			s.persist()
-			return true
 		}
-	}
-	return false
+	})
+	return ok
 }
 
 func (s *Service) ToggleSubtask(taskID, subID string) (justCompleted bool, allDone bool, ok bool) {
@@ -722,23 +746,12 @@ func (s *Service) DeleteSubtask(taskID, subID string) (undo func() bool, ok bool
 	s.persist()
 
 	return func() bool {
-		for day, b := range s.state.Days {
-			i := -1
-			if b != nil {
-				i = slices.IndexFunc(b.Tasks, func(t store.Task) bool { return t.ID == taskID })
-			}
-			if i < 0 {
-				continue
-			}
-			t := &s.day(day).Tasks[i]
+		return s.changeFound(taskID, func(t *store.Task) {
 			t.Subtasks = slices.Insert(t.Subtasks, min(idx, len(t.Subtasks)), was)
 			if t.Title == unnamedTask {
 				t.Title = title
 			}
-			s.persist()
-			return true
-		}
-		return false
+		})
 	}, true
 }
 
@@ -837,15 +850,22 @@ func (s *Service) SetDailyRepeat(id string, on dateutil.Repeat, busy string) boo
 	if r := s.st.SetJSON(store.KeyDaily, cfg); !r.OK {
 		return false
 	}
-	today := s.TodayKey()
-	if cfg.Tasks[i].On(today) {
+	if cfg.Tasks[i].On(s.TodayKey()) {
 		s.SyncDaily()
-		return true
+	} else {
+		s.withdraw(cfg.Tasks[i], busy)
 	}
-	came := s.nextOf(cfg.Tasks[i], today)
+	return true
+}
+
+// withdraw takes the task that dt has brought today off the list again, unless something has been done with it
+// or it is keep.
+func (s *Service) withdraw(dt store.DailyTemplate, keep string) {
+	today := s.TodayKey()
+	came := s.nextOf(dt, today)
 	untouched := func(t store.Task) bool {
 		created, _ := time.Parse(time.RFC3339Nano, t.CreatedAt)
-		return t.DailyID == id && t.ID != busy && dateutil.TodayKey(created) == today && // not moved here
+		return t.DailyID == dt.ID && t.ID != keep && dateutil.TodayKey(created) == today && // not moved here
 			t.Title == came.Title && !t.Done && t.Alarm == came.Alarm && t.Note == came.Note &&
 			slices.EqualFunc(t.Subtasks, came.Subtasks, func(a, b store.Subtask) bool { return a.Title == b.Title && a.Done == b.Done }) &&
 			!slices.ContainsFunc(s.st.HistoryBetween(today, today), func(h store.HistoryEntry) bool { return h.TaskID == t.ID })
@@ -855,7 +875,6 @@ func (s *Service) SetDailyRepeat(id string, on dateutil.Repeat, busy string) boo
 		dd.Tasks = slices.DeleteFunc(dd.Tasks, untouched)
 		s.persist()
 	}
-	return true
 }
 
 // RepeatTask has a task of day come back on the days of on, from that day on, or no more for nil. The task
@@ -866,8 +885,8 @@ func (s *Service) RepeatTask(day, id string, on *dateutil.Repeat) (undo func(), 
 		return nil, false
 	}
 	daily, title, alarm := t.DailyID, t.Title, t.Alarm
-	link := func(dailyID string) {
-		s.changeTask(day, id, func(t *store.Task) { t.DailyID = dailyID })
+	link := func(dailyID string) { // on whatever day it is by then
+		s.changeFound(id, func(t *store.Task) { t.DailyID = dailyID })
 	}
 	var next dateutil.Repeat
 	if on != nil {
@@ -888,8 +907,12 @@ func (s *Service) RepeatTask(day, id string, on *dateutil.Repeat) (undo func(), 
 			return nil, false
 		}
 		return func() {
+			s.withdraw(dt, id)
 			s.RemoveDaily(dt.ID)
 			link(daily)
+			s.changeFromToday(func(t store.Task) bool { return t.DailyID == dt.ID }, func(t *store.Task) { t.DailyID = "" })
+			day, _, _ := s.Find(id)
+			s.catchUp(day)
 		}, true
 	case on == nil:
 		back, ok := s.RemoveDaily(daily)

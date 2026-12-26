@@ -78,7 +78,7 @@ type App struct {
 	editingSubVal  string
 	plan           planAsk
 	moreTaskID     string       // the task whose menu is open below its last button
-	plainDraft     bool         // the times in the new task's title are a part of it
+	plainDraft     string       // what was in it when the user said that its times are a part of the title
 	pasted         []pastedTask // into the field for a new task, to be added on the next frame
 	noteTaskID     string       // the task whose note is being written
 	noteDraft      string
@@ -92,6 +92,7 @@ type App struct {
 	focusNewTask   bool   // Ctrl+N: focus the field for a new task on the next frame
 	keyTaskID      string // the task whose line the keyboard is on
 	focusTaskID    string // the task to put it on, on the next frame
+	focusTurn      string // the button to turn the page that gets it then
 	undos          []undoStep
 	mistake        mistake
 	toastFloor     float32   // what the messages stay above on this frame
@@ -775,6 +776,7 @@ func (a *App) onTimerEvent(ev timer.Event) {
 			a.timerDoneVisible = false
 			if a.MainWin != nil && !a.MainWin.IsDestroyed() && a.MainWin.IsVisible() {
 				a.openClockDialog(&a.timerShowSetup, false)
+				a.closeCalendar()
 				a.activeOverlay = "focus"
 				a.MainWin.Focus()
 			} else {
@@ -842,6 +844,9 @@ func (a *App) onTimerEvent(ev timer.Event) {
 // along, daily tasks appear, and pages that showed prev, the day that was today, follow.
 func (a *App) beginDay(prev string) {
 	a.Todo.BeginDay(prev)
+	if !a.editingList() {
+		a.settleEdits() // what they are about has stayed on its day
+	}
 	a.followBoundTask()
 	if a.calFrom == prev {
 		a.calFrom = a.Todo.TodayKey()
@@ -1205,16 +1210,24 @@ func (a *App) overlayOpen() bool {
 	case "stats":
 		return a.tlFormOpen
 	case "settings":
-		return a.editingDid != ""
+		return a.editingDid != "" && a.settingsTab == setDailies
 	}
 	return false
 }
 
 // editingList reports whether something is being written or chosen in the list of the day in view.
-func (a *App) editingList() bool {
+func (a *App) editingList() bool { return a.editedTask() != nil }
+
+// editedTask returns the task of that list which that is about, or nil.
+func (a *App) editedTask() *store.Task {
 	withStep, _, _ := strings.Cut(a.editingSubKey, "/")
 	open := []string{a.editingTaskID, withStep, a.subAddTaskID, a.noteTaskID, a.plan.task}
-	return slices.ContainsFunc(a.Todo.Tasks(), func(t store.Task) bool { return slices.Contains(open, t.ID) })
+	for _, t := range a.Todo.Tasks() {
+		if slices.Contains(open, t.ID) {
+			return &t
+		}
+	}
+	return nil
 }
 
 // primaryTimerAction is the start / pause / resume toggle shared by buttons and the Space shortcut.
@@ -1308,7 +1321,8 @@ func (a *App) StartTaskFocus(c *ui.Context, t store.Task) {
 // showClock opens the Focus Clock on a round that has just begun.
 func (a *App) showClock() {
 	a.closeClockDialogs(false)
-	a.bindPickOpen = false
+	a.closeCalendar()
+	a.leaveList()
 	a.timerDoneVisible = false
 	a.activeOverlay = "focus"
 	a.InvalidateAll()

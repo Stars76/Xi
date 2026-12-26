@@ -180,3 +180,22 @@ func TestSavedTasksAreCopies(t *testing.T) {
 		t.Fatalf("handed out before: %d days; stored title %q", len(before.Days), s.Tasks().Days["2026-09-09"].Tasks[0].Title)
 	}
 }
+
+// What the store does not take is left out, and must not keep the rest from being saved.
+func TestSavesWhatIsRight(t *testing.T) {
+	s := NewStore(t.TempDir(), nil)
+	t.Cleanup(func() { _ = s.Flush() })
+	s.Load()
+	s.SaveTasks("2026-09-09", map[string]*DayBucket{"2026-09-08": oneTask("寄信")})
+	r := s.SaveTasks("2026-09-09", map[string]*DayBucket{
+		"":           oneTask("没有日子的"),
+		"2026-09-09": {Tasks: []Task{{ID: "空的"}, {ID: "a", Title: "写周报"}}},
+	})
+	if !r.OK || !strings.Contains(r.Error, "日期键非法") || !strings.Contains(r.Error, "既无标题") {
+		t.Errorf("saving says %+v", r)
+	}
+	days := s.Tasks().Days
+	if len(days) != 2 || len(days["2026-09-08"].Tasks) != 1 || len(days["2026-09-09"].Tasks) != 1 || days["2026-09-09"].Tasks[0].Title != "写周报" {
+		t.Errorf("saved are %+v", days)
+	}
+}

@@ -224,3 +224,37 @@ func TestUntitledTaskWithoutSteps(t *testing.T) {
 		t.Fatalf("stored tasks: %+v", got)
 	}
 }
+
+// A change for a task that is not there makes no day for it, which the store would not take.
+func TestChangeOfNoTask(t *testing.T) {
+	svc, st, _ := newListEnv(t)
+	id := svc.AddTask("写周报").ID
+	svc.AddSteps("", id, []string{"列提纲"})
+	svc.AddSteps("2026-09-20", id, []string{"列提纲"})
+	if n := len(svc.Days()); n != 1 {
+		t.Errorf("there are %d days, want 1", n)
+	}
+	svc.AddTask("买菜")
+	if got := titles(st.Tasks().Days["2026-09-09"].Tasks); got != "买菜,写周报" {
+		t.Errorf("saved are %q", got)
+	}
+}
+
+// What is typed about a task goes to it, though it has moved on by then.
+func TestTypedForATaskThatMoved(t *testing.T) {
+	const today, tomorrow = "2026-09-09", "2026-09-10"
+	svc, _, _ := newListEnv(t)
+	id := svc.AddTask("写周报").ID
+	step := svc.AddSubtask(id, "列提纲").ID
+	svc.RescheduleTask(today, id, tomorrow)
+	if !svc.SetTaskTitle(id, "写月报") || !svc.SetTaskNote(id, "要点") || !svc.SetSubTitle(id, step, "列大纲") || svc.AddSubtask(id, "发出去") == nil {
+		t.Error("not all of it was taken")
+	}
+	task := svc.TasksForDay(tomorrow)[0]
+	if len(task.Subtasks) != 2 || task.Title+task.Note+task.Subtasks[0].Title+task.Subtasks[1].Title != "写月报要点列大纲发出去" {
+		t.Errorf("tomorrow has %+v", task)
+	}
+	if svc.SetTaskTitle("gone", "写月报") || svc.SetTaskNote("gone", "要点") || svc.SetSubTitle(id, "gone", "列大纲") || svc.AddSubtask("gone", "发出去") != nil {
+		t.Error("something was taken for what is not there")
+	}
+}

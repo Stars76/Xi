@@ -95,15 +95,20 @@ func (a *App) renderRangeNav(c *ui.Context, sum rangeSummary, p Palette) {
 		a.statsShowAllRecs, a.statsAllTasks, a.rangeDay = false, false, ""
 	}
 	ui.Row(c.Key("range-nav")).Grow(1).MinWidth(0).Gap(2).Padding(4, 0, 0, 0).AlignItems(ui.Center).Children(func() {
-		if iconBtn(c, IconLeft, last, last, p).Size(24, 24).Disabled(!sum.Earlier).Clicked() {
+		if a.turnBtn(c, IconLeft, last, p).Size(24, 24).Disabled(!sum.Earlier).Clicked() {
 			turn(*back + 1)
 		}
 		ui.Text(c, name).FontSize(13).FontWeight(600).FontFeatures("tnum").TextColor(p.Ink2).SingleLine()
-		if iconBtn(c, IconRight, next, next, p).Size(24, 24).Disabled(*back == 0).Clicked() {
-			turn(*back - 1)
+		if b := a.turnBtn(c, IconRight, next, p).Size(24, 24).Disabled(*back == 0); b.Clicked() {
+			if turn(*back - 1); *back == 0 {
+				a.turnedBack(b, last)
+			}
 		}
-		if *back > 0 && outlineBtn(c, this, 12, p).Height(26).Padding(0, 10).Margin(0, 0, 0, 4).Label("回到"+this).Clicked() {
-			turn(0)
+		if *back > 0 {
+			if b := outlineBtn(c, this, 12, p).Height(26).Padding(0, 10).Margin(0, 0, 0, 4).Label("回到" + this); b.Clicked() {
+				turn(0)
+				a.turnedBack(b, last)
+			}
 		}
 		ui.Spacer(c)
 		if w, _ := c.Size(); period == "week" && w >= railBelowWidth { // or else it is on the page for a day

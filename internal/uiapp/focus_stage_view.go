@@ -111,8 +111,9 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 				}
 			})
 
-			// Center floating numeral + primary controls
-			ui.Column(c).Grow(1).FillWidth().Center().Gap(14).Children(func() {
+			// Center floating numeral + primary controls. They keep their height: in a low window the card gives way.
+			ui.Spacer(c)
+			ui.Column(c).Shrink(0).FillWidth().Center().Gap(14).Children(func() {
 				a.renderCountdown(c, snap, false, &dry, p)
 				a.renderRoundName(c, t, false, &dry, p)
 				ui.Row(c).Margin(4, 0, 0, 0).Gap(10).AlignItems(ui.Center).Children(func() {
@@ -143,8 +144,10 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 				})
 			})
 
+			ui.Spacer(c).MinHeight(12)
+
 			// Bottom unified Task Context Card (live subtasks checklist OR 1-click task binder!)
-			bottom := ui.Row(c.Key("stage-bottom")).FillWidth().Justify(ui.Center)
+			bottom := ui.Row(c.Key("stage-bottom")).FillWidth().MinHeight(0).Justify(ui.Center).AlignItems(ui.Stretch)
 			a.keepClear(c, bottom)
 			bottom.Children(func() {
 				if boundTask != nil {
@@ -191,6 +194,9 @@ func (a *App) renderStageBoundTaskCard(c *ui.Context, taskDay string, task store
 					a.checkRippleID = task.ID
 					a.checkRippleAt = time.Now()
 					a.stageSea.PulseTaskWave(a.now())
+				}
+				if day, _, ok := a.Todo.Find(task.ID); ok {
+					a.Timer.MoveTask(task.ID, day) // one without a day is done today
 				}
 				a.markStatsDirty()
 			}

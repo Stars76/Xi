@@ -1,6 +1,7 @@
 package dateutil
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -26,7 +27,7 @@ const (
 	week    = `(?:周|星期|礼拜)`
 	weekday = `[一二三四五六日天]`
 	dayPart = `(凌晨|清晨|早上|早晨|上午|中午|下午|傍晚|晚上|夜里)`
-	minutes = `(半|一刻|三刻|整|钟|\d{2}分?|[一二三四五]?十[一二三四五六七八九]?分?)`
+	minutes = `(半钟?|一刻|三刻|整|钟|\d{2}分?|零[\d一二三四五六七八九]分?|[\d一二三四五六七八九]分|[一二三四五]?十[一二三四五六七八九]?分?)`
 	after   = `(?:之后|以后|后)`
 )
 
@@ -60,7 +61,7 @@ func (s saying) closeBy() saying {
 
 const (
 	notDay  = "的前之以到至~-—–和与及、/起"
-	notTime = "的前后之以左多到至~～-—–/:0123456789"
+	notTime = "的前后之以左多到至~～-—–/:0123456789钟"
 	counted = "次遍回趟篇本个封章节场顿件条张部集首幅页题份只项天小" // 每周三次 is not on Wednesdays
 )
 
@@ -76,8 +77,12 @@ var sayings = []saying{
 	say(aRepeat, `每个?周末`, "的", func(r *phraseReader, _ []string) bool { return r.repeat(Repeat{Weekdays: []int{6, 7}}) }),
 	say(aRepeat, `每个?`+week+`(`+weekday+`)(?:到|至|-|~|—|–)`+week+`?(`+weekday+`)`, "的", func(r *phraseReader, m []string) bool {
 		var days []int
-		for d := weekdayOf(m[1]); d <= weekdayOf(m[2]); d++ {
-			days = append(days, d)
+		from, to := weekdayOf(m[1]), weekdayOf(m[2])
+		if to < from {
+			to += 7 // over the weekend
+		}
+		for d := from; d <= to; d++ {
+			days = append(days, (d-1)%7+1)
 		}
 		return len(days) > 1 && r.repeat(Repeat{Weekdays: days})
 	}),
@@ -92,7 +97,7 @@ var sayings = []saying{
 	}),
 	say(aRepeat, `每个?`+week+`一次`, "的", func(r *phraseReader, _ []string) bool { return r.repeat(Repeat{Weekdays: []int{Weekday(r.today)}}) }),
 	say(aRepeat, `每个?月(?:底|末|最后一天)`, "的", func(r *phraseReader, _ []string) bool { return r.repeat(Repeat{MonthDay: 31}) }),
-	say(aRepeat, `每个?月的?`+number+`[日号]`, "的", func(r *phraseReader, m []string) bool {
+	say(aRepeat, `每个?月的?`+number+`[日号]`, notDay, func(r *phraseReader, m []string) bool {
 		n := numeral(m[1])
 		return n >= 1 && n <= 31 && r.repeat(Repeat{MonthDay: n})
 	}),
@@ -163,6 +168,7 @@ var tonight = regexp.MustCompile(`(^|\s)今([早晚])上?(\s?(?:\d{1,2}:\d{2}|` 
 type phraseReader struct {
 	now   time.Time
 	today string
+	list  string // the day it is for if it names none, or ""
 	out   Phrase
 	said  [3]bool
 	// The time as it was said. What it means can depend on the day, which may come later in the line.
@@ -173,10 +179,11 @@ type phraseReader struct {
 
 // ReadPhrase takes the words for the day, for how it comes back and for the time off the beginning and the
 // end of a task as it was typed. The title is as it was where there are none, or where nothing else is.
-func ReadPhrase(typed string, now time.Time) Phrase {
+// The task is for day if it names none itself, or for no day in particular if that is "".
+func ReadPhrase(typed, day string, now time.Time) Phrase {
 	typed = strings.TrimSpace(typed)
 	plain := Phrase{Title: typed}
-	r := &phraseReader{now: now, today: TodayKey(now)}
+	r := &phraseReader{now: now, today: TodayKey(now), list: day}
 
 	// The words are looked for in half, which is rest rune for rune, with the digits as they should be.
 	rest := tonight.ReplaceAllString(shortDays.ReplaceAllString(typed, "${1}${2}天${3}上"), "${1}今天${2}上${3}")
@@ -209,18 +216,36 @@ func ReadPhrase(typed string, now time.Time) Phrase {
 	return r.out
 }
 
-// ReadTime reads a time of day however it is typed: "16:30", "930", "下午四点半".
-func ReadTime(typed string, now time.Time) (hhmm string, ok bool) {
+// ReadTime reads a time of day however it is typed: "16:30", "930", "下午四点半". It is for a task of day, or of
+// no day in particular for "".
+func ReadTime(typed, day string, now time.Time) (hhmm string, ok bool) {
 	if hhmm, ok := NormalizeAlarm(typed); ok {
 		return hhmm, true
 	}
 	const title = "事"
-	p := ReadPhrase(title+" "+typed, now)
+	p := ReadPhrase(title+" "+typed, day, now)
 	return p.Alarm, p.Alarm != "" && p.Title == title && p.Day == "" && p.Repeat == nil
 }
 
 // between reports whether r can stand between the words for a time and the title.
 func between(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(",，、;；", r) }
+
+// pointing is what 点 can begin after a weekday where it does not end an hour: 每周一三点名.
+var pointing = regexp.MustCompile(`^点(?:[名餐菜货灯香赞]|外卖|奶茶|咖啡)`)
+
+// begins looks for the saying at the beginning of s. Of the days of the week the last is left to the time if it
+// is the hour: 每周五五点, 每周一、三点.
+func (w saying) begins(s string) []string {
+	m := w.first.FindStringSubmatch(s)
+	if m == nil || w.kind != aRepeat || !strings.HasPrefix(s[len(m[0]):], "点") || pointing.MatchString(s[len(m[0]):]) {
+		return m
+	}
+	_, hour := utf8.DecodeLastRuneInString(m[0])
+	if days := w.first.FindStringSubmatch(strings.TrimRight(m[0][:len(m[0])-hour], "、,，和及/")); days != nil {
+		return days
+	}
+	return m
+}
 
 // next finds something said about a time at the beginning of s, or else at its end, and returns how many
 // runes that is.
@@ -229,7 +254,7 @@ func (r *phraseReader) next(s string) (n int, first bool) {
 		if r.said[w.kind] || w.kind != aTime && (r.said[aDay] || r.said[aRepeat]) {
 			continue
 		}
-		if m := w.first.FindStringSubmatch(s); m != nil {
+		if m := w.begins(s); m != nil {
 			after, _ := utf8.DecodeRuneInString(s[len(m[0]):])
 			tail, _ := utf8.DecodeRuneInString(strings.TrimSpace(s[len(m[0]):]))
 			if !(w.apart && !unicode.IsSpace(after)) && !strings.ContainsRune(w.not, tail) && w.read(r, m) {
@@ -298,10 +323,11 @@ func (r *phraseReader) settle() bool {
 			h += 12
 		}
 	case "":
-		// People say the hours of the day by twelve: four is in the afternoon, and nine in the evening once
-		// it is past nine in the morning.
-		past := (r.out.Day == "" || r.out.Day == r.today) && r.out.Repeat == nil && fmt.Sprintf("%02d:%02d", h, r.minute) <= r.now.Format("15:04")
-		if r.spoken && h >= 1 && (h <= 4 || h < 12 && past) {
+		// People say the hours of the day by twelve: four is in the afternoon, and nine in the evening if that
+		// is still to come today while nine in the morning has gone by.
+		today := cmp.Or(r.out.Day, r.list) == r.today && r.out.Repeat == nil
+		now := r.now.Hour()*60 + r.now.Minute() - r.minute
+		if r.spoken && h >= 1 && (h <= 4 || h < 12 && today && h*60 <= now && now < (h+12)*60) {
 			h += 12
 		}
 	}
@@ -348,12 +374,12 @@ func minuteOf(s string) int {
 	switch s {
 	case "", "整", "钟":
 		return 0
-	case "半":
+	case "半", "半钟":
 		return 30
 	case "一刻":
 		return 15
 	case "三刻":
 		return 45
 	}
-	return numeral(strings.TrimSuffix(s, "分"))
+	return numeral(strings.TrimPrefix(strings.TrimSuffix(s, "分"), "零"))
 }

@@ -107,16 +107,7 @@ func (a *App) renderTaskRow(c *ui.Context, idx int, task store.Task, l *taskList
 
 	editing := a.editingTaskID == task.ID
 	if !editing && a.keyTaskID == task.ID {
-		switch {
-		case row.Shortcut(0, ui.KeyF2):
-			a.startTitle(task)
-		case row.Shortcut(0, ui.KeyDelete):
-			a.deleteTask(c, task)
-		case canSort && row.Shortcut(ui.Alt, ui.KeyUp):
-			a.shiftTask(task.ID, -1)
-		case canSort && row.Shortcut(ui.Alt, ui.KeyDown):
-			a.shiftTask(task.ID, 1)
-		}
+		a.taskKeys(c, row, task, l)
 	}
 	row.PopoverMenu(func(m *ui.Menu) { a.taskMenu(c, m, task, l) })
 
@@ -289,6 +280,21 @@ func (a *App) taskMenu(c *ui.Context, m *ui.Menu, task store.Task, l *taskList) 
 	}
 }
 
+// taskKeys has the keys of that menu work on the line of the task, which has the keyboard.
+func (a *App) taskKeys(c *ui.Context, row ui.Element, task store.Task, l *taskList) {
+	canSort := l.day >= l.today
+	switch {
+	case row.Shortcut(0, ui.KeyF2):
+		a.startTitle(task)
+	case row.Shortcut(0, ui.KeyDelete):
+		a.deleteTask(c, task)
+	case canSort && row.Shortcut(ui.Alt, ui.KeyUp):
+		a.shiftTask(task.ID, -1)
+	case canSort && row.Shortcut(ui.Alt, ui.KeyDown):
+		a.shiftTask(task.ID, 1)
+	}
+}
+
 // renderTaskInfo is what the line tells of a task beside its title.
 func (a *App) renderTaskInfo(c *ui.Context, task store.Task, l *taskList, current bool, p Palette) {
 	if current {
@@ -310,7 +316,7 @@ func (a *App) renderTaskInfo(c *ui.Context, task store.Task, l *taskList, curren
 			Tooltip("从" + dayName(task.RolledFrom, a.now()) + "顺延过来")
 	}
 	if task.DailyID != "" {
-		a.renderRepeatBadge(c, task, p)
+		a.renderRepeatBadge(c, task, l.canPlan(task), p)
 	}
 	if mins := l.totals[task.ID]; mins > 0 {
 		badgeChip(c, fmt.Sprintf("%d分", mins), p.CreditBg, p.Ink2, ui.Transparent).
@@ -496,7 +502,8 @@ func (a *App) renderStep(c *ui.Context, task store.Task, sub store.Subtask, key 
 			done, _, _ := a.Todo.ToggleSubtask(task.ID, sub.ID)
 			a.markStatsDirty()
 			if done {
-				a.sayDoneToday(c, task)
+				a.settleTask(task.ID)
+				a.sayDoneToday(c, task, sub.ID)
 			}
 		}
 		if a.editingSubKey == name {
@@ -540,6 +547,7 @@ func (a *App) renderStep(c *ui.Context, task store.Task, sub store.Subtask, key 
 // toggleTask checks a task off, or opens it again. For the keyboard, which would be left without its
 // place as the line goes to the finished ones, the next task takes its turn.
 func (a *App) toggleTask(c *ui.Context, task store.Task, byKey bool) {
+	a.settleTask(task.ID)
 	next := a.neighbour(task.ID)
 	done, ok := a.Todo.ToggleTask(task.ID)
 	if !ok {
@@ -549,7 +557,7 @@ func (a *App) toggleTask(c *ui.Context, task store.Task, byKey bool) {
 		a.checkRippleID = task.ID
 		a.checkRippleAt = time.Now()
 		a.stageSea.PulseTaskWave(a.now())
-		a.sayDoneToday(c, task)
+		a.sayDoneToday(c, task, "")
 	}
 	if byKey {
 		a.goToTask(next)
@@ -557,8 +565,9 @@ func (a *App) toggleTask(c *ui.Context, task store.Task, byKey bool) {
 	a.markStatsDirty()
 }
 
-// sayDoneToday tells where a task has gone that is done without having had a day.
-func (a *App) sayDoneToday(c *ui.Context, task store.Task) {
+// sayDoneToday tells where a task has gone that is done without having had a day. step is the one that was the
+// last to do, or "".
+func (a *App) sayDoneToday(c *ui.Context, task store.Task, step string) {
 	if a.Todo.ViewDay() != dateutil.Someday {
 		return
 	}
@@ -566,6 +575,7 @@ func (a *App) sayDoneToday(c *ui.Context, task store.Task) {
 	a.Timer.MoveTask(task.ID, today)
 	a.undoable(c, "已完成「"+shorten(task.Title)+"」，记在今天", func() {
 		if a.Todo.NotDone(today, task.ID) {
+			a.Todo.ToggleSubtaskInDay(dateutil.Someday, task.ID, step)
 			a.Timer.MoveTask(task.ID, dateutil.Someday)
 		}
 		a.markStatsDirty()
@@ -573,6 +583,7 @@ func (a *App) sayDoneToday(c *ui.Context, task store.Task) {
 }
 
 func (a *App) deleteTask(c *ui.Context, task store.Task) {
+	a.settleTask(task.ID) // for the undo
 	day, next, byKey := a.Todo.ViewDay(), a.neighbour(task.ID), a.keyTaskID == task.ID
 	removed, idx, ok := a.Todo.DeleteTask(task.ID)
 	if !ok {
@@ -640,8 +651,20 @@ func (a *App) comesBefore(x, y string) bool {
 }
 
 func (a *App) foldTask(id string) {
+	a.settleTask(id)
 	a.collapsed[id] = !a.collapsed[id]
 	a.saveTodoViewPrefs()
+}
+
+// settleTask is settleEdits for one task, which is about to go out of sight. What is being chosen for it goes too.
+func (a *App) settleTask(id string) {
+	withStep, _, _ := strings.Cut(a.editingSubKey, "/")
+	if slices.Contains([]string{a.editingTaskID, withStep, a.subAddTaskID, a.noteTaskID}, id) {
+		a.settleEdits()
+	}
+	if a.plan.task == id {
+		a.plan = planAsk{}
+	}
 }
 
 func (a *App) startTitle(task store.Task) {

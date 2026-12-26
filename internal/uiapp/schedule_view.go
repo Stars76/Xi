@@ -1,6 +1,7 @@
 package uiapp
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -200,6 +201,7 @@ func fullDayName(day string, now time.Time, week string) string {
 
 // moveTask moves a task from one day to another, with what the timer knows of it.
 func (a *App) moveTask(from, id, day string) (undo func(), ok bool) {
+	a.settleTask(id)
 	back, ok := a.Todo.RescheduleTask(from, id, day)
 	if !ok {
 		return nil, false
@@ -282,7 +284,14 @@ func (a *App) settlePlan(c *ui.Context, task store.Task, day string) {
 	alarm := ""
 	if strings.TrimSpace(ask.alarm) != "" {
 		var ok bool
-		if alarm, ok = dateutil.ReadTime(ask.alarm, now); !ok {
+		on := cmp.Or(day, from)
+		switch {
+		case ask.repeat.repeat(on) != nil:
+			on = ""
+		case on == dateutil.Someday:
+			on = a.Todo.TodayKey()
+		}
+		if alarm, ok = dateutil.ReadTime(ask.alarm, on, now); !ok {
 			a.mistake = mistake{ask.alarm, "没认出来，试试 8:30 或“下午3点”"}
 			return
 		}
@@ -325,7 +334,7 @@ func (a *App) settlePlan(c *ui.Context, task store.Task, day string) {
 		}
 		if alarm != task.Alarm {
 			what := "不再提醒"
-			if task.Alarm = alarm; alarm != "" && day == from {
+			if task.Alarm, task.Snooze = alarm, ""; alarm != "" && day == from {
 				what = a.alarmPromise(task)
 			} else if alarm != "" {
 				what = alarm + " 提醒"
@@ -431,7 +440,7 @@ func (a *App) closePlan() {
 }
 
 // renderRepeatBadge marks a task that comes back.
-func (a *App) renderRepeatBadge(c *ui.Context, task store.Task, p Palette) {
+func (a *App) renderRepeatBadge(c *ui.Context, task store.Task, canPlan bool, p Palette) {
 	label, tip := "重复", "已不再重复" // its template has been deleted
 	if on := a.repeatOf(task); on != nil {
 		label, tip = repeatBadge(*on), repeatLabel(*on)+"重复"
@@ -440,7 +449,7 @@ func (a *App) renderRepeatBadge(c *ui.Context, task store.Task, p Palette) {
 	b.Children(func() {
 		ui.Text(c, label).FontSize(11).FontWeight(700).FontFeatures("tnum").TextColor(p.BlueDeep).SingleLine()
 	})
-	if b.Clicked() {
+	if canPlan && b.Clicked() {
 		a.openPlan(task)
 	}
 }

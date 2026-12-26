@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Stars76/Xi/internal/dateutil"
 	"github.com/Stars76/Xi/internal/notes"
 	"github.com/egoist/mygo/ui"
 )
@@ -223,5 +224,56 @@ func TestPagesOfTheSettings(t *testing.T) {
 	clickAll(t, tt, "全部设置")
 	if a.activeOverlay != "settings" || a.settingsTab != setGeneral || a.timerShowSet {
 		t.Errorf("全部设置 leads to %q, page %d", a.activeOverlay, a.settingsTab)
+	}
+}
+
+// Without a choice of its own a new repeating task comes on the weekday of today, though the app was opened on
+// another day.
+func TestNewRepeatingTaskAfterMidnight(t *testing.T) {
+	c := &shotClock{wall: time.Date(2026, 9, 9, 22, 0, 0, 0, time.Local)} // a Wednesday
+	a := newClockApp(t, t.TempDir(), c)
+	tt := ui.NewTester(a.MainView, 1060, 1100)
+	tt.Frame()
+	c.advance(12 * time.Hour)
+	a.beginDay("2026-09-09")
+	openSettings(a, setDailies)
+	tt.Frame()
+	clickAll(t, tt, "新重复任务")
+	tt.Type("交周报")
+	clickAll(t, tt, "每周")
+	tt.Frame()
+	if el, _ := tt.Access("每周四"); !el.Checked {
+		t.Error("Thursday is not chosen")
+	}
+	clickAll(t, tt, "添加")
+	if got := a.Todo.DailyConfig().Tasks; len(got) != 1 || repeatLabel(got[0].Repeat) != "每周四" {
+		t.Errorf("there is %+v", got)
+	}
+}
+
+// A repeating task that is being changed waits on its page, and keeps no other from working.
+func TestEditorOnAnotherPageOfTheSettings(t *testing.T) {
+	a, tt := settingsApp(t, setDailies)
+	a.Todo.AddDaily("背单词", dateutil.Repeat{})
+	tt.Frame()
+	hover(t, tt, "背单词")
+	clickAll(t, tt, "修改重复任务 背单词")
+	press(tt, ui.Ctrl, ui.KeyA)
+	tt.Type("背五十个单词")
+	tt.Frame()
+	clickAll(t, tt, "数据与关于")
+	if press(tt, ui.Ctrl, ui.Key1); a.activeOverlay != "" {
+		t.Error("Ctrl+1 does nothing")
+	}
+	openSettings(a, setData)
+	tt.Frame()
+	if press(tt, 0, ui.KeyEscape); a.activeOverlay != "" {
+		t.Error("Escape does nothing")
+	}
+	openSettings(a, setDailies)
+	tt.Frame()
+	press(tt, 0, ui.KeyEnter)
+	if got := dailies(a); got != "背五十个单词" {
+		t.Errorf("there is %q", got)
 	}
 }

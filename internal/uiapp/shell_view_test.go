@@ -190,3 +190,54 @@ func TestNothingToUndoInOtherData(t *testing.T) {
 	press(tt, ui.Ctrl, ui.KeyZ)
 	wantTasks(t, a, "")
 }
+
+// While a round runs, every list says how long it still takes, in a window of any width.
+func TestTheTimeIsOnEveryPage(t *testing.T) {
+	for _, w := range []int{1060, 880, 720} {
+		a, tt := listApp(t, w, 640, "写周报")
+		a.Timer.StartTask(a.Todo.Tasks()[0].ID, a.Todo.TodayKey(), false)
+		for _, day := range []string{"2026-09-09", "2026-09-10", "2026-09-08", dateutil.Someday} {
+			a.goDay(day)
+			tt.Frame()
+			tt.Frame()
+			if !tt.HasText("25:00") {
+				t.Errorf("%d wide, the list of %s does not show the time", w, day)
+			}
+		}
+	}
+}
+
+// Whatever else is there, the buttons of the Focus Clock are not covered by the card of the task.
+func TestCardMakesRoomForTheClock(t *testing.T) {
+	for _, v := range []struct {
+		w, h   int
+		scale  float32
+		banner bool
+	}{{720, 560, 1, false}, {720, 560, 1, true}, {1060, 780, 1.5, true}, {1060, 780, 1, false}} {
+		c := &shotClock{wall: time.Date(2026, 9, 9, 16, 29, 50, 0, time.Local)}
+		a := newClockApp(t, t.TempDir(), c)
+		day := a.Todo.TodayKey()
+		a.Todo.AddTaskOn(day, "寄快递", "16:30")
+		id := a.Todo.AddTask("写方案").ID
+		a.Todo.AddSteps(day, id, []string{"列提纲", "核对数据", "补充图表", "发给大家看", "收集意见"})
+		a.Todo.SetTaskNote(id, "会议号 482 113 907\n带上三季度的数据")
+		tt := ui.NewTesterWith(a.MainView, v.w, v.h, ui.TesterOptions{Preferences: ui.Preferences{TextScale: v.scale}})
+		if v.banner {
+			a.notices = []notice{{text: "数据文件上次没有读出来，已经从备份恢复", label: "打开数据文件夹", do: func() {}}}
+		}
+		a.Timer.StartTask(id, day, false)
+		a.navigate("focus")
+		tt.Frame()
+		a.Alarm.Tick()
+		letPass(a, c, tt, 10*time.Second)
+		wantRung(t, tt, "16:30 的提醒：寄快递")
+		pause, _ := tt.Access("暂停")
+		tick, _ := tt.Access("舞台完成 写方案")
+		if bottom := pause.Bounds.Y + pause.Bounds.H; bottom+24 > tick.Bounds.Y {
+			t.Errorf("%dx%d, text x%g, banner %v: 暂停 ends at %.0f, and the card has its tick at %.0f", v.w, v.h, v.scale, v.banner, bottom, tick.Bounds.Y)
+		}
+		if bottom := tick.Bounds.Y + tick.Bounds.H; tick.Offscreen || bottom > float32(v.h) {
+			t.Errorf("%dx%d, text x%g, banner %v: the card is out of sight", v.w, v.h, v.scale, v.banner)
+		}
+	}
+}

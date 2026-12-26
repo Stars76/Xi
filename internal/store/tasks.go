@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"maps"
+	"slices"
 	"strings"
 )
 
@@ -75,7 +76,8 @@ func (s *Store) Tasks() FocusState {
 	return *s.tasksLocked()
 }
 
-// SaveTasks stores the given days, and viewDay as the day in view. All other days stay as they are.
+// SaveTasks stores the given days, and viewDay as the day in view. All other days stay as they are. What does
+// not fit the format is left out, which the result has in Error, for the rest to be saved all the same.
 func (s *Store) SaveTasks(viewDay string, days map[string]*DayBucket) SetResult {
 	raw, err := json.Marshal(FocusState{ViewDay: viewDay, Days: days})
 	if err != nil {
@@ -83,18 +85,25 @@ func (s *Store) SaveTasks(viewDay string, days map[string]*DayBucket) SetResult 
 	}
 	var errs, repaired, dropped []string
 	checked := validateFocusState(raw, KeyStateV2, &errs, &repaired, &dropped) // a copy, out of the caller's reach
-	if errs = append(errs, dropped...); len(errs) > 0 {
-		return SetResult{Error: "值不符合结构要求：" + strings.Join(errs[:min(3, len(errs))], "；")}
+	wrong := slices.Concat(errs, dropped)
+	res := SetResult{OK: checked != nil}
+	if len(wrong) > 0 {
+		res.Error = "值不符合结构要求：" + strings.Join(wrong[:min(3, len(wrong))], "；")
+	}
+	if !res.OK {
+		return res
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	all := maps.Clone(s.tasksLocked().Days) // others may be reading the map
 	for k := range days {
-		all[k] = checked.Days[k]
+		if day := checked.Days[k]; day != nil {
+			all[k] = day
+		}
 	}
 	s.tasks = &FocusState{ViewDay: checked.ViewDay, Days: all}
 	delete(s.data, KeyStateV2)
 	s.dirty = true
 	s.scheduleFlushLocked(FlushDebounce)
-	return SetResult{OK: true}
+	return res
 }

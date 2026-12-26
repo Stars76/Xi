@@ -165,3 +165,25 @@ func TestWeeksInANarrowWindow(t *testing.T) {
 		t.Fatalf("%.0f of the %.0f wide name show, and the button is at %v, the tabs at %v", n.W, full, back, tabs)
 	}
 }
+
+// To turn the page with the keyboard leaves it where it is, though the head of the page is another one then.
+func TestTurningPagesByKeyboard(t *testing.T) {
+	a, tt := rangeApp(t, 1060, 780)
+	for _, step := range []struct{ page, press, focus string }{
+		{"stats", "上一周", "上一周"}, {"stats", "下一周", "上一周"}, {"stats", "上一周", "上一周"}, {"stats", "回到本周", "上一周"},
+		{"calendar", "下个月", "下个月"}, {"calendar", "下个月", "下个月"}, {"calendar", "回到本月", "上个月"},
+		{"", "前一天", "前一天"}, {"", "后一天", "后一天"}, {"", "后一天", "后一天"}, {"", "回今天", "前一天"},
+	} {
+		if a.activeOverlay != step.page {
+			a.navigate(step.page)
+			tt.Frame()
+		}
+		tabTo(t, tt, step.press)
+		press(tt, 0, ui.KeyEnter)
+		tt.Frame()
+		wantFocus(t, tt, step.focus)
+	}
+	if !a.Todo.IsToday() || a.weeksBack != 0 {
+		t.Errorf("it ends on %s, %d weeks back", a.Todo.ViewDay(), a.weeksBack)
+	}
+}

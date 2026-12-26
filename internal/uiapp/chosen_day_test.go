@@ -1,6 +1,7 @@
 package uiapp
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -220,6 +221,54 @@ func TestMenuBesideTheCalendar(t *testing.T) {
 	tt.Type("买菜和水果")
 	press(tt, 0, ui.KeyEnter)
 	wantTasks(t, a, "买菜和水果")
+}
+
+// The list opens where that field is, though the task is below the fold or among the finished ones.
+func TestMenuBesideTheCalendarLeadsToTheTask(t *testing.T) {
+	inSight := func(t *testing.T, tt *ui.Tester, name string) {
+		t.Helper()
+		tt.Advance(time.Second)
+		tt.Frame()
+		if el, ok := tt.Access(name); !ok || el.Offscreen || el.Bounds.Y+el.Bounds.H > 780 {
+			t.Errorf("%s is not in sight: %+v", name, el)
+		}
+	}
+	for item, field := range map[string]string{"修改标题": "修改任务标题", "写备注": "备注", "添加步骤": "新步骤", "闹钟与重复…": "闹钟时间"} {
+		t.Run(item, func(t *testing.T) {
+			a, tt := calendarApp(t, 1060, "买菜", "写周报")
+			a.Todo.ToggleTask(a.Todo.Tasks()[0].ID)
+			tt.Frame()
+			chooseMenu(t, tt, "买菜", item)
+			inSight(t, tt, field)
+		})
+	}
+	var titles []string
+	for i := range 14 {
+		titles = append(titles, fmt.Sprintf("第 %d 件", i+1))
+	}
+	_, tt := calendarApp(t, 1060, titles...)
+	r := place(t, tt, "第 1 件")
+	tt.Scroll(r.X, r.Y, 0, 3000)
+	tt.Advance(time.Second)
+	tt.Frame()
+	chooseMenu(t, tt, "第 14 件", "日期、闹钟与重复…")
+	inSight(t, tt, "完成")
+}
+
+// The keys that the menu names work beside the calendar too.
+func TestKeysBesideTheCalendar(t *testing.T) {
+	a, tt := calendarApp(t, 1060, "甲", "乙", "丙")
+	tabTo(t, tt, "完成 乙")
+	press(tt, ui.Alt, ui.KeyUp)
+	wantTasks(t, a, "乙,甲,丙")
+	press(tt, 0, ui.KeyDelete)
+	wantTasks(t, a, "甲,丙")
+	wantFocus(t, tt, "完成 甲")
+	press(tt, 0, ui.KeyF2)
+	tt.Frame()
+	if a.activeOverlay != "" || a.editingTaskID != a.Todo.Tasks()[0].ID {
+		t.Errorf("F2 leads to %q, changing %q", a.activeOverlay, a.editingTaskID)
+	}
 }
 
 func TestLeavingTheCalendar(t *testing.T) {

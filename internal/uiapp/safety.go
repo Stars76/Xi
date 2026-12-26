@@ -119,6 +119,7 @@ func (a *App) saveStateChanged() {
 // savedForQuit writes what is not yet written, and reports whether the app can end. While something can't
 // be written it asks what to do, unless the computer shuts down, which nothing can stop.
 func (a *App) savedForQuit(shuttingDown bool) bool {
+	a.settleEdits() // what is still being typed
 	a.Timer.Flush()
 	err := a.Store.Flush()
 	if err == nil || shuttingDown || a.quitUnsaved {

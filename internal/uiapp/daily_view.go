@@ -38,6 +38,9 @@ func (a *App) renderDailies(c *ui.Context, p Palette) {
 				a.addDaily()
 			}
 		})
+		if a.newDailyDays.follows {
+			a.newDailyDays.follow(a.Todo.TodayKey())
+		}
 		a.renderRepeatPicker(c.Key("daily-new-days"), &a.newDailyDays, false, p)
 	})
 }
@@ -46,7 +49,7 @@ func (a *App) renderDailies(c *ui.Context, p Palette) {
 func (a *App) addDaily() {
 	title, alarm := dateutil.CutAlarm(a.newDailyDraft)
 	on := a.newDailyDays.repeat(a.Todo.TodayKey())
-	if p := dateutil.ReadPhrase(a.newDailyDraft, a.now()); p.Day == "" && p.Words() { // "每周一倒垃圾 晚上9点"
+	if p := dateutil.ReadPhrase(a.newDailyDraft, "", a.now()); p.Day == "" && p.Words() { // "每周一倒垃圾 晚上9点"
 		title, alarm = p.Title, p.Alarm
 		if p.Repeat != nil {
 			on = p.Repeat

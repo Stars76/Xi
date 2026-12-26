@@ -71,8 +71,10 @@ func (a *App) renderChosenDay(c *ui.Context, width float32, p Palette) {
 		})
 	})
 	// What was chosen in the menu may need the list itself.
-	if a.editingList() {
+	if t := a.editedTask(); t != nil {
 		a.activeOverlay = ""
+		a.doneGroupOpen = a.doneGroupOpen || t.Done
+		a.markFound(t.ID)
 	}
 }
 
@@ -112,7 +114,7 @@ func (a *App) renderChosenDayField(c *ui.Context, p Palette) {
 			a.whenChip(c, when, p)
 		}
 		if in.Submitted() && a.addTask(c, a.readDraft()) {
-			a.newTaskDraft, a.plainDraft = "", false
+			a.newTaskDraft = ""
 		}
 	})
 }
@@ -129,6 +131,10 @@ func (a *App) renderChosenTask(c *ui.Context, task store.Task, l *taskList, p Pa
 			a.toggleTask(c, task, cb.FocusVisible())
 		}
 	})
+	if row.FocusWithin() {
+		a.keyTaskID = task.ID
+		a.taskKeys(c, row, task, l)
+	}
 	row.PopoverMenu(func(m *ui.Menu) { a.taskMenu(c, m, task, l) })
 }
 

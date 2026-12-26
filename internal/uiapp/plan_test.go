@@ -173,6 +173,59 @@ func TestPlanningATask(t *testing.T) {
 	}
 }
 
+// What cannot be planned any more opens nothing, which would keep the shortcuts from working.
+func TestNothingToPlan(t *testing.T) {
+	c := &shotClock{wall: time.Date(2026, 9, 9, 10, 0, 0, 0, time.Local)}
+	a := newClockApp(t, t.TempDir(), c)
+	a.Todo.AddDaily("背单词", dateutil.Repeat{})
+	a.Todo.ToggleTask(a.Todo.Tasks()[0].ID)
+	c.advance(24 * time.Hour)
+	a.beginDay("2026-09-09")
+	tt := ui.NewTester(a.MainView, 1060, 780)
+	tt.Frame()
+	clickAll(t, tt, "前一天", "已完成")
+	tt.Advance(time.Second)
+	clickAll(t, tt, "每天")
+	tt.Frame()
+	if a.plan.task != "" {
+		t.Error("it is being planned")
+	}
+	if press(tt, ui.Ctrl, ui.Key2); a.activeOverlay != "focus" {
+		t.Error("Ctrl+2 does nothing")
+	}
+
+	// Nor does the popover come back with the task.
+	a.navigate("")
+	a.Todo.AddTask("写周报")
+	tt.Frame()
+	tt.Advance(time.Second)
+	hover(t, tt, "写周报")
+	clickAll(t, tt, "安排 写周报")
+	tt.Advance(time.Second)
+	tabTo(t, tt, "更多 写周报")
+	press(tt, 0, ui.KeyDelete)
+	press(tt, ui.Ctrl, ui.KeyZ)
+	wantTasks(t, a, "写周报,背单词")
+	if tt.HasText("哪一天") {
+		t.Error("it is asked for again")
+	}
+}
+
+func TestNewTimeOfASnoozedTask(t *testing.T) {
+	a, _, tt := rungApp(t, "写周报")
+	clickAll(t, tt, "稍后提醒", "30 分钟后，17:00")
+	hover(t, tt, "写周报")
+	clickAll(t, tt, "安排 写周报", "闹钟时间")
+	press(tt, ui.Ctrl, ui.KeyA)
+	tt.Type("18:00")
+	press(tt, 0, ui.KeyEnter)
+	tt.Frame()
+	wantTexts(t, tt, "今天 18:00 提醒")
+	if got := a.Todo.Tasks()[0]; got.Alarm != "18:00" || got.Snooze != "" {
+		t.Errorf("the task is %+v", got)
+	}
+}
+
 func TestMoreButton(t *testing.T) {
 	a, tt := listApp(t, 1060, 780, "买菜", "写方案")
 	hover(t, tt, "写方案")

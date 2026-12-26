@@ -71,6 +71,9 @@ func TestReadPhrase(t *testing.T) {
 		"每周一、三、五跑步":  "跑步|every[1 3 5]/0",
 		"每周二和周四 倒垃圾": "倒垃圾|every[2 4]/0",
 		"每周一到周五打卡":   "打卡|every[1 2 3 4 5]/0",
+		"每周日到周四值班":   "值班|every[1 2 3 4 7]/0",
+		"每周一三五点名":    "点名|every[1 3 5]/0",
+		"每周三点名":      "点名|every[3]/0",
 		"每星期天大扫除":    "大扫除|every[7]/0",
 		"每周末大扫除":     "大扫除|every[6 7]/0",
 		"每周一次大扫除":    "大扫除|every[3]/0",
@@ -95,6 +98,7 @@ func TestReadPhrase(t *testing.T) {
 		"8点半跑步":      "跑步|20:30", // the one in the morning has gone by
 		"三点半开会":      "开会|15:30",
 		"今晚8点看球":     "看球|2026-09-09 20:00",
+		"下午三点半钟开会":   "开会|15:30",
 		// Several of them.
 		"明天下午3点交周报":       "交周报|2026-09-10 15:00",
 		"明天三点开会":          "开会|2026-09-10 15:00",
@@ -107,6 +111,12 @@ func TestReadPhrase(t *testing.T) {
 		"每天 6:30 起床":      "起床|every[]/0 06:30",
 		"每晚10点睡觉":         "睡觉|every[]/0 22:00",
 		"每月15号 9点 交房租":    "交房租|every[]/15 09:00",
+		"每周四四点半接孩子":       "接孩子|every[4]/0 16:30",
+		"每周一、三点开会":        "开会|every[1]/0 15:00",
+		"每周一三五七点跑步":       "跑步|every[1 3 5]/0 07:00",
+		"明天8点5分出门":        "出门|2026-09-10 08:05",
+		"明天八点五分出门":        "出门|2026-09-10 08:05",
+		"明天八点零五出门":        "出门|2026-09-10 08:05",
 		// Not about when.
 		"明天":            "明天|",
 		"明天 16:30":      "明天 16:30|",
@@ -123,10 +133,13 @@ func TestReadPhrase(t *testing.T) {
 		"每周三次健身":        "每周三次健身|",
 		"每周两次健身":        "每周两次健身|",
 		"每天的计划":         "每天的计划|",
+		"每月1号和15号发工资":   "每月1号和15号发工资|",
+		"每月15号前交表":      "每月15号前交表|",
 		"会议 9:30-10:30": "会议 9:30-10:30|",
 		"9:30–10:30 会议": "9:30–10:30 会议|",
 		"下午3点到4点开会":     "下午3点到4点开会|",
 		"3点前交报告":        "3点前交报告|",
+		"下午3点15分钟站会":    "下午3点15分钟站会|",
 		"三点建议":          "三点建议|",
 		"早一点睡":          "早一点睡|",
 		"5号线换乘":         "5号线换乘|",
@@ -140,13 +153,28 @@ func TestReadPhrase(t *testing.T) {
 		"周报":            "周报|",
 		"":              "|",
 	} {
-		if got := ReadPhrase(in, now).String(); got != want {
+		if got := ReadPhrase(in, TodayKey(now), now).String(); got != want {
 			t.Errorf("%q is read as %q, want %q", in, got, want)
 		}
 	}
-	morning := time.Date(2026, 9, 9, 7, 0, 0, 0, time.Local)
-	if got := ReadPhrase("8点半跑步", morning).Alarm; got != "08:30" {
-		t.Errorf("early in the morning, half past eight is %s", got)
+	// Half past eight is in the evening only if the task is for today, and that is still to come.
+	for _, tc := range []struct {
+		hour           int
+		in, list, want string
+	}{
+		{7, "8点半跑步", "2026-09-09", "08:30"},
+		{14, "8点半跑步", "2026-09-10", "08:30"},
+		{14, "8点半跑步", "", "08:30"},
+		{14, "每天8点半跑步", "2026-09-09", "08:30"},
+		{14, "今天8点半跑步", "2026-09-10", "20:30"},
+		{20, "8点半跑步", "2026-09-09", "20:30"},
+		{21, "8点半跑步", "2026-09-09", "08:30"},
+		{21, "3点跑步", "2026-09-10", "15:00"},
+	} {
+		at := time.Date(2026, 9, 9, tc.hour, 29, 0, 0, time.Local)
+		if got := ReadPhrase(tc.in, tc.list, at).Alarm; got != tc.want {
+			t.Errorf("at %s, %s on the list of %q is at %s, want %s", at.Format("15:04"), tc.in, tc.list, got, tc.want)
+		}
 	}
 }
 
@@ -156,9 +184,12 @@ func TestReadTime(t *testing.T) {
 		"16:30": "16:30", "930": "09:30", " 9：05 ": "09:05", "下午四点半": "16:30", "晚上8点": "20:00", "8点": "20:00", "十点": "",
 		"早上十点": "10:00", "": "", "明天8点": "", "每天 8:00": "", "八点左右": "", "25:00": "", "吃药 8:00": "",
 	} {
-		if got, ok := ReadTime(in, now); ok != (want != "") || ok && got != want {
+		if got, ok := ReadTime(in, TodayKey(now), now); ok != (want != "") || ok && got != want {
 			t.Errorf("%q is read as %q, %v, want %q", in, got, ok, want)
 		}
+	}
+	if got, _ := ReadTime("8点", "2026-09-10", now); got != "08:00" {
+		t.Errorf("tomorrow's eight is %s", got)
 	}
 }
 
@@ -170,7 +201,7 @@ func TestReadPhraseFindsWhatCutAlarmDoes(t *testing.T) {
 		"会议 9:30 - 10:30", "会议9:30到10:30", "9:30–10:30 会议", "16:30", "买 1630", "比分 3:77", "",
 	} {
 		rest, alarm := CutAlarm(in)
-		if p := ReadPhrase(in, now); p.Title != rest || p.Alarm != alarm || p.Day != "" || p.Repeat != nil {
+		if p := ReadPhrase(in, TodayKey(now), now); p.Title != rest || p.Alarm != alarm || p.Day != "" || p.Repeat != nil {
 			t.Errorf("%q is read as %v, and CutAlarm finds %q at %q", in, p, rest, alarm)
 		}
 	}

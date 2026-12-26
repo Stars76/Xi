@@ -167,3 +167,78 @@ func TestDateGoesBack(t *testing.T) {
 		t.Errorf("carried over from %q and %q", got[0].RolledFrom, got[1].RolledFrom)
 	}
 }
+
+// A change can be taken back after another one, or after midnight: the task may be on another day by then.
+func TestTakenBackLater(t *testing.T) {
+	const today, tomorrow = "2026-09-09", "2026-09-10" // a Wednesday
+	everyDay := &dateutil.Repeat{}
+	plain := func(t *testing.T, svc *Service, day string) {
+		t.Helper()
+		for _, task := range svc.TasksForDay(day) {
+			if task.DailyID != "" {
+				t.Errorf("%s of %s still is one of %s", task.Title, day, task.DailyID)
+			}
+		}
+	}
+
+	t.Run("a repeat, after the task was moved", func(t *testing.T) {
+		svc, _, _ := newListEnv(t)
+		id := svc.AddTask("倒垃圾").ID
+		undo, _ := svc.RepeatTask(today, id, &dateutil.Repeat{Weekdays: []int{3}})
+		svc.RescheduleTask(today, id, tomorrow)
+		undo()
+		wantTitles(t, svc, today)
+		wantTitles(t, svc, tomorrow, "倒垃圾")
+		plain(t, svc, tomorrow)
+	})
+	t.Run("a repeat, after midnight", func(t *testing.T) {
+		svc, _, next := newListEnv(t)
+		id := svc.AddTask("倒垃圾").ID
+		svc.AddSubtask(id, "厨房")
+		undo, _ := svc.RepeatTask(today, id, everyDay)
+		next() // brings another one, with the step
+		undo()
+		wantTitles(t, svc, today)
+		wantTitles(t, svc, tomorrow, "倒垃圾")
+		plain(t, svc, tomorrow)
+		if got := svc.TasksForDay(tomorrow)[0]; got.ID != id || got.RolledFrom != today || len(svc.DailyConfig().Tasks) != 0 {
+			t.Errorf("tomorrow has %+v", got)
+		}
+	})
+	t.Run("a repeat, after something was done with the next one", func(t *testing.T) {
+		svc, _, next := newListEnv(t)
+		id := svc.AddTask("倒垃圾").ID
+		undo, _ := svc.RepeatTask(today, id, everyDay)
+		svc.ToggleTask(id)
+		next()
+		svc.GoToday()
+		svc.SetTaskNote(svc.Tasks()[0].ID, "先分类")
+		undo()
+		wantTitles(t, svc, today, "倒垃圾")
+		wantTitles(t, svc, tomorrow, "倒垃圾")
+		plain(t, svc, today)
+		plain(t, svc, tomorrow)
+	})
+	t.Run("the end of a repeat, after midnight", func(t *testing.T) {
+		svc, _, next := newListEnv(t)
+		svc.AddDaily("背单词", dateutil.Repeat{})
+		undo, _ := svc.RepeatTask(today, svc.Tasks()[0].ID, nil)
+		next()
+		undo()
+		wantTitles(t, svc, tomorrow, "背单词")
+	})
+	t.Run("a move, after midnight", func(t *testing.T) {
+		svc, _, next := newListEnv(t)
+		svc.AddDaily("背单词", dateutil.Repeat{})
+		back, _ := svc.RescheduleTask(today, svc.AddTask("写周报").ID, "2026-09-11")
+		again, _ := svc.RescheduleTask(today, svc.Tasks()[0].ID, "2026-09-11")
+		next()
+		if !back() || !again() {
+			t.Error("not taken back")
+		}
+		wantTitles(t, svc, "2026-09-11")
+		if got := titles(svc.TasksForDay(tomorrow)); got != "写周报,背单词" {
+			t.Errorf("tomorrow has %q", got)
+		}
+	})
+}

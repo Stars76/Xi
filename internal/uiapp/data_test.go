@@ -38,6 +38,19 @@ func clickAll(t *testing.T, tt *ui.Tester, targets ...string) {
 	}
 }
 
+// clickNamed clicks the first control that is called name and nothing more, as others have it in their names.
+func clickNamed(t *testing.T, tt *ui.Tester, name string) {
+	t.Helper()
+	for _, el := range tt.AccessAll() {
+		if el.Name == name {
+			tt.ClickAt(el.Bounds.X+5, el.Bounds.Y+5)
+			tt.Frame()
+			return
+		}
+	}
+	t.Fatalf("there is no %q", name)
+}
+
 // hover moves the pointer onto what shows s.
 func hover(t *testing.T, tt *ui.Tester, s string) {
 	t.Helper()

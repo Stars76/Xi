@@ -136,6 +136,52 @@ func TestPastedList(t *testing.T) {
 	wantTasks(t, a, "买菜")
 }
 
+// The steps of a repeating task that does not come today are with the first one, on its day.
+func TestPastedRepeatingTaskWithSteps(t *testing.T) {
+	c, dir := &shotClock{wall: time.Date(2026, 9, 9, 10, 0, 0, 0, time.Local)}, t.TempDir() // a Wednesday
+	a := newClockApp(t, dir, c)
+	tt := ui.NewTester(a.MainView, 1060, 780)
+	tt.Frame()
+	paste := func() {
+		clickAll(t, tt, "新任务")
+		tt.SetClipboard("买菜\n每周五 15:00 写周报\n    列提纲\n    发给大家\n每周三例会\n    订会议室\n")
+		tt.Command("paste")
+		tt.Frame()
+		tt.Advance(time.Second)
+	}
+	paste()
+	wantTasks(t, a, "买菜,例会")
+	undoLatest(t, tt)
+	if wantTasks(t, a, ""); onDay(a, "2026-09-11") != "" || dailies(a) != "" {
+		t.Errorf("taken back, Friday has %q, and there comes back %q", onDay(a, "2026-09-11"), dailies(a))
+	}
+
+	paste()
+	typeTask(t, tt, "后来写下的")
+	press(tt, 0, ui.KeyEnter)
+	if err := a.Store.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	again := newClockApp(t, dir, c) // all of it is saved
+	wantTasks(t, again, "后来写下的,买菜,例会")
+	if got := again.Todo.Tasks()[2].Subtasks; len(got) != 1 {
+		t.Errorf("the steps of today's are %+v", got)
+	}
+	c.advance(48 * time.Hour)
+	friday := newClockApp(t, dir, c)
+	n := 0
+	for _, task := range friday.Todo.Tasks() {
+		if task.Title == "写周报" {
+			if n++; len(task.Subtasks) != 2 || task.Alarm != "15:00" || friday.repeatOf(task) == nil {
+				t.Errorf("on Friday it is %+v", task)
+			}
+		}
+	}
+	if n != 1 {
+		t.Errorf("on Friday it is there %d times", n)
+	}
+}
+
 func TestReadList(t *testing.T) {
 	for in, want := range map[string]string{
 		"买菜\n做饭":                 "买菜 做饭",
@@ -244,4 +290,37 @@ func TestQuickAdd(t *testing.T) {
 	if got := taskTitles(a.Todo.TasksForDay("2026-09-09")); got != "取快递,买菜,背单词" || a.quickDraft != "" {
 		t.Errorf("today has %q, the field %q", got, a.quickDraft)
 	}
+}
+
+// The last step finishes a task without a day, which counts for today: here, and on the Focus Clock.
+func TestDoneForSomeday(t *testing.T) {
+	a, tt := listApp(t, 1060, 780)
+	id := a.Todo.AddTaskOn(dateutil.Someday, "学吉他", "").ID
+	a.Todo.AddSteps(dateutil.Someday, id, []string{"买琴", "找老师"})
+	a.goDay(dateutil.Someday)
+	tt.Frame()
+	clickAll(t, tt, "步骤 买琴")
+	tt.Advance(time.Second)
+	clickAll(t, tt, "步骤 找老师")
+	tt.Frame()
+	if onDay(a, "2026-09-09") != "学吉他" || later(a) != "" {
+		t.Fatalf("today has %q", onDay(a, "2026-09-09"))
+	}
+	undoLatest(t, tt)
+	if task := a.Todo.TasksForDay(dateutil.Someday)[0]; task.Done || !task.Subtasks[0].Done || task.Subtasks[1].Done {
+		t.Errorf("taken back it is %+v", task)
+	}
+
+	clickAll(t, tt, "今天做 学吉他", "回今天")
+	a.Timer.StartTask(id, "2026-09-09", false)
+	tt.Frame()
+	chooseMenu(t, tt, "学吉他", "放到以后再说") // where the round goes with it
+	a.navigate("focus")
+	tt.Frame()
+	clickAll(t, tt, "舞台完成 学吉他")
+	tt.Frame()
+	if ref := a.Timer.Snapshot().Timer.Task; ref == nil || ref.Day != "2026-09-09" {
+		t.Errorf("the round is about %+v", ref)
+	}
+	wantTexts(t, tt, "这一轮在做", "学吉他")
 }
