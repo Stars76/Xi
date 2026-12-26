@@ -8,6 +8,8 @@ func AutostartSupported() bool { return false }
 
 func IsAutostartEnabled() bool { return false }
 
-func SetAutostartEnabled(bool) error {
+func SetAutostartEnabled(bool, string) error {
 	return errors.New("autostart is only supported on Windows")
 }
+
+func RefreshAutostart(string) error { return nil }

@@ -152,7 +152,7 @@ func (a *App) renderSeaSceneModal(c *ui.Context, p Palette) {
 									cfg.WeatherMode = k
 								})
 								if k == "live" && strings.TrimSpace(a.sceneCityDraft) != "" {
-									a.syncLiveWeatherAsync(a.sceneCityDraft, false)
+									a.syncLiveWeatherAsync(a.sceneCityDraft, false, false)
 								}
 							}
 						}
@@ -169,7 +169,7 @@ func (a *App) renderSeaSceneModal(c *ui.Context, p Palette) {
 								}
 								syncB := primaryBtn(c, btnLbl, 12, p).Height(30).Padding(0, 12).Disabled(syncBusy)
 								if in.Submitted() || syncB.Clicked() {
-									a.syncLiveWeatherAsync(a.sceneCityDraft, true)
+									a.syncLiveWeatherAsync(a.sceneCityDraft, true, false)
 								}
 							})
 							if syncErr != "" {

@@ -412,6 +412,10 @@ func (a *App) renderSidebar(c *ui.Context, snap timer.Snapshot, p Palette, rail 
 					badge = openBadge
 				case "focus":
 					badge, live = focusBadge, snap.Timer.Running
+				case "settings":
+					if a.newVersion() != "" {
+						badge = "新版"
+					}
 				}
 				navItem(pg.ID, pg.Label, pg.Icon, badge, live, fmt.Sprintf("Ctrl+%d", i+1))
 			}

@@ -37,6 +37,7 @@ const (
 	KeyTimelineOverrides = "sisy-timeline-overrides"
 	KeyExportTemplate    = "sisy-export-template"
 	KeySeaScene          = "sisy-sea-scene"
+	KeyApp               = "sisy-app"
 )
 
 var (
@@ -47,13 +48,13 @@ var (
 	WeatherSet = []string{"clear", "rain", "snow", "storm", "fog", "live"}
 	PlanKeys   = []string{"classic", "deep", "sprint", "marathon"}
 	ResultSet  = []string{"done", "abandoned", "recovered"}
-	KnownKeys  = []string{KeyStateV2, KeyStateV1, KeyDaily, KeyTimerState, KeyTimerRun, KeyTimerStats, KeyTimerPrefs, KeyTimerHistory, KeyTodoView, KeyTimelineOverrides, KeyExportTemplate, KeySeaScene}
+	KnownKeys  = []string{KeyStateV2, KeyStateV1, KeyDaily, KeyTimerState, KeyTimerRun, KeyTimerStats, KeyTimerPrefs, KeyTimerHistory, KeyTodoView, KeyTimelineOverrides, KeyExportTemplate, KeySeaScene, KeyApp}
 	ClearScope = map[string][]string{
 		"tasks":      {KeyStateV2, KeyStateV1, KeyTimelineOverrides},
 		"daily":      {KeyDaily},
 		"stats":      {KeyTimerStats},
 		"history":    {KeyTimerHistory},
-		"prefs":      {KeyTimerPrefs, KeyTodoView, KeyExportTemplate, KeySeaScene},
+		"prefs":      {KeyTimerPrefs, KeyTodoView, KeyExportTemplate, KeySeaScene, KeyApp},
 		"timerState": {KeyTimerState, KeyTimerRun},
 	}
 )
@@ -306,6 +307,16 @@ type SeaSceneConfig struct {
 	LastSeen      map[string]string `json:"lastSeen,omitempty"`  // {"whale":"YYYY-MM-DD"}
 	FishCaught    int               `json:"fishCaught,omitempty"`
 	CustomPreset  *FlowPreset       `json:"customPreset,omitempty"`
+}
+
+// AppPrefs corresponds to sisy-app: the settings of the program itself.
+type AppPrefs struct {
+	ToggleKeys   string `json:"toggleKeys,omitempty"`   // global shortcut that starts and pauses the round
+	ShowKeys     string `json:"showKeys,omitempty"`     // global shortcut that shows and hides the main window
+	CheckUpdates bool   `json:"checkUpdates,omitempty"` // look for a new version every week
+	CheckedAt    string `json:"checkedAt,omitempty"`    // when it last did, RFC 3339
+	NewVersion   string `json:"newVersion,omitempty"`   // the newest version found, if the app was older
+	Version      string `json:"version,omitempty"`      // the app that used this data last
 }
 
 func DefaultSeaSceneConfig() SeaSceneConfig {
@@ -639,6 +650,20 @@ func ValidateValue(key string, raw json.RawMessage) ValidationResult {
 		}
 		sc.Normalize()
 		res.Raw = mustMarshal(sc)
+
+	case KeyApp:
+		var ap AppPrefs
+		if json.Unmarshal(raw, &ap) != nil {
+			errs = append(errs, KeyApp+"：格式非法")
+			break
+		}
+		for _, s := range []*string{&ap.ToggleKeys, &ap.ShowKeys, &ap.CheckedAt, &ap.NewVersion, &ap.Version} {
+			if len(*s) > 64 {
+				*s = ""
+				repaired = append(repaired, KeyApp+"：过长的内容已丢弃")
+			}
+		}
+		res.Raw = mustMarshal(ap)
 
 	case KeyTimerState:
 		ts := validateTimerState(raw, &errs, &repaired)

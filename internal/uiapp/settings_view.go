@@ -51,7 +51,7 @@ func (a *App) renderSettingsPanel(c *ui.Context, snap timer.Snapshot, p Palette)
 					})
 					autoOn := a.autostartOn
 					if ui.Switch(c.Key("settings-autostart"), &autoOn).Label("开机自启").Changed() {
-						if err := SetAutostartEnabled(autoOn); err != nil {
+						if err := SetAutostartEnabled(autoOn, a.launch.UserData); err != nil {
 							c.Toast("开机自启设置失败：" + err.Error())
 						} else {
 							a.autostartOn = autoOn
@@ -92,6 +92,8 @@ func (a *App) renderSettingsPanel(c *ui.Context, snap timer.Snapshot, p Palette)
 						ui.Text(c, sc[1]).FontSize(13).TextColor(p.Ink2).Grow(1)
 					})
 				}
+				ui.Text(c, "全局快捷键：在别的程序里按下也有效。").FontSize(13).TextColor(p.Ink3).Margin(6, 0, 0, 0)
+				a.renderGlobalKeys(c, p)
 			})
 
 			hairline(c, p.Line).FillWidth()
@@ -222,12 +224,15 @@ func (a *App) renderSettingsPanel(c *ui.Context, snap timer.Snapshot, p Palette)
 
 				rec := a.recoveryInfo()
 				ui.Column(c).FillWidth().Padding(12, 14).Radius(10).Background(p.Surface).Border(1, p.LineSoft).Gap(4).Children(func() {
-					ui.Textf(c, "版本：汐 v%s", AppVersion).Font(FontMono).FontSize(12).TextColor(p.Ink2)
 					ui.Textf(c, "数据文件：%s", a.Store.File()).Font(FontMono).FontSize(11).TextColor(p.Ink3)
 					ui.Textf(c, "备份目录：%s（滚动备份 %d 份 / 损坏保留 %d 份）", a.Store.BackupDir(), len(rec.Backups), len(rec.Corrupt)).Font(FontMono).FontSize(11).TextColor(p.Ink3)
 					ui.Textf(c, "日志文件：%s", a.Log.Path()).Font(FontMono).FontSize(11).TextColor(p.Ink3)
 				})
 			})
+
+			hairline(c, p.Line).FillWidth()
+
+			a.renderAbout(c, p)
 		})
 	})
 	})

@@ -6,9 +6,16 @@
   "copyright": "© 2026 GenZ",
   "license": "MIT",
   "out": "release",
+  "i18n": {
+    "source": "zh-Hans"
+  },
+  "resourcesExclude": [
+    "icon.png"
+  ],
   "windows": {
     "displayName": "汐",
-    "installDirName": "Xi"
+    "installDirName": "Xi",
+    "installerInclude": "installer/hooks.nsh"
   },
   "macos": {
     "minimumSystemVersion": "12.0",

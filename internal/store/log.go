@@ -37,6 +37,12 @@ func (l *Logger) Info(parts ...any) { l.write("INFO", parts...) }
 func (l *Logger) Warn(parts ...any) { l.write("WARN", parts...) }
 func (l *Logger) Error(parts ...any) { l.write("ERROR", parts...) }
 
+// Write takes what the framework reports to the standard log package, which nobody would see otherwise.
+func (l *Logger) Write(p []byte) (int, error) {
+	l.write("INFO", strings.TrimRight(string(p), "\n"))
+	return len(p), nil
+}
+
 func (l *Logger) write(level string, parts ...any) {
 	if l == nil || l.path == "" {
 		return

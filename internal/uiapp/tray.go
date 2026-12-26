@@ -253,8 +253,7 @@ func (tc *TrayController) buildMenu(snap timer.Snapshot) *mygo.Menu {
 		{
 			Label: "退出 汐",
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				tc.app.quitting = true
-				mygo.App.Quit()
+				tc.app.Quit()
 			},
 		},
 	}

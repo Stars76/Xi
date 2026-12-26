@@ -4,33 +4,12 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/Stars76/Xi/internal/uiapp"
+	// The framework's own texts, such as the menu of a text field and the calendar, follow the app's.
+	_ "github.com/Stars76/Xi/locales"
 	"github.com/egoist/mygo"
-	_ "github.com/egoist/mygo/locales/zh-Hans"
 )
-
-func parseArgs(args []string) (compact bool, startHidden bool, userDataDir string) {
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "--compact-timer":
-			compact = true
-		case "--start-hidden":
-			startHidden = true
-		case "--user-data":
-			if i+1 < len(args) {
-				userDataDir = args[i+1]
-				i++
-			}
-		default:
-			if strings.HasPrefix(args[i], "--user-data=") {
-				userDataDir = strings.TrimPrefix(args[i], "--user-data=")
-			}
-		}
-	}
-	return compact, startHidden, userDataDir
-}
 
 // appDirName is the app's ASCII name: its data directory and executable are called this.
 // The name people see is 汐.
@@ -66,46 +45,44 @@ func resolveUserDataDir(overrideData, configDir, defaultAppDir string) string {
 }
 
 func main() {
-	compactOnly, startHidden, overrideData := parseArgs(os.Args[1:])
+	launch := uiapp.ParseLaunch(os.Args[1:])
 
 	mygo.App.SetName(appDirName)
 	mygo.App.SetVersion(uiapp.AppVersion)
-	// The framework's own texts, such as the menu of a text field and the calendar, follow the app's.
-	mygo.App.SetLanguages("zh-Hans")
 
 	cfgDir, _ := os.UserConfigDir()
 	defaultDir, _ := mygo.App.Path(mygo.PathUserData)
-	userDataDir := resolveUserDataDir(overrideData, cfgDir, defaultDir)
+	userDataDir := resolveUserDataDir(launch.UserData, cfgDir, defaultDir)
 	if userDataDir != "" {
 		mygo.App.SetPath(mygo.PathUserData, userDataDir)
 	}
 
+	uiapp.TakeOver(uiapp.AppVersion)
 	if !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
 
+	lastCrash := uiapp.WatchCrashes(filepath.Join(userDataDir, "logs"))
 	application := uiapp.NewApp(uiapp.AppConfig{
 		UserDataDir:  userDataDir,
 		OnUnreadable: uiapp.AskUnreadable,
+		Launch:       launch,
+		LastCrash:    lastCrash,
 	})
 	if application == nil {
 		return
 	}
+	log.SetFlags(0)
+	log.SetOutput(application.Log)
 
 	mygo.App.OnSecondInstance(func(args []string, _ string) {
-		isCompact, _, _ := parseArgs(args)
-		if isCompact {
-			application.OpenTimerWindow()
-		} else {
-			application.OpenMainWindow()
-		}
+		application.Relaunch(uiapp.ParseLaunch(args))
 	})
-
-	mygo.App.WhenReady(func() {
-		application.StartDesktop(compactOnly, startHidden)
-	})
+	mygo.App.WhenReady(application.StartDesktop)
 
 	if err := mygo.App.Run(); err != nil {
-		log.Fatal(err)
+		application.Log.Error("启动失败", err)
+		uiapp.ShowFatal("汐没能启动。你的数据没有被改动。\n\n" + err.Error() + "\n\n日志：" + application.Log.Path())
+		os.Exit(1)
 	}
 }

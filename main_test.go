@@ -56,10 +56,3 @@ func TestResolveUserDataDir(t *testing.T) {
 		t.Fatalf("new store preferred got %q, want %q", got, defaultDir)
 	}
 }
-
-func TestParseArgsStartHidden(t *testing.T) {
-	compact, hidden, dataDir := parseArgs([]string{"--start-hidden", "--user-data", "C:\\tmp\\d"})
-	if compact || !hidden || dataDir != `C:\tmp\d` {
-		t.Fatalf("unexpected parseArgs result: compact=%v hidden=%v dataDir=%q", compact, hidden, dataDir)
-	}
-}
