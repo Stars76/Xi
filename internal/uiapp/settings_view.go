@@ -77,7 +77,7 @@ func (a *App) renderSettingsPanel(c *ui.Context, snap timer.Snapshot, p Palette)
 				ui.Text(c, "快捷键").FontSize(16).FontWeight(700).TextColor(p.Navy)
 				for _, sc := range [][2]string{
 					{"空格", "开始 / 暂停 / 继续专注，小窗里也一样"},
-					{"Ctrl+N", "回到今日事并新建任务"},
+					{"Ctrl+N", "新建任务，加到正在看的那一天"},
 					{"Ctrl+F", "搜索所有日子的任务、步骤和备注"},
 					{"Ctrl+1 … Ctrl+5", "切换 今日事 / 专注钟 / 日历 / 统计 / 设置"},
 					{"Ctrl+Z", "撤销上一步：删除、改期、补录、恢复默认……"},

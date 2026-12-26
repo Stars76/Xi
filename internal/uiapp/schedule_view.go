@@ -200,10 +200,9 @@ func fullDayName(day string, now time.Time, week string) string {
 	return name + week + weekdayNames[dateutil.Weekday(day)-1]
 }
 
-// moveTask moves a task of the day in view to another day, with what the timer knows of it.
-func (a *App) moveTask(id, day string) (undo func(), ok bool) {
-	from := a.Todo.ViewDay()
-	back, ok := a.Todo.RescheduleTask(id, day)
+// moveTask moves a task from one day to another, with what the timer knows of it.
+func (a *App) moveTask(from, id, day string) (undo func(), ok bool) {
+	back, ok := a.Todo.RescheduleTask(from, id, day)
 	if !ok {
 		return nil, false
 	}
@@ -227,10 +226,10 @@ func (a *App) movedTo(day string) string {
 	return "已改到 " + fullDayName(day, a.now(), " 星期")
 }
 
-// rescheduleTask moves a task of the day in view to another day.
-func (a *App) rescheduleTask(c *ui.Context, id, day string) {
+// rescheduleTask moves a task from one day to another.
+func (a *App) rescheduleTask(c *ui.Context, from, id, day string) {
 	next, byKey := a.neighbour(id), a.keyTaskID == id
-	undo, ok := a.moveTask(id, day)
+	undo, ok := a.moveTask(from, id, day)
 	if !ok {
 		return
 	}
@@ -317,7 +316,7 @@ func (a *App) settlePlan(c *ui.Context, task store.Task, day string) {
 	next := a.neighbour(task.ID)
 	was, on := a.repeatOf(task), ask.repeat.repeat(day)
 	if day != from { // first, as the rest goes by the new day
-		did(a.movedTo(day))(a.moveTask(task.ID, day))
+		did(a.movedTo(day))(a.moveTask(from, task.ID, day))
 	}
 	if day != dateutil.Someday { // where there is neither
 		switch {

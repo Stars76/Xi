@@ -113,9 +113,9 @@ func TestTimesEnteredByHand(t *testing.T) {
 	}
 
 	// The same number everywhere.
-	for _, tab := range []string{"本周", "本月", "年度"} {
+	for _, tab := range []string{"每周", "每月", "年度"} {
 		clickAll(t, tt, tab)
-		want := map[string]string{"本周": "105", "本月": "105", "年度": "105"}[tab]
+		want := map[string]string{"每周": "105", "每月": "105", "年度": "105"}[tab]
 		if !hasText(tt, want) {
 			t.Errorf("%s has not %s minutes: %q", tab, want, tt.Texts())
 		}
@@ -201,7 +201,7 @@ func TestRoundsOnTheTimeline(t *testing.T) {
 func TestRecordsOfTheWeek(t *testing.T) {
 	a, _, tt := statsApp(t, 1060, 780)
 	a.setManual("m1", &store.ManualBlock{ID: "m1", Day: "2026-09-08", Start: "20:00", End: "21:00", Title: "听课"})
-	clickAll(t, tt, "本周")
+	clickAll(t, tt, "每周")
 	tt.Frame()
 	wantTexts(t, tt, "专注记录明细（5 条）", "补录", "未定任务", "中断 10分", "2026-09-08 00:00", "2026-09-08 20:00")
 	count := func() int { return len(a.recordsBetween("2026-09-07", "2026-09-09")) }

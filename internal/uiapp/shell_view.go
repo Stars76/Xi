@@ -108,6 +108,10 @@ func (a *App) MainView(c *ui.Context) {
 		noRoom = "时间轴开着，侧栏先收成图标栏"
 	}
 	rail := a.sidebarCollapsed || noRoom != ""
+	a.pageWidth = winW - sidebarWidth
+	if rail {
+		a.pageWidth = winW - railWidth
+	}
 	bar := c.TitleBar()
 	leftPad := float32(14)
 	if runtime.GOOS == "darwin" && bar.Left > 0 {
@@ -276,6 +280,8 @@ func (a *App) leave() {
 		a.closeTimeForm()
 	case stats && a.tlActionKey != "":
 		a.tlActionKey = ""
+	case a.activeOverlay == "calendar":
+		a.closeCalendar()
 	case a.activeOverlay != "":
 		a.activeOverlay = ""
 	case a.bindPickOpen:

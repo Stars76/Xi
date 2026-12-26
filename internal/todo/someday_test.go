@@ -14,7 +14,7 @@ func TestTasksWithoutADay(t *testing.T) {
 	svc.AddTask("买菜")
 
 	// There it neither rings nor comes back, and one step back has all of it again.
-	undo, ok := svc.RescheduleTask(id, someday)
+	undo, ok := svc.RescheduleTask(svc.ViewDay(), id, someday)
 	if later := svc.TasksForDay(someday); !ok || len(later) != 1 || later[0].Alarm != "" {
 		t.Fatalf("put off: %v, %+v", ok, later)
 	}
@@ -22,7 +22,7 @@ func TestTasksWithoutADay(t *testing.T) {
 		t.Fatalf("back again: %+v", svc.TasksForDay(today))
 	}
 	svc.RepeatTask(today, id, &dateutil.Repeat{})
-	undo, _ = svc.RescheduleTask(id, someday)
+	undo, _ = svc.RescheduleTask(svc.ViewDay(), id, someday)
 	if later := svc.TasksForDay(someday); later[0].DailyID != "" {
 		t.Fatalf("it still comes back: %+v", later)
 	}
@@ -31,7 +31,7 @@ func TestTasksWithoutADay(t *testing.T) {
 		t.Fatal("it has forgotten how it comes back")
 	}
 	svc.RepeatTask(today, id, nil)
-	svc.RescheduleTask(id, someday)
+	svc.RescheduleTask(svc.ViewDay(), id, someday)
 
 	// It waits there, however many days go by.
 	next()

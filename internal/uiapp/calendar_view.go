@@ -11,8 +11,44 @@ import (
 // calendarFits is the height of the window from which on the calendar shows its days at full height.
 const calendarFits = 660
 
-// renderCalendarOverlay is the Calendar page: a month, with what was done and planned on each day. A click
-// on a day opens its list; the arrows move among the days, and Enter opens one.
+// showMonth has the calendar show the month of day.
+func (a *App) showMonth(day string) {
+	if t, ok := dateutil.ParseKey(day); ok {
+		a.calMonth = time.Date(t.Year(), t.Month(), 1, 12, 0, 0, 0, time.Local)
+	}
+}
+
+// closeCalendar goes back from the calendar to the list it was opened from, whatever day has been chosen in it.
+func (a *App) closeCalendar() {
+	if a.activeOverlay == "calendar" {
+		a.goDay(a.calFrom)
+		a.activeOverlay = ""
+	}
+}
+
+// calendarWidths shares a page out between the calendar and the day chosen in it. That goes without, 0, where
+// the calendar would get too narrow.
+func calendarWidths(page float32) (month, day float32) {
+	const gap, most, least, dayLeast, dayMost = calendarGap, 580, 480, 300, 340
+	room := page - 2*24
+	if room < least+gap+dayLeast {
+		return most, 0
+	}
+	day = min(dayMost, max(dayLeast, room-gap-most))
+	return min(most, room-gap-day), day
+}
+
+const calendarGap = 16 // between the two
+
+// dayWidth is how wide the day beside the calendar is, 0 if there is none.
+func (a *App) dayWidth() float32 {
+	_, day := calendarWidths(a.pageWidth)
+	return day
+}
+
+// renderCalendarOverlay is the Calendar page: a month, with what was done and planned on each day, and beside
+// it the day that is chosen, the one in view. A double click on a day opens its list, or a single one where
+// the window is too narrow for the two. The arrows move among the days, and Enter opens one.
 func (a *App) renderCalendarOverlay(c *ui.Context, p Palette) {
 	now := a.now()
 	if a.calMonth.IsZero() {
@@ -34,8 +70,9 @@ func (a *App) renderCalendarOverlay(c *ui.Context, p Palette) {
 		rowH, gap, pad = 42, 4, 12
 	}
 
-	ui.Column(c).Fill().Center().Padding(pad).Gap(pad * 2 / 3).Background(p.Surface).Children(func() {
-		card := ui.Column(c.Key("cal-card")).Width(580).MaxWidthPercent(94).Radius(18).
+	width, dayWidth := calendarWidths(a.pageWidth)
+	month := func() {
+		card := ui.Column(c.Key("cal-card")).Width(width).MaxWidthPercent(94).Radius(18).
 			Background(p.Paper).Border(1, p.Line).Shadow(0, 10, 30, 0, p.CardShadow).
 			Transition(calCardMotion).Clip()
 		if card.Shortcut(0, ui.KeyPageUp) {
@@ -78,17 +115,29 @@ func (a *App) renderCalendarOverlay(c *ui.Context, p Palette) {
 							ui.Box(c).Height(rowH)
 							continue
 						}
-						a.renderCalendarDay(c, fmt.Sprintf("%04d-%02d-%02d", y, int(m), day), day, minutes, rowH, p)
+						a.renderCalendarDay(c, fmt.Sprintf("%04d-%02d-%02d", y, int(m), day), day, minutes, rowH, dayWidth > 0, p)
 					}
 				})
 			})
 		})
+	}
 
-		ui.Row(c).Gap(14).AlignItems(ui.Center).Children(func() {
+	ui.Column(c).Fill().Center().Padding(pad).Gap(pad * 2 / 3).Background(p.Surface).Children(func() {
+		legend := "数字是专注分钟；圆点是有任务，绿点是都完成了"
+		if dayWidth > 0 {
+			legend += "。任务可以拖到别的日子"
+			ui.Row(c.Key("cal-row")).Gap(calendarGap).AlignItems(ui.Stretch).Children(func() {
+				month()
+				a.renderChosenDay(c, dayWidth, p)
+			})
+		} else {
+			month()
+		}
+		ui.Row(c.Key("cal-legend")).Gap(14).AlignItems(ui.Center).Children(func() {
 			if ui.Button(c, "返回任务").Height(34).Padding(0, 22).Radius(10).Clicked() {
-				a.activeOverlay = ""
+				a.closeCalendar()
 			}
-			ui.Text(c, "数字是专注分钟；圆点是有任务，绿点是都完成了").FontSize(12).TextColor(p.Ink3)
+			ui.Text(c, legend).FontSize(12).TextColor(p.Ink3)
 		})
 	})
 }
@@ -99,7 +148,8 @@ func (a *App) monthFocus(y int, m time.Month) map[string]int {
 	return a.focusByDay(month+"01", month+"31")
 }
 
-func (a *App) renderCalendarDay(c *ui.Context, key string, day int, minutes map[string]int, height float32, p Palette) {
+// renderCalendarDay is a day of the calendar. beside tells that the one chosen shows next to it.
+func (a *App) renderCalendarDay(c *ui.Context, key string, day int, minutes map[string]int, height float32, beside bool, p Palette) {
 	isToday, inView := key == a.Todo.TodayKey(), key == a.Todo.ViewDay()
 	tasks, open := a.Todo.TasksForDay(key), 0
 	for _, t := range tasks {
@@ -115,9 +165,21 @@ func (a *App) renderCalendarDay(c *ui.Context, key string, day int, minutes map[
 		name += fmt.Sprintf("，%d 项任务，%d 项未完成", len(tasks), open)
 	}
 
-	cell := ui.ButtonBase(c.Key("cal-" + key)).Height(height).Radius(12).Center().Transition(colorFadeFast).Label(name)
+	// Tab stops at one of the days, for the arrows to go on from.
+	stop := inView || day == 1 && key[:7] != a.Todo.ViewDay()[:7]
+	cell := ui.ButtonBase(c.Key("cal-" + key)).Height(height).Radius(12).Center().Transition(colorFadeFast).Label(name).TabStop(stop)
+	over := false
+	if key >= a.Todo.TodayKey() {
+		if id, ok := ui.Drop[string](cell); ok {
+			a.planFor(c, id, key)
+		}
+		_, over = ui.DragOver[string](cell)
+	}
 	ink, mark := p.Ink2, p.BlueDeep
 	switch {
+	case over:
+		cell.Background(p.AccentSoft).Border(2, p.Blue)
+		ink = p.BlueDeep
 	case isToday:
 		cell.Background(p.BtnB).Shadow(0, 4, 12, 0, p.BtnGlow)
 		ink, mark = ui.Hex("#FFFFFF"), ui.Hex("#FFFFFF")
@@ -144,9 +206,14 @@ func (a *App) renderCalendarDay(c *ui.Context, key string, day int, minutes map[
 		})
 	})
 
-	if cell.Clicked() {
+	if open, choose := cell.DoubleClicked(), cell.Clicked(); open || choose {
+		if !beside || inView && cell.FocusVisible() {
+			open = true
+		}
 		a.goDay(key)
-		a.activeOverlay = ""
+		if open {
+			a.activeOverlay = ""
+		}
 	}
 	// The arrows go to the days around it, into the next month if need be.
 	if a.calFocus == key {
@@ -159,8 +226,9 @@ func (a *App) renderCalendarDay(c *ui.Context, key string, day int, minutes map[
 	}{{ui.KeyLeft, -1}, {ui.KeyRight, 1}, {ui.KeyUp, -7}, {ui.KeyDown, 7}} {
 		if cell.Shortcut(0, step.key) {
 			a.calFocus = dateutil.ShiftDay(key, step.by)
-			if t, ok := dateutil.ParseKey(a.calFocus); ok {
-				a.calMonth = time.Date(t.Year(), t.Month(), 1, 12, 0, 0, 0, time.Local)
+			a.showMonth(a.calFocus)
+			if beside {
+				a.goDay(a.calFocus)
 			}
 		}
 	}

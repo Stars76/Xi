@@ -98,7 +98,8 @@ func TestEveryChangeIsSaved(t *testing.T) {
 			}
 		},
 		"RescheduleTask": func() {
-			if undo, ok := svc.RescheduleTask(task(svc.ViewDay()).ID, day()); ok {
+			from := day()
+			if undo, ok := svc.RescheduleTask(from, task(from).ID, day()); ok {
 				moved = append(moved, func() { undo() })
 			}
 		},

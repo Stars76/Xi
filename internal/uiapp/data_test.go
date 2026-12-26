@@ -352,7 +352,7 @@ func TestUndoRestoresOldFocusRecord(t *testing.T) {
 	}
 	a.Timer.RestoreHistoryEntries(all)
 	a.activeOverlay = "stats"
-	a.statsTab = 2 // 本月
+	a.statsTab = 2 // 每月
 	tt := ui.NewTester(a.MainView, 1140, 1000)
 	wantTexts(t, tt, "专注记录明细（3 条）")
 	hover(t, tt, "2026-09-01 08:00")

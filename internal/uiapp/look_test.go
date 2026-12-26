@@ -224,10 +224,13 @@ func TestWhaleNextToTheTime(t *testing.T) {
 			t.Errorf("%s: the whale fades out towards the digits, from a contrast of %.1f to %.1f", theme, most, last)
 		}
 
-		digits, whale, p, see = look(12)
-		over := ui.Rect{X: digits.X, Y: digits.Y, W: whale.X + whale.W - digits.X, H: whale.Y + 5*row - digits.Y}
-		if whale.X > over.X || whale.Y > over.Y+12 || over.H < 20 {
-			t.Fatalf("%s: the whale at %v is not behind the digits at %v", theme, whale, digits)
+		var over ui.Rect
+		for minutes := 11; whale.X > over.X || whale.Y > over.Y+12 || over.H < 20; minutes++ { // when, that depends on the font
+			if minutes > 15 {
+				t.Fatalf("%s: the whale at %v is not behind the digits at %v", theme, whale, digits)
+			}
+			digits, whale, p, see = look(minutes)
+			over = ui.Rect{X: digits.X, Y: digits.Y, W: whale.X + whale.W - digits.X, H: whale.Y + 5*row - digits.Y}
 		}
 		shows, strong := 0, 0
 		see(over, func(q, before ui.Color) {
@@ -362,13 +365,13 @@ func TestTodayCountsItsTasksOnceInThePage(t *testing.T) {
 func TestRecordsShowTheirButtonOnDemand(t *testing.T) {
 	a, _ := lookApp(t, "light", "stats")
 	a.statsTab = 1
-	tt := ui.NewTester(a.MainView, 1060, 780)
+	tt := ui.NewTester(a.MainView, 1060, 1200) // the records are below the charts
 	tt.Frame()
 	shown := func() bool { return slices.Contains(tt.Texts(), "删除") }
 	if shown() {
 		t.Error("the button shows from the start")
 	}
-	hover(t, tt, "整理读书笔记")
+	hover(t, tt, "专注记录 2026-09-09 11:00 整理读书笔记")
 	if !shown() {
 		t.Error("the button does not show under the pointer")
 	}
@@ -394,7 +397,7 @@ func TestRecordsShowTheirButtonOnDemand(t *testing.T) {
 		t.Errorf("%d records after deleting one of %d with the keyboard", got, before)
 	}
 
-	if err := tt.RightClick("完成架构文档与发布准备"); err != nil {
+	if err := tt.RightClick("专注记录 2026-09-09 09:00 完成架构文档与发布准备"); err != nil {
 		t.Fatal(err)
 	}
 	if err := tt.ChooseMenuItem("删除记录"); err != nil {

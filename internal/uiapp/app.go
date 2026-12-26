@@ -59,7 +59,9 @@ type App struct {
 	doneGroupOpen    bool
 	collapsed        map[string]bool
 	calMonth         time.Time
-	calFocus         string // the day of the calendar to put the keyboard on, on the next frame
+	calFocus         string  // the day of the calendar to put the keyboard on, on the next frame
+	calFrom          string  // the day whose list the calendar was opened from
+	pageWidth        float32 // of the main window without the sidebar, on this frame
 	tlDrawerOpen     bool
 	checkRippleID    string
 	checkRippleAt    time.Time
@@ -87,7 +89,7 @@ type App struct {
 	foundTaskID    string // the task search opened, marked since foundAt
 	foundAt        time.Time
 	foundScroll    bool   // bring it into view on the next frame
-	focusNewTask   bool   // Ctrl+N: focus the new-task input on the next frame
+	focusNewTask   bool   // Ctrl+N: focus the field for a new task on the next frame
 	keyTaskID      string // the task whose line the keyboard is on
 	focusTaskID    string // the task to put it on, on the next frame
 	undos          []undoStep
@@ -123,7 +125,10 @@ type App struct {
 	quitUnsaved  bool // the user said to end the app without what can't be saved
 
 	// Statistics & daily timeline
-	statsTab         int // 0=day, 1=week, 2=month
+	statsTab         int // 0=day, 1=week, 2=month, 3=year
+	weeksBack        int // how far back the page for a week is, and that for a month
+	monthsBack       int
+	rangeDay         string // the day of that page the keyboard is on
 	tlDayKey         string
 	tlScroll         ui.ScrollState
 	tlScrolledDay    string
@@ -138,9 +143,8 @@ type App struct {
 	cachedTlBlocks   []stats.TimelineBlock
 	cachedTlHidden   []string
 	tlCacheDirty     bool
-	cachedSumPeriod  string
-	cachedSumDay     string
-	cachedSummary    stats.PeriodSummary
+	cachedSumOf      string // the period and the moment that cachedSummary is for
+	cachedSummary    rangeSummary
 	summaryDirty     bool
 	cachedYearDay    string
 	cachedYearSum    stats.YearSummary
@@ -149,6 +153,7 @@ type App struct {
 	focusRecord      string // the record to put the keyboard on, on the next frame
 	statsOnlyUnbound bool
 	statsShowAllRecs bool
+	statsAllTasks    bool // not only those with the most time
 
 	// Compact timer window overlays & completion screen
 	timerMiniPill    bool
@@ -858,6 +863,9 @@ func (a *App) onTimerEvent(ev timer.Event) {
 func (a *App) beginDay(prev string) {
 	a.Todo.BeginDay(prev)
 	a.followBoundTask()
+	if a.calFrom == prev {
+		a.calFrom = a.Todo.TodayKey()
+	}
 	if a.tlDayKey == prev {
 		a.tlDayKey = a.Todo.TodayKey()
 		a.tlScrolledDay = ""
@@ -1169,10 +1177,22 @@ func (a *App) showTray(on bool) {
 
 // navigate switches the main-window page ("" = Today, on today) and refreshes the caches that page reads.
 func (a *App) navigate(id string) {
+	if id != a.activeOverlay {
+		a.closeCalendar()
+	}
 	switch id {
+	case "calendar":
+		if a.activeOverlay != id {
+			a.calFrom = a.Todo.ViewDay()
+		}
+		if a.Todo.ViewDay() == dateutil.Someday {
+			a.goDay(a.Todo.TodayKey()) // it has no such day
+		}
+		a.showMonth(a.Todo.ViewDay())
 	case "stats":
 		a.showDay(a.Todo.TodayKey())
-		a.statsShowAllRecs = false
+		a.weeksBack, a.monthsBack, a.rangeDay = 0, 0, ""
+		a.statsShowAllRecs, a.statsAllTasks = false, false
 		a.markStatsDirty()
 	case "settings":
 		a.autostartLoaded = false
@@ -1196,9 +1216,7 @@ func (a *App) overlayOpen() bool {
 	}
 	switch a.activeOverlay {
 	case "":
-		withStep, _, _ := strings.Cut(a.editingSubKey, "/")
-		open := []string{a.editingTaskID, withStep, a.subAddTaskID, a.noteTaskID, a.plan.task}
-		return slices.ContainsFunc(a.Todo.Tasks(), func(t store.Task) bool { return slices.Contains(open, t.ID) })
+		return a.editingList()
 	case "focus":
 		return a.sceneModalOpen || a.clockDialogOpen(false)
 	case "stats":
@@ -1207,6 +1225,13 @@ func (a *App) overlayOpen() bool {
 		return a.editingDid != ""
 	}
 	return false
+}
+
+// editingList reports whether something is being written or chosen in the list of the day in view.
+func (a *App) editingList() bool {
+	withStep, _, _ := strings.Cut(a.editingSubKey, "/")
+	open := []string{a.editingTaskID, withStep, a.subAddTaskID, a.noteTaskID, a.plan.task}
+	return slices.ContainsFunc(a.Todo.Tasks(), func(t store.Task) bool { return slices.Contains(open, t.ID) })
 }
 
 // primaryTimerAction is the start / pause / resume toggle shared by buttons and the Space shortcut.

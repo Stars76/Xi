@@ -151,7 +151,7 @@ func TestDateGoesBack(t *testing.T) {
 	svc.Init()
 	svc.AddTask("今天的")
 	planned := svc.AddTask("约好的").ID
-	svc.RescheduleTask(planned, "2026-10-09")
+	svc.RescheduleTask(svc.ViewDay(), planned, "2026-10-09")
 
 	now = now.AddDate(0, 1, 0)
 	svc.Init()

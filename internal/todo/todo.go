@@ -495,23 +495,20 @@ func (s *Service) RestoreTask(day string, task store.Task, idx int) bool {
 	return true
 }
 
-// RescheduleTask moves an unfinished task of the day in view to the top of another day, today or later. One
-// that goes to dateutil.Someday no longer rings nor comes back.
+// RescheduleTask moves an unfinished task from one day to the top of another, today or later. One that goes to
+// dateutil.Someday no longer rings nor comes back.
 // undo takes it back to where it was, with what has been done to it since; it reports false when the
 // task is no longer on that day.
-func (s *Service) RescheduleTask(id, day string) (undo func() bool, ok bool) {
-	from, to, today := s.state.ViewDay, dateutil.NormalizeKey(day), s.TodayKey()
-	if to == from || to < today {
+func (s *Service) RescheduleTask(from, id, day string) (undo func() bool, ok bool) {
+	to, today := dateutil.NormalizeKey(day), s.TodayKey()
+	was, there := s.taskOf(from, id)
+	if !there || was.Done || to == from || to < today {
 		return nil, false
 	}
-	t, idx := s.findTask(id)
-	if t == nil || t.Done {
-		return nil, false
-	}
-	was := *t
 	moved := was
 	moved.RolledFrom = "" // it is on the new day by plan, not by delay
 	src, dst := s.day(from), s.day(to)
+	idx := slices.IndexFunc(src.Tasks, func(t store.Task) bool { return t.ID == id })
 	dismiss := was.DailyID != "" && from == today && !src.DismissedDaily[was.DailyID]
 	if dismiss {
 		src.DismissedDaily[was.DailyID] = true // or SyncDaily brings another one

@@ -246,6 +246,9 @@ func (a *App) renderDayHeader(c *ui.Context, l *taskList, p Palette) {
 
 func (a *App) renderListHeader(c *ui.Context, l *taskList, p Palette) {
 	done, total := len(l.done), len(l.done)+len(l.open)
+	if l.day == dateutil.Someday && total == 0 {
+		return
+	}
 	ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Margin(0, 0, 8, 0).Children(func() {
 		heading := dateutil.DayLabel(l.day, a.now().Year()) + "的任务"
 		switch l.day {

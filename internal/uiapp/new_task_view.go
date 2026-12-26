@@ -213,8 +213,44 @@ func (a *App) addPasted(c *ui.Context) {
 	})
 }
 
-// renderNewTask is the field. What it understands of a time shows at its end, and a click on that has it
-// taken for a part of the title.
+// taskField is the field itself, which every page that has it shares. The page has to add what is entered.
+func (a *App) taskField(c *ui.Context) ui.Element {
+	if a.pasted != nil {
+		a.addPasted(c)
+	}
+	in := ui.TextInput(c.Key("add-task-input"), &a.newTaskDraft).Label("新任务").OnPaste(func(text string) bool {
+		if strings.TrimSpace(a.newTaskDraft) != "" {
+			return false // it goes into the middle of a title
+		}
+		a.pasted = readList(text)
+		return a.pasted != nil
+	})
+	if a.focusNewTask {
+		a.focusNewTask = false
+		in.Focus()
+	}
+	return in
+}
+
+// whenChip shows what the field understands of a time. A click on it has that taken for a part of the title.
+func (a *App) whenChip(c *ui.Context, when string, p Palette) ui.Element {
+	chip := ui.ButtonBase(c.Key("add-task-when")).Height(28).Padding(0, 9, 0, 11).Gap(7).
+		Radius(8).AlignItems(ui.Center).Background(p.AccentSoft).Border(1, p.AccentVeil).Transition(colorFadeFast).
+		Label("识别出：" + when).Tooltip("不是时间？点一下，按原文添加")
+	if chip.Hovered() {
+		chip.Border(1, p.Blue)
+	}
+	chip.Children(func() {
+		ui.Text(c, when).FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(p.BlueDeep).SingleLine()
+		ui.Icon(c, IconClose).Size(9, 9).TextColor(p.Ink3)
+	})
+	if chip.Clicked() {
+		a.plainDraft, a.focusNewTask = true, true
+	}
+	return chip
+}
+
+// renderNewTask is the field for the list in view, with what it understands of a time at its end.
 func (a *App) renderNewTask(c *ui.Context, l *taskList, p Palette) {
 	placeholder := "添加任务，可以带上时间：明天下午3点交周报"
 	switch l.day {
@@ -233,42 +269,14 @@ func (a *App) renderNewTask(c *ui.Context, l *taskList, p Palette) {
 				w, _ := c.MeasureText(0, ui.Span{Text: when, Size: 12, Weight: 600})
 				room = w + 56
 			}
-			in = ui.TextInput(c.Key("add-task-input"), &a.newTaskDraft).FillWidth().
-				Height(44).FontSize(16).Padding(10, room, 10, 14).Radius(11).
-				Background(p.Surface2).Placeholder(placeholder).Label("新任务").
-				OnPaste(func(text string) bool {
-					if strings.TrimSpace(a.newTaskDraft) != "" {
-						return false // it goes into the middle of a title
-					}
-					a.pasted = readList(text)
-					return a.pasted != nil
-				})
-			if when == "" {
-				return
-			}
-			chip := ui.ButtonBase(c.Key("add-task-when")).Absolute().Right(8).Top(8).Height(28).Padding(0, 9, 0, 11).Gap(7).
-				Radius(8).AlignItems(ui.Center).Background(p.AccentSoft).Border(1, p.AccentVeil).Transition(colorFadeFast).
-				Label("识别出：" + when).Tooltip("不是时间？点一下，按原文添加")
-			if chip.Hovered() {
-				chip.Border(1, p.Blue)
-			}
-			chip.Children(func() {
-				ui.Text(c, when).FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(p.BlueDeep).SingleLine()
-				ui.Icon(c, IconClose).Size(9, 9).TextColor(p.Ink3)
-			})
-			if chip.Clicked() {
-				a.plainDraft, a.focusNewTask = true, true
+			in = a.taskField(c).FillWidth().Height(44).FontSize(16).Padding(10, room, 10, 14).Radius(11).
+				Background(p.Surface2).Placeholder(placeholder)
+			if when != "" {
+				a.whenChip(c, when, p).Absolute().Right(8).Top(8)
 			}
 		})
 		if !in.Focused() {
 			in.Tooltip("Ctrl+N。粘贴一份清单，每行成一件任务") // in the way for one who is typing
-		}
-		if a.focusNewTask {
-			a.focusNewTask = false
-			in.Focus()
-		}
-		if a.pasted != nil {
-			a.addPasted(c)
 		}
 		add := outlineBtn(c, "添加", 14, p).Height(44).Padding(0, 18).Radius(10)
 		if (in.Submitted() || add.Clicked()) && a.addTask(c, a.readDraft()) {

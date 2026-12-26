@@ -93,28 +93,6 @@ func (a *App) dayTimelineCached(dayKey string) ([]stats.TimelineBlock, []string)
 	return blocks, hidden
 }
 
-func (a *App) rangeSummaryCached(period string) stats.PeriodSummary {
-	today := a.Todo.TodayKey()
-	a.mu.Lock()
-	if !a.summaryDirty && a.cachedSumPeriod == period && a.cachedSumDay == today {
-		s := a.cachedSummary
-		a.mu.Unlock()
-		return s
-	}
-	a.mu.Unlock()
-
-	ov := a.loadOverrides()
-	sum := stats.Summary(stats.WithManual(a.Store.History(), &ov), a.Todo.Days(), period, a.now())
-
-	a.mu.Lock()
-	a.cachedSumPeriod = period
-	a.cachedSumDay = today
-	a.cachedSummary = sum
-	a.summaryDirty = false
-	a.mu.Unlock()
-	return sum
-}
-
 func (a *App) yearSummaryCached() stats.YearSummary {
 	today := a.Todo.TodayKey()
 	a.mu.Lock()
@@ -141,13 +119,10 @@ func (a *App) renderStatsPanel(c *ui.Context, p Palette) {
 		a.tlDayKey = a.Todo.TodayKey()
 	}
 
-	var rangeSum *stats.PeriodSummary
+	var rangeSum *rangeSummary
 	var yearSum *stats.YearSummary
 	if a.statsTab == 1 || a.statsTab == 2 {
-		period := "week"
-		if a.statsTab == 2 {
-			period = "month"
-		}
+		period, _ := a.statsPeriod()
 		s := a.rangeSummaryCached(period)
 		rangeSum = &s
 	} else if a.statsTab == 3 {
@@ -164,17 +139,23 @@ func (a *App) renderStatsPanel(c *ui.Context, p Palette) {
 					a.activeOverlay = ""
 				}
 				ui.Text(c, "专注统计").FontSize(24).FontWeight(700).TextColor(p.Navy).SingleLine().Shrink(0)
-				span := ""
 				if rangeSum != nil {
-					span = rangeSum.Since + " 至 " + rangeSum.Until
-				} else if yearSum != nil {
-					span = yearSum.Since + " 至 " + yearSum.Until
-					if w, _ := c.Size(); w >= railBelowWidth {
-						span = "近 52 周 · " + span
+					a.renderRangeNav(c, *rangeSum, p)
+				} else {
+					span := ""
+					if yearSum != nil {
+						span = yearSum.Since + " 至 " + yearSum.Until
+						if w, _ := c.Size(); w >= railBelowWidth {
+							span = "近 52 周 · " + span
+						}
 					}
+					ui.Text(c, span).FontSize(12.5).FontFeatures("tnum").TextColor(p.Ink4).Padding(6, 0, 0, 2).Grow(1).MinWidth(0).SingleLine()
 				}
-				ui.Text(c, span).FontSize(12.5).FontFeatures("tnum").TextColor(p.Ink4).Padding(6, 0, 0, 2).Grow(1).MinWidth(0).SingleLine()
-				ui.Segmented(c, &a.statsTab, "每日", "本周", "本月", "年度").Label("统计范围").Shrink(0)
+				tabs := []string{"每日", "每周", "每月", "年度"}
+				if w, _ := c.Size(); w < railBelowWidth {
+					tabs = []string{"日", "周", "月", "年"}
+				}
+				ui.Segmented(c, &a.statsTab, tabs...).Label("统计范围").Shrink(0)
 			})
 
 			switch a.statsTab {
@@ -263,7 +244,7 @@ func (a *App) renderFigures(c *ui.Context, minutes int, label string, others []f
 	})
 }
 
-func (a *App) renderRangeStatsTab(c *ui.Context, sum stats.PeriodSummary, p Palette) {
+func (a *App) renderRangeStatsTab(c *ui.Context, sum rangeSummary, p Palette) {
 	ui.Scroll(c.Key("stats-range-scroll")).TrackScroll(&a.statsScroll).Grow(1).Gap(18).Children(func() {
 		a.renderFigures(c, sum.Minutes, "专注分钟", []figure{
 			{sum.Rounds, "完成轮次"},
@@ -305,46 +286,28 @@ func (a *App) renderRangeStatsTab(c *ui.Context, sum stats.PeriodSummary, p Pale
 		}
 		chartCard.Children(func() {
 			ui.Box(c).FillWidth().Height(180).Role(ui.RoleImage).Label(cmp.Or(strings.Join(hours, "，"), "还没有专注记录")).Draw(func(pt *ui.Painter, r ui.Rect) {
-				topPad := float32(22)
-				botPad := float32(26)
-				chartH := r.H - topPad - botPad
-				baseY := r.Y + topPad + chartH
-
-				// Subtle horizontal 25% grid lines
-				for g := 0; g <= 4; g++ {
-					y := r.Y + topPad + chartH*float32(g)/4.0
-					pt.Line(r.X, y, r.X+r.W, y, 1, p.ChartGrid)
-				}
-				slotW := r.W / 12.0
-				barW := min(34, slotW*0.58)
-				for i := 0; i < 12; i++ {
-					cx := r.X + slotW*float32(i) + (slotW-barW)/2
-					// Slot backing rail
-					pt.Fill(ui.Rect{X: cx, Y: r.Y + topPad, W: barW, H: chartH}, p.ChartSlot, 6)
-					val := sum.Bins[i]
-					frac := animFrac[i]
-					if frac > 0.005 {
-						bh := max(6, chartH*frac)
-						by := baseY - bh
-						pt.FillGradient(ui.Rect{X: cx, Y: by, W: barW, H: bh},
-							ui.LinearGradient{From: p.Blue2, To: p.Blue, Angle: 180}, 6)
-						if val > 0 {
-							lbl := fmt.Sprint(val)
-							lw, _ := pt.MeasureText(80, ui.Span{Text: lbl, Size: 10.5, Weight: 600})
-							pt.Text(cx+(barW-lw)/2, by-16, lbl, 10.5, p.BlueDeep)
-						}
+				var bars []bar
+				for i, n := range sum.Bins {
+					b := bar{height: animFrac[i], name: fmt.Sprintf("%02d", i*2), rail: p.ChartSlot, ink: p.Ink4}
+					if n > 0 {
+						b.value = fmt.Sprint(n)
 					}
-					hr := fmt.Sprintf("%02d", i*2)
-					hw, _ := pt.MeasureText(40, ui.Span{Text: hr, Size: 11})
-					pt.Text(cx+(barW-hw)/2, baseY+8, hr, 11, p.Ink4)
+					bars = append(bars, b)
 				}
+				drawBars(pt, r, bars, p)
 			})
+		})
+
+		// Side by side, as the cards of the year page.
+		ui.Row(c.Key("range-cards")).FillWidth().Gap(12).AlignItems(ui.Stretch).Children(func() {
+			a.renderDayBars(c, sum, p)
+			a.renderTaskTimes(c, sum, p)
 		})
 
 		a.renderRecords(c, sum.Since, sum.Until, p)
 
 		ui.Row(c).Padding(12, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(p.Line).Children(func() {
-			ui.Text(c, "上面的数字和时段图算的是完成的轮次和补录的时间，中断的不算。删除记录后会重新统计，可以撤销。").
+			ui.Text(c, "上面的数字和图算的是完成的轮次和补录的时间，中断的不算。删除记录后会重新统计，可以撤销。").
 				FontSize(12).TextColor(p.Ink4)
 		})
 	})

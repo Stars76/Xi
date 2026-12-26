@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -363,16 +364,19 @@ func TestDeleteUnboundFocusRecordInStats(t *testing.T) {
 	})
 	a.Timer.ReloadFromStore()
 	a.activeOverlay = "stats"
-	a.statsTab = 1 // 本周
+	a.statsTab = 1 // 每周
 
-	tt := ui.NewTester(a.MainView, 1140, 820)
+	tt := ui.NewTester(a.MainView, 1140, 1200)
 	if !tt.HasText("未定任务的专注") {
 		t.Fatalf("expected unbound focus session listed in stats, got %v", tt.Texts())
 	}
 	if err := tt.Click("筛选未定任务"); err != nil {
 		t.Fatal(err)
 	}
-	if tt.HasText("正常任务") || !tt.HasText("未定任务的专注") {
+	bound := func(s string) bool {
+		return strings.HasPrefix(s, "专注记录 ") && strings.HasSuffix(s, " 正常任务")
+	}
+	if slices.ContainsFunc(tt.Texts(), bound) || !tt.HasText("未定任务的专注") {
 		t.Fatalf("expected only unbound sessions after filter, got %v", tt.Texts())
 	}
 	if err := tt.RightClick("未定任务的专注"); err != nil {

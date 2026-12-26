@@ -70,9 +70,12 @@ func (a *App) Relaunch(l Launch) {
 	}
 }
 
-// startNewTask opens today's tasks, ready to write a new one.
+// startNewTask has the user write a new task into the list in view, or else into today's.
 func (a *App) startNewTask() {
-	a.navigate("")
+	inView := a.activeOverlay == "" || a.activeOverlay == "calendar" && a.dayWidth() > 0
+	if !inView || a.Todo.ViewDay() < a.Todo.TodayKey() {
+		a.navigate("")
+	}
 	a.focusNewTask = true
 	a.InvalidateAll()
 }

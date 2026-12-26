@@ -45,7 +45,7 @@ func TestRescheduleTask(t *testing.T) {
 	svc.SetTaskAlarm(today, report.ID, "16:30")
 	svc.AddSubtask(report.ID, "列提纲")
 
-	undo, ok := svc.RescheduleTask(report.ID, tomorrow)
+	undo, ok := svc.RescheduleTask(svc.ViewDay(), report.ID, tomorrow)
 	if !ok {
 		t.Fatal("the task was not moved")
 	}
@@ -77,7 +77,7 @@ func TestRescheduleTask(t *testing.T) {
 		{"to no day", report.ID, "2026-02-30"},
 		{"a task of another day", svc.TasksForDay(tomorrow)[0].ID, monday},
 	} {
-		if _, ok := svc.RescheduleTask(tc.id, tc.day); ok {
+		if _, ok := svc.RescheduleTask(svc.ViewDay(), tc.id, tc.day); ok {
 			t.Errorf("moved %s", tc.name)
 		}
 	}
@@ -91,7 +91,7 @@ func TestRescheduleTask(t *testing.T) {
 	if got := carried().RolledFrom; got != today {
 		t.Fatalf("carried over from %q", got)
 	}
-	undo, _ = svc.RescheduleTask(report.ID, monday)
+	undo, _ = svc.RescheduleTask(svc.ViewDay(), report.ID, monday)
 	if got := svc.TasksForDay(monday)[0]; got.ID != report.ID || got.RolledFrom != "" {
 		t.Fatalf("on Monday the task is %+v", got)
 	}
@@ -107,14 +107,14 @@ func TestRescheduleRepeatingTask(t *testing.T) {
 	svc.AddDaily("背单词", dateutil.Repeat{})
 	id := svc.Tasks()[0].ID
 
-	undo, _ := svc.RescheduleTask(id, tomorrow)
+	undo, _ := svc.RescheduleTask(svc.ViewDay(), id, tomorrow)
 	svc.SyncDaily()
 	wantTitles(t, svc, today) // it doesn't come again today
 	undo()
 	svc.SyncDaily()
 	wantTitles(t, svc, today, "背单词")
 
-	svc.RescheduleTask(id, tomorrow)
+	svc.RescheduleTask(svc.ViewDay(), id, tomorrow)
 	next()
 	wantTitles(t, svc, tomorrow, "背单词") // it stands for the one of that day
 	if got := svc.Tasks()[0]; got.ID != id || got.DailyID == "" {
@@ -124,7 +124,7 @@ func TestRescheduleRepeatingTask(t *testing.T) {
 	// Left unfinished it stays behind. Taken along by hand it is a task next to the one of the day.
 	next()
 	svc.SetViewDay(tomorrow)
-	if _, ok := svc.RescheduleTask(id, svc.TodayKey()); !ok {
+	if _, ok := svc.RescheduleTask(svc.ViewDay(), id, svc.TodayKey()); !ok {
 		t.Fatal("the task was not moved")
 	}
 	ts := svc.TasksForDay(svc.TodayKey())
@@ -225,7 +225,7 @@ func TestChangeWeekdays(t *testing.T) {
 	}
 
 	// One the user moved to a day stays there, and is renamed along.
-	svc.RescheduleTask(id(), "2026-09-10")
+	svc.RescheduleTask(svc.ViewDay(), id(), "2026-09-10")
 	svc.RenameDaily(dt.ID, "写周报（周五）")
 	wantTitles(t, svc, "2026-09-10", "写周报（周五）")
 	next()
@@ -283,7 +283,7 @@ func TestRepeatTask(t *testing.T) {
 	}
 
 	// Beginning with a later day, it doesn't come before.
-	if _, ok := svc.RescheduleTask(id, friday); !ok {
+	if _, ok := svc.RescheduleTask(svc.ViewDay(), id, friday); !ok {
 		t.Fatal("not moved")
 	}
 	if _, ok := svc.RepeatTask(today, id, &dateutil.Repeat{}); ok {

@@ -1,6 +1,7 @@
 package stats
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"math"
@@ -25,6 +26,15 @@ type PeriodSummary struct {
 	Bins      [12]int
 	PeakIndex int
 	Peak      int
+	ByDay     []int      // the minutes of each day of the period, also of those to come
+	ByTask    []TaskTime // what the minutes went to, the most first
+	Earlier   bool       // something was done before the period
+}
+
+// TaskTime is the focus time that went to the tasks of one name, or to none for "".
+type TaskTime struct {
+	Title   string
+	Minutes int
 }
 
 type TimelineBlock struct {
@@ -112,12 +122,56 @@ func FocusTime(history []store.HistoryEntry, overrides *store.TimelineOverrides,
 	return minutes, rounds
 }
 
+// PeriodEnds returns up to when to sum up a week or a month: the current one, or with back the one that is so
+// many before it. before is the same for the period before that, to compare the two. While the current one goes
+// on, that is the moment a week or a month ago.
+func PeriodEnds(period string, back int, now time.Time) (end, before time.Time) {
+	now = now.Local()
+	y, m, d := now.Date()
+	last := func(back int) time.Time {
+		if period == "month" {
+			return time.Date(y, m+time.Month(1-back), 1, 0, 0, -1, 0, time.Local)
+		}
+		monday := d - (int(now.Weekday())+6)%7
+		return time.Date(y, m, monday+7*(1-back), 0, 0, -1, 0, time.Local)
+	}
+	switch {
+	case back > 0:
+		return last(back), last(back + 1)
+	case period != "month":
+		return now, now.AddDate(0, 0, -7)
+	}
+	before = now.AddDate(0, -1, 0)
+	if before.After(last(1)) { // it has fewer days
+		before = last(1)
+	}
+	return now, before
+}
+
+// taskName is what the task of a round is called now, or what it was while the round went if it is gone.
+func taskName(h store.HistoryEntry, days map[string]*store.DayBucket) string {
+	if h.TaskID == "" {
+		return h.TaskTitle // of a time entered by hand
+	}
+	if b := days[h.TaskDay]; b != nil {
+		for _, t := range b.Tasks {
+			if t.ID == h.TaskID && t.Title != "" {
+				return t.Title
+			}
+		}
+	}
+	return cmp.Or(h.TaskTitle, "（未命名任务）")
+}
+
+// Summary sums up the week or month that now is in, up to now.
 func Summary(history []store.HistoryEntry, days map[string]*store.DayBucket, period string, now time.Time) PeriodSummary {
 	now = now.Local()
 	today := dateutil.TodayKey(now)
 	start := time.Date(now.Year(), now.Month(), now.Day(), 12, 0, 0, 0, time.Local)
+	length := 7
 	if period == "month" {
 		start = time.Date(now.Year(), now.Month(), 1, 12, 0, 0, 0, time.Local)
+		length = time.Date(now.Year(), now.Month()+1, 0, 12, 0, 0, 0, time.Local).Day()
 	} else {
 		wd := (int(start.Weekday()) + 6) % 7 // Monday = 0
 		start = start.AddDate(0, 0, -wd)
@@ -127,6 +181,12 @@ func Summary(history []store.HistoryEntry, days map[string]*store.DayBucket, per
 	var out PeriodSummary
 	out.Since = since
 	out.Until = today
+	out.ByDay = make([]int, length)
+	place := map[string]int{}
+	for i := range length {
+		place[start.AddDate(0, 0, i).Format("2006-01-02")] = i
+	}
+	byTask := map[string]int{}
 	active := map[string]bool{}
 
 	for _, h := range history {
@@ -146,10 +206,13 @@ func Summary(history []store.HistoryEntry, days map[string]*store.DayBucket, per
 		}
 		active[day] = true
 		if day < since {
+			out.Earlier = true
 			continue
 		}
 		credited := max(0, h.PlannedMinutes)
 		out.Minutes += credited
+		out.ByDay[place[day]] += credited
+		byTask[taskName(h, days)] += credited
 		out.Rounds += focusRounds(h)
 		if dated {
 			spread(&out.Hours, beg, fin, credited)
@@ -157,15 +220,27 @@ func Summary(history []store.HistoryEntry, days map[string]*store.DayBucket, per
 	}
 
 	for day, bucket := range days {
-		if !dateutil.IsValidKey(day) || day < since || day > today || bucket == nil {
+		if !dateutil.IsValidKey(day) || day > today || bucket == nil {
 			continue
 		}
 		for _, t := range bucket.Tasks {
-			if t.Done {
+			switch {
+			case !t.Done:
+			case day < since:
+				out.Earlier = true
+			default:
 				out.Tasks++
 			}
 		}
 	}
+	for title, minutes := range byTask {
+		if minutes > 0 {
+			out.ByTask = append(out.ByTask, TaskTime{title, minutes})
+		}
+	}
+	slices.SortFunc(out.ByTask, func(x, y TaskTime) int {
+		return cmp.Or(cmp.Compare(y.Minutes, x.Minutes), cmp.Compare(x.Title, y.Title))
+	})
 
 	cursor := time.Date(now.Year(), now.Month(), now.Day(), 12, 0, 0, 0, time.Local)
 	if !active[cursor.Format("2006-01-02")] {

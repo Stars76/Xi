@@ -184,7 +184,7 @@ func (a *App) renderTaskRow(c *ui.Context, idx int, task store.Task, l *taskList
 			}
 			if l.day == dateutil.Someday && !task.Done {
 				if key(outlineBtn(c.Key("today-"+task.ID), "今天做", 12, p).Height(28).Padding(0, 10)).Label("今天做 " + task.Title).Clicked() {
-					a.rescheduleTask(c, task.ID, l.today)
+					a.rescheduleTask(c, l.day, task.ID, l.today)
 				}
 			}
 		})
@@ -231,12 +231,8 @@ func (a *App) renderTaskTitle(c *ui.Context, task store.Task, current bool, p Pa
 
 // overflows reports whether text needs more than lines lines at the width its element had last time.
 func overflows(c *ui.Context, el ui.Element, text string, size float32, lines int) bool {
-	const wide = 20 // characters that fit in any case
-	if len([]rune(text)) <= wide {
-		return false
-	}
 	width := el.Bounds().W
-	if width <= 0 {
+	if width <= 0 || float32(len([]rune(text)))*size*1.4 <= width { // no character is wider than that
 		return false
 	}
 	_, one := c.MeasureText(0, ui.Span{Text: "汐", Size: size, Weight: 600})
@@ -263,13 +259,13 @@ func (a *App) taskMenu(c *ui.Context, m *ui.Menu, task store.Task, l *taskList) 
 	m.Separator()
 	if !task.Done {
 		if l.day == l.today && m.Item("推到明天").Chosen() {
-			a.rescheduleTask(c, task.ID, dateutil.ShiftDay(l.today, 1))
+			a.rescheduleTask(c, l.day, task.ID, dateutil.ShiftDay(l.today, 1))
 		}
 		if l.day != l.today && m.Item("移到今天").Chosen() {
-			a.rescheduleTask(c, task.ID, l.today)
+			a.rescheduleTask(c, l.day, task.ID, l.today)
 		}
 		if l.day != dateutil.Someday && m.Item("放到以后再说").Chosen() {
-			a.rescheduleTask(c, task.ID, dateutil.Someday)
+			a.rescheduleTask(c, l.day, task.ID, dateutil.Someday)
 		}
 	}
 	if l.canPlan(task) && m.Item(l.planName(task)+"…").Chosen() {
