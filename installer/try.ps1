@@ -17,6 +17,7 @@ $entry = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\com.stars76.
 $shortcut = "$([Environment]::GetFolderPath('Programs'))\汐.lnk"
 $shell = New-Object -ComObject WScript.Shell
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
+Add-Type -Namespace Win32 -Name User -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();'
 
 function Wait-Until([string]$what, [scriptblock]$done) {
   for ($end = (Get-Date).AddSeconds(20); (Get-Date) -lt $end; Start-Sleep -Milliseconds 200) {
@@ -65,13 +66,10 @@ function Press-Button($p, [string]$window, [string]$name) {
   Start-Sleep 2
 }
 
-# Starts the app that runs once more, which has it show the little window to write a task down in.
-function Open-NewTask($p) {
-  (Start-Process "$dir\Xi.exe" "--new-task" -PassThru).WaitForExit()
-  Wait-Until "the little window for a new task is there" { Get-Window $p "记一件事" }
-  Start-Sleep 1
-  $null = Find-Window $p "记一件事"
-  $null = $shell.AppActivate("记一件事")
+# Whether a window of the app is the one that gets what is typed.
+function Test-InFront($p, [string]$name) {
+  $window = Get-Window $p $name
+  $window -and $window.Current.NativeWindowHandle -eq [int][Win32.User]::GetForegroundWindow()
 }
 
 # The screen of a build machine is smaller than the main window would like to be.
@@ -95,6 +93,9 @@ function Save-Picture([string]$name) {
 }
 
 try {
+  # The keys to write a task down from anywhere are off until somebody chooses some.
+  New-Item -ItemType Directory -Force $data | Out-Null
+  Set-Content "$data\sisy-store.json" '{"schema":1,"data":{"sisy-app":{"newKeys":"Ctrl+Alt+N"}}}' -Encoding utf8
   Install
   Write-Host "installed $((Get-ItemProperty $entry).DisplayVersion)"
 
@@ -134,13 +135,28 @@ try {
   # and is gone as soon as the task is written down.
   $other = Start-Process notepad -PassThru
   Wait-Until "the other program shows a window" { $other.Refresh(); $other.MainWindowHandle -ne 0 }
-  Open-NewTask $p
+  Wait-Until "the other program is in front" {
+    $null = $shell.AppActivate($other.Id)
+    Start-Sleep -Milliseconds 300
+    [Win32.User]::GetForegroundWindow() -eq $other.MainWindowHandle
+  }
+  [Windows.Forms.SendKeys]::SendWait("^%n")
+  Wait-Until "the keys have the little window come and take what is typed" { Test-InFront $p "记一件事" }
+  Start-Sleep 1
   [Windows.Forms.SendKeys]::SendWait("买牛奶")
   Start-Sleep 1
   Save-Picture "new-task"
   $null = $shell.AppActivate($other.Id)
   Wait-Until "the little window makes way for another program" { -not (Get-Window $p "记一件事") }
-  Open-NewTask $p
+  # The menu of the taskbar button starts the app once more. Here no user did, so Windows leaves the other
+  # program in front until it is told.
+  (Start-Process "$dir\Xi.exe" "--new-task" -PassThru).WaitForExit()
+  Wait-Until "a second start has the little window come" {
+    $null = $shell.AppActivate("记一件事")
+    Start-Sleep -Milliseconds 300
+    Test-InFront $p "记一件事"
+  }
+  Start-Sleep 1
   [Windows.Forms.SendKeys]::SendWait("和面包{ENTER}")
   Wait-Until "the little window is gone with the task" { -not (Get-Window $p "记一件事") }
   $other.Kill()
@@ -149,8 +165,9 @@ try {
   if (-not $p.HasExited) { throw "the installer left the old version running" }
   if ($p.ExitCode) { throw "the old version ended with $($p.ExitCode)" }
   $saved = Get-Content "$data\sisy-store.json" -Raw -Encoding utf8 | ConvertFrom-Json
+  $tasks = "$($saved.data.'sisy-focus-state-v2' | ConvertTo-Json -Depth 20 -Compress)"
   foreach ($task in "整理 README 截图", "买牛奶和面包") {
-    if ("$($saved.data.'sisy-focus-state-v2' | ConvertTo-Json -Depth 20)" -notmatch $task) { throw "the task $task is not saved" }
+    if ($tasks -notmatch $task) { throw "the task $task is not among those saved: $tasks" }
   }
   if (-not $saved.data.'sisy-timer-state'.running) { throw "the round is not saved" }
   Write-Host "updated while it ran, with the tasks and the round saved"
