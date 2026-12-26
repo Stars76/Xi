@@ -368,3 +368,20 @@ func TestGoalThatCanNotBe(t *testing.T) {
 		}
 	}
 }
+
+func TestSnoozeIsKept(t *testing.T) {
+	s := openTestStore(t, t.TempDir())
+	if r := s.ImportAll([]byte(`{"data":{"sisy-focus-state-v2":{"viewDay":"2026-09-09","days":{"2026-09-09":{"tasks":[
+		{"id":"a","title":"a","alarm":"16:30","snooze":"2026-09-09 16:40"},
+		{"id":"b","title":"b","alarm":"16:30","snooze":"soon"},
+		{"id":"c","title":"c","alarm":"16:30","snooze":7}]}}}}}`), "replace"); !r.OK {
+		t.Fatal(r.Error)
+	}
+	var got []string
+	for _, task := range s.Tasks().Days["2026-09-09"].Tasks {
+		got = append(got, task.Snooze)
+	}
+	if want := []string{"2026-09-09 16:40", "", ""}; !slices.Equal(got, want) {
+		t.Errorf("%q, want %q", got, want)
+	}
+}

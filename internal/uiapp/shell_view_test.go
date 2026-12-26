@@ -146,21 +146,6 @@ func TestMessagesKeepClear(t *testing.T) {
 	below(tt, "第三件", "这一轮做 写周报")
 }
 
-func TestAlarmIsSaidInTheApp(t *testing.T) {
-	a, tt := listApp(t, 1060, 780, "写周报")
-	a.navigate("calendar")
-	tt.Frame()
-	a.alarmDue("⏰ 闹钟：写周报", "16:30")
-	tt.Frame()
-	wantTexts(t, tt, "⏰ 闹钟：写周报", "去看看")
-	a.alarmDue("⏰ 闹钟：买菜", "17:00") // while nobody looks at the window
-	a.pending[0].at = a.pending[0].at.Add(-time.Minute)
-	tt.Frame()
-	if tt.HasText("买菜") {
-		t.Error("an alarm of a minute ago is news")
-	}
-}
-
 func TestPlanThatWaitsSaysSo(t *testing.T) {
 	a, c, main, _ := clockApp(t)
 	a.Timer.Command("applyPlan", timer.CmdPayload{Plan: "classic"})

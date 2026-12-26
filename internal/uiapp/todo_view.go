@@ -264,14 +264,13 @@ func (a *App) renderListHeader(c *ui.Context, l *taskList, p Palette) {
 		case dateutil.Someday:
 			return // there is no getting done with it
 		}
+		if total == 0 {
+			return
+		}
 		ui.Spacer(c)
 		ui.Textf(c, "%02d / %02d", done, total).Font(FontMono).FontSize(12).FontWeight(600).TextColor(p.Ink3).SingleLine()
-		ratio := 0.0
-		if total > 0 {
-			ratio = float64(done) / float64(total)
-		}
-		ui.Progress(c, ratio).Width(78).Height(4).TextColor(p.BlueDeep)
-		if l.day <= l.today && total > 0 {
+		ui.Progress(c, float64(done)/float64(total)).Width(78).Height(4).TextColor(p.BlueDeep)
+		if l.day <= l.today {
 			if iconBtn(c, IconCopy, "复制当日复盘", "复制这一天的复盘（Markdown）", p).Size(28, 28).Margin(-4, -4, -4, -4).Clicked() {
 				a.copyNote(c, notes.BuildRequest{Kind: "daily", Day: l.day})
 			}
@@ -309,8 +308,11 @@ func (a *App) renderTaskList(c *ui.Context, l *taskList, p Palette) {
 	}
 	ui.Scroll(c.Key("todo-list-scroll")).TrackScroll(&a.todoScroll).Grow(1).MinHeight(0).Padding(0, 8, 14, 0).Margin(0, -8, 0, 0).Children(func() {
 		if len(l.open)+len(l.done) == 0 {
-			title, detail := "暂无任务", "在上方输入新任务，回车添加"
+			title, detail := "今天还没有任务", "在上方写下要做的事，回车就记好"
 			switch {
+			case a.isNew() && l.day == l.today:
+				a.renderFirstTask(c, p)
+				return
 			case l.day == dateutil.Someday:
 				title, detail = "这里还没有任务", "暂时不做、又不想忘的事，都可以先放在这里"
 			case l.day > l.today:
@@ -375,6 +377,40 @@ func (a *App) renderCalmSea(c *ui.Context, title, detail string, p Palette) {
 		})
 		ui.Text(c, title).FontSize(18).FontWeight(700).TextColor(p.Navy)
 		ui.Text(c, detail).FontSize(13).TextColor(p.Ink3)
+	})
+}
+
+// isNew reports whether there has never been anything to do, or no longer is.
+func (a *App) isNew() bool {
+	for _, day := range a.Todo.Days() {
+		if day != nil && len(day.Tasks) > 0 {
+			return false
+		}
+	}
+	return len(a.Todo.DailyConfig().Tasks) == 0
+}
+
+// firstTasks are examples of what can be written into the field for a new task.
+var firstTasks = []string{"明天下午3点交周报", "每周一、四倒垃圾 21:00", "读 20 页书"}
+
+// renderFirstTask shows somebody new what to write. An example goes into the field, to be looked at there,
+// changed and added.
+func (a *App) renderFirstTask(c *ui.Context, p Palette) {
+	ui.Column(c).FillWidth().Padding(36, 24, 40, 24).Margin(8, 0, 0, 0).Radius(16).
+		Background(p.Surface).Border(1, p.LineSoft).Center().Gap(10).Children(func() {
+		ui.Box(c).Width(280).Height(56).Draw(func(pt *ui.Painter, r ui.Rect) {
+			a.miniSea.DrawCalmWave(pt, r, p.Dark)
+		})
+		ui.Text(c, "从一句话开始").FontSize(18).FontWeight(700).TextColor(p.Navy)
+		ui.Text(c, "在上方写下要做的事，回车就记好；写上时间，到点会提醒你。点一句试试：").
+			FontSize(13).TextColor(p.Ink3).TextAlign(ui.Center)
+		ui.Row(c).Gap(8).Wrap().Justify(ui.Center).Margin(6, 0, 0, 0).Children(func() {
+			for _, s := range firstTasks {
+				if outlineBtn(c.Key("first-"+s), s, 13, p).Radius(999).Clicked() {
+					a.newTaskDraft, a.plainDraft, a.focusNewTask = s, false, true
+				}
+			}
+		})
 	})
 }
 

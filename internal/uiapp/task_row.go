@@ -317,12 +317,23 @@ func (a *App) renderTaskInfo(c *ui.Context, task store.Task, l *taskList, curren
 			Tooltip(fmt.Sprintf("已经专注 %d 分钟", mins))
 	}
 	if task.Alarm != "" {
+		at := task.Alarm
+		again := a.snoozed(task)
+		if again != "" {
+			at = again
+		}
 		al := ui.ButtonBase(c.Key("alarm")).Height(20).Padding(0, 8).Radius(999).Gap(4).AlignItems(ui.Center).
-			Background(p.AccentSoft).Border(1, p.AccentVeil).Label("闹钟 " + task.Alarm)
+			Background(p.AccentSoft).Border(1, p.AccentVeil).Label("闹钟 " + at)
 		al.Children(func() {
 			ui.Icon(c, IconAlarm).Size(11, 11).TextColor(p.BlueDeep)
-			ui.Text(c, task.Alarm).Font(FontMono).FontSize(11).FontWeight(600).TextColor(p.BlueDeep).SingleLine()
+			ui.Text(c, at).Font(FontMono).FontSize(11).FontWeight(600).TextColor(p.BlueDeep).SingleLine()
+			if again != "" {
+				ui.Text(c, "再提醒").FontSize(11).FontWeight(600).TextColor(p.BlueDeep).SingleLine()
+			}
 		})
+		if again != "" {
+			al.Tooltip("原定 " + task.Alarm)
+		}
 		if al.Clicked() && l.canPlan(task) {
 			a.openPlan(task)
 		}
@@ -673,6 +684,9 @@ func (a *App) settleEdits() {
 func (a *App) alarmPromise(task store.Task) string {
 	day, now := a.Todo.ViewDay(), a.now()
 	past, repeats := day == a.Todo.TodayKey() && task.Alarm <= now.Format("15:04"), a.repeatOf(task) != nil
+	if again := a.snoozed(task); again != "" {
+		return again + " 再提醒一次，原定 " + task.Alarm
+	}
 	switch {
 	case repeats && past:
 		return "以后每次都在 " + task.Alarm + " 提醒，今天的已经过了"

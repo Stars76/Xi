@@ -19,7 +19,7 @@ func TestAlarmSchedulerDedupeAndReset(t *testing.T) {
 
 	now := time.Date(2026, 9, 9, 8, 29, 0, 0, time.Local)
 	var fired []string
-	sched := NewAlarmScheduler(st, nil, func(title, body string) {
+	sched := NewAlarmScheduler(st, nil, func(title, body string, _ []DueAlarm) {
 		fired = append(fired, title)
 	}, func() time.Time { return now })
 
@@ -81,7 +81,7 @@ func newAlarmRig(t *testing.T, now time.Time) *alarmRig {
 	r := &alarmRig{st: store.NewStore(dir, store.NewLogger(filepath.Join(dir, "logs"))), now: now}
 	t.Cleanup(func() { _ = r.st.Flush() })
 	r.st.Load()
-	r.AlarmScheduler = NewAlarmScheduler(r.st, nil, func(title, body string) {
+	r.AlarmScheduler = NewAlarmScheduler(r.st, nil, func(title, body string, _ []DueAlarm) {
 		r.notes = append(r.notes, [2]string{title, body})
 	}, func() time.Time { return r.now })
 	return r
@@ -126,7 +126,7 @@ func TestAlarmMissedDuringSleep(t *testing.T) {
 
 	// Awake again a minute late the alarm is still on time, later it says when it was due.
 	r.sleepUntil(at(9, 16, 31, 10))
-	r.want(t, [2]string{"⏰ 闹钟：交周报", "到点了，该做「交周报」了"})
+	r.want(t, [2]string{"⏰ 闹钟：交周报", "到点了，该做「交周报」了。点开可以稍后再提醒"})
 
 	r.setTasks(map[string][]store.Task{"2026-09-09": {{Title: "打电话", Alarm: "17:00"}}})
 	r.sleepUntil(at(9, 17, 20, 0))
@@ -170,7 +170,7 @@ func TestAlarmMissedOvernight(t *testing.T) {
 
 		// It is still set for today.
 		r.sleepUntil(at(10, 18, 30))
-		r.want(t, [2]string{"⏰ 闹钟：交周报", "到点了，该做「交周报」了"})
+		r.want(t, [2]string{"⏰ 闹钟：交周报", "到点了，该做「交周报」了。点开可以稍后再提醒"})
 	}
 
 	// A task made in the morning has no alarm of yesterday.
@@ -190,7 +190,7 @@ func TestAlarmsNotReplayed(t *testing.T) {
 	r.Tick()
 	r.want(t)
 	r.sleepUntil(at(12, 30))
-	r.want(t, [2]string{"⏰ 闹钟：午休", "到点了，该做「午休」了"})
+	r.want(t, [2]string{"⏰ 闹钟：午休", "到点了，该做「午休」了。点开可以稍后再提醒"})
 
 	// and setting the clock back and forth doesn't repeat what has been reported.
 	r.sleepUntil(at(12, 0))
@@ -212,7 +212,7 @@ func TestAlarmOfARepeatingTask(t *testing.T) {
 	}})
 	r.Tick()
 	r.sleepUntil(at(10, 18))
-	r.want(t, [2]string{"⏰ 闹钟：站会纪要", "到点了，该做「站会纪要」了"})
+	r.want(t, [2]string{"⏰ 闹钟：站会纪要", "到点了，该做「站会纪要」了。点开可以稍后再提醒"})
 	r.sleepUntil(at(14, 18)) // Monday has its own
 	r.want(t)
 }
@@ -230,7 +230,7 @@ func TestAlarmOnANewDay(t *testing.T) {
 
 	r.now = at(10, 8, 30, 20)
 	r.Tick()
-	r.want(t, [2]string{"⏰ 闹钟：吃药", "到点了，该做「吃药」了"})
+	r.want(t, [2]string{"⏰ 闹钟：吃药", "到点了，该做「吃药」了。点开可以稍后再提醒"})
 	r.setTasks(map[string][]store.Task{"2026-09-10": {{Title: "吃药", DailyID: "d1", Alarm: "08:30"}}})
 	r.sleepUntil(at(10, 8, 30, 35))
 	r.want(t)
@@ -240,4 +240,32 @@ func TestAlarmOnANewDay(t *testing.T) {
 	r.setTasks(map[string][]store.Task{"2026-09-11": {{Title: "吃药", DailyID: "d1", Alarm: "08:30", Done: true}}})
 	r.sleepUntil(at(11, 8, 31, 0))
 	r.want(t)
+}
+
+func TestAlarmOnceMore(t *testing.T) {
+	at := func(h, m, s int) time.Time { return time.Date(2026, 9, 9, h, m, s, 0, time.Local) }
+	r := newAlarmRig(t, at(16, 39, 0))
+	r.setTasks(map[string][]store.Task{"2026-09-09": {
+		{Title: "交周报", Alarm: "16:30", Snooze: "2026-09-09 16:40"}, {Title: "买菜", Alarm: "18:00", Snooze: "2026-09-09 16:40", Done: true},
+	}})
+	r.Tick()
+	r.want(t)
+	r.sleepUntil(at(16, 40, 5))
+	r.want(t, [2]string{"⏰ 闹钟：交周报", "到点了，该做「交周报」了。点开可以稍后再提醒"})
+
+	// Past midnight the task has gone on to the new day.
+	r.now = at(23, 58, 0)
+	r.setTasks(map[string][]store.Task{"2026-09-09": {{Title: "交周报", Alarm: "16:30", Snooze: "2026-09-10 00:05"}}})
+	r.Tick()
+	r.want(t)
+	r.setTasks(map[string][]store.Task{"2026-09-10": {{Title: "交周报", Alarm: "16:30", Snooze: "2026-09-10 00:05", RolledFrom: "2026-09-09"}}})
+	r.sleepUntil(at(24, 5, 5))
+	r.want(t, [2]string{"⏰ 闹钟：交周报", "到点了，该做「交周报」了。点开可以稍后再提醒"})
+
+	// Two reminders of a task that both passed are one.
+	r.now = at(24, 10, 0)
+	r.setTasks(map[string][]store.Task{"2026-09-10": {{Title: "开会", Alarm: "09:00", Snooze: "2026-09-10 08:50"}}})
+	r.Tick()
+	r.sleepUntil(at(34, 0, 0))
+	r.want(t, [2]string{"⏰ 错过的闹钟：开会", "原定 09:00，该做「开会」了"})
 }

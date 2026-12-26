@@ -100,13 +100,11 @@ func toggleNotice(t timer.TimerView) string {
 	return clockState(t) + "，剩 " + dateutil.FmtClock(t.LeftSec)
 }
 
-func (a *App) anyWindowShowing() bool {
-	for _, w := range []*mygo.Window{a.MainWin, a.TimerWin} {
-		if w != nil && !w.IsDestroyed() && w.IsVisible() && !w.IsMinimized() {
-			return true
-		}
-	}
-	return false
+func (a *App) anyWindowShowing() bool { return showing(a.MainWin) || showing(a.TimerWin) }
+
+// showing reports whether a window is there to be seen.
+func showing(w *mygo.Window) bool {
+	return w != nil && !w.IsDestroyed() && w.IsVisible() && !w.IsMinimized()
 }
 
 // setJumpList puts the everyday commands into the menu of the taskbar button. Windows runs them as new

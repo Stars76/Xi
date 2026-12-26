@@ -222,6 +222,7 @@ func (a *App) MainView(c *ui.Context) {
 		})
 
 		a.renderBanner(c, p)
+		a.renderRung(c, p)
 
 		// Studio body: Collapsible 196px Ocean-Tide Sidebar + Center Workspace + Optional Right Timeline Drawer
 		// (keyed, or it would be another one, without the focus and what is being typed, as a banner shows)
@@ -464,14 +465,14 @@ func (a *App) renderSidebar(c *ui.Context, snap timer.Snapshot, p Palette, rail 
 				if goal > 0 {
 					ui.Progress(c, min(1, float64(snap.Stats.Minutes)/float64(goal))).FillWidth().Height(4).TextColor(p.BlueDeep).Label("每日目标")
 				}
+				if totalCount == 0 {
+					ui.Text(c, "还没有任务").FontSize(11).TextColor(p.Ink2).SingleLine()
+					return
+				}
 				ui.Textf(c, "完成 %d/%d 项", doneCount, totalCount).
 					FontSize(11).FontFeatures("tnum").TextColor(p.Ink2).SingleLine()
 				// Pure at-a-glance summary: the pop-out windows are opened from the Focus Clock toolbar.
-				ratio := 0.0
-				if totalCount > 0 {
-					ratio = float64(doneCount) / float64(totalCount)
-				}
-				ui.Progress(c, ratio).FillWidth().Height(4).TextColor(p.BlueDeep)
+				ui.Progress(c, float64(doneCount)/float64(totalCount)).FillWidth().Height(4).TextColor(p.BlueDeep)
 			})
 		})
 }

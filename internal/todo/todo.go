@@ -379,6 +379,17 @@ func (s *Service) taskOf(day, id string) (store.Task, bool) {
 	return store.Task{}, false
 }
 
+// SnoozeTask has a task of day remind once more, at a time of its own beside its alarm. undo takes that back.
+func (s *Service) SnoozeTask(day, id string, at time.Time) (undo func(), ok bool) {
+	t, there := s.taskOf(day, id)
+	if !there || t.Done {
+		return nil, false
+	}
+	set := func(to string) { s.changeTask(day, id, func(t *store.Task) { t.Snooze = to }) }
+	set(at.Format(dateutil.MinuteLayout))
+	return func() { set(t.Snooze) }, true
+}
+
 // SetTaskAlarm sets the time to remind of a task of day, or none for "". One that repeats comes with it from
 // now on. undo has both as they were.
 func (s *Service) SetTaskAlarm(day, id, hhmm string) (undo func(), ok bool) {
@@ -387,15 +398,15 @@ func (s *Service) SetTaskAlarm(day, id, hhmm string) (undo func(), ok bool) {
 	if !there || !ok {
 		return nil, false
 	}
-	daily, was, dailyWas := t.DailyID, t.Alarm, ""
+	daily, dailyWas := t.DailyID, ""
 	follows := daily != "" && day >= s.TodayKey() &&
 		s.changeDaily(daily, func(dt *store.DailyTemplate) { dailyWas, dt.Alarm = dt.Alarm, alarm })
-	s.changeTask(day, id, func(t *store.Task) { t.Alarm = alarm })
+	s.changeTask(day, id, func(t *store.Task) { t.Alarm, t.Snooze = alarm, "" })
 	return func() {
 		if follows {
 			s.changeDaily(daily, func(dt *store.DailyTemplate) { dt.Alarm = dailyWas })
 		}
-		s.changeTask(day, id, func(t *store.Task) { t.Alarm = was })
+		s.changeTask(day, id, func(now *store.Task) { now.Alarm, now.Snooze = t.Alarm, t.Snooze })
 	}, true
 }
 
@@ -507,6 +518,7 @@ func (s *Service) RescheduleTask(from, id, day string) (undo func() bool, ok boo
 	}
 	moved := was
 	moved.RolledFrom = "" // it is on the new day by plan, not by delay
+	moved.Snooze = ""
 	src, dst := s.day(from), s.day(to)
 	idx := slices.IndexFunc(src.Tasks, func(t store.Task) bool { return t.ID == id })
 	dismiss := was.DailyID != "" && from == today && !src.DismissedDaily[was.DailyID]
@@ -530,7 +542,7 @@ func (s *Service) RescheduleTask(from, id, day string) (undo func() bool, ok boo
 			return false
 		}
 		back := dst.Tasks[i]
-		back.DailyID, back.RolledFrom = was.DailyID, was.RolledFrom
+		back.DailyID, back.RolledFrom, back.Snooze = was.DailyID, was.RolledFrom, was.Snooze
 		if to == dateutil.Someday {
 			back.Alarm = was.Alarm
 		}
@@ -773,7 +785,7 @@ func (s *Service) SetDailyAlarm(id, hhmm string) bool {
 		return false
 	}
 	s.changeFromToday(func(t store.Task) bool { return t.DailyID == id && !t.Done && t.Alarm == old },
-		func(t *store.Task) { t.Alarm = alarm })
+		func(t *store.Task) { t.Alarm, t.Snooze = alarm, "" })
 	return true
 }
 

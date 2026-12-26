@@ -141,7 +141,7 @@ func TestRepeatLabels(t *testing.T) {
 		on           dateutil.Repeat
 		label, badge string
 	}{
-		{dateutil.Repeat{}, "每天", "每日"},
+		{dateutil.Repeat{}, "每天", "每天"},
 		{dateutil.Repeat{Weekdays: []int{1, 2, 3, 4, 5}}, "工作日", "工作日"},
 		{dateutil.Repeat{Weekdays: []int{6, 7}}, "周末", "周末"},
 		{dateutil.Repeat{Weekdays: []int{5}}, "每周五", "每周五"},
@@ -217,7 +217,7 @@ func TestRepeatOnSomeDays(t *testing.T) {
 	a.Todo.SetDailyRepeat(a.Todo.DailyConfig().Tasks[2].ID, dateutil.Repeat{Weekdays: []int{1, 3, 5}}, "")
 	a.navigate("")
 	tt.Frame()
-	for _, s := range []string{"每日", "工作日", "每周"} {
+	for _, s := range []string{"每天", "工作日", "每周"} {
 		if !hasText(tt, s) {
 			t.Fatalf("no badge %q in %q", s, tt.Texts())
 		}

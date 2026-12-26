@@ -96,6 +96,7 @@ type Task struct {
 	Alarm      string    `json:"alarm,omitempty"`
 	RolledFrom string    `json:"rolledFrom,omitempty"`
 	Note       string    `json:"note,omitempty"`
+	Snooze     string    `json:"snooze,omitempty"` // when to remind once more, as dateutil.MinuteLayout has it
 }
 
 // DayBucket holds one day's tasks and dismissed daily template IDs.
@@ -841,6 +842,14 @@ func checkTask(raw json.RawMessage, label string, repaired, dropped *[]string) (
 			out.Alarm = al
 		} else {
 			*repaired = append(*repaired, label+"：alarm 非 HH:MM，已丢弃")
+		}
+	}
+	if raw, ok := m["snooze"]; ok {
+		var at string
+		if json.Unmarshal(raw, &at) == nil {
+			if _, err := time.Parse(dateutil.MinuteLayout, at); err == nil {
+				out.Snooze = at
+			}
 		}
 	}
 	if rfRaw, ok := m["rolledFrom"]; ok && strings.TrimSpace(string(rfRaw)) != "null" {

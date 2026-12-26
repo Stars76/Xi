@@ -334,7 +334,7 @@ func TestTodayIsOneClickAway(t *testing.T) {
 		if a.Todo.ViewDay() != "2026-09-07" {
 			t.Fatalf("the list shows %s", a.Todo.ViewDay())
 		}
-		wantTexts(t, tt, "往日", "这一天没有任务", "9月7日的任务", "00 / 00")
+		wantTexts(t, tt, "往日", "这一天没有任务", "9月7日的任务")
 		if back(); a.Todo.ViewDay() != "2026-09-09" {
 			t.Errorf("%s leads to %s", name, a.Todo.ViewDay())
 		}

@@ -118,6 +118,7 @@ type App struct {
 
 	// The data itself: see safety.go.
 	notices      []notice
+	rung         []rungAlarm // guarded by mu, those that rang last at the end
 	restore      restoreAsk
 	allBackups   bool // list every backup, not just the newest
 	clearAskOpen bool
@@ -597,16 +598,6 @@ func (a *App) saveTodoViewPrefs() {
 		TimelineOpen:     a.tlDrawerOpen,
 		DoneGroupOpen:    a.doneGroupOpen,
 	})
-}
-
-// alarmDue tells the user of a task's alarm, on any goroutine: with a sound, a notification, and a line in
-// the app for whoever has it open, as Windows may be holding notifications back.
-func (a *App) alarmDue(title, body string) {
-	if a.Timer.Prefs().Sound {
-		a.Sound.Play("warn")
-	}
-	a.SendNotification(title, body, a.openToday)
-	a.SetPendingAction(title, "去看看", a.openToday)
 }
 
 // SendNotification shows a notification that calls onClick when the user clicks it. It makes no sound:
@@ -1311,13 +1302,16 @@ func (a *App) focusOn(c *ui.Context, id, day string, then func()) {
 // StartTaskFocus starts a round on a task of the list, with the length or the plan the clock is set to, and
 // shows the Focus Clock, where both can still be changed.
 func (a *App) StartTaskFocus(c *ui.Context, t store.Task) {
-	a.focusOn(c, t.ID, a.Todo.ViewDay(), func() {
-		a.closeClockDialogs(false)
-		a.bindPickOpen = false
-		a.timerDoneVisible = false
-		a.activeOverlay = "focus"
-		a.InvalidateAll()
-	})
+	a.focusOn(c, t.ID, a.Todo.ViewDay(), a.showClock)
+}
+
+// showClock opens the Focus Clock on a round that has just begun.
+func (a *App) showClock() {
+	a.closeClockDialogs(false)
+	a.bindPickOpen = false
+	a.timerDoneVisible = false
+	a.activeOverlay = "focus"
+	a.InvalidateAll()
 }
 
 // LaunchImportPicker has the user choose a file to restore from.

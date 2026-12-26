@@ -164,3 +164,37 @@ func TestRestoreTaskReturnsToItsDay(t *testing.T) {
 		t.Fatalf("its day = %q, want the task back at its place", got)
 	}
 }
+
+func TestSnoozeTask(t *testing.T) {
+	svc, _, _ := newListEnv(t)
+	today := svc.TodayKey()
+	id := svc.AddTaskOn(today, "交周报", "16:30").ID
+	at := time.Date(2026, 9, 9, 16, 40, 0, 0, time.Local)
+	want := func(day, alarm, snooze string) {
+		t.Helper()
+		if task, ok := svc.taskOf(day, id); !ok || task.Alarm != alarm || task.Snooze != snooze {
+			t.Fatalf("on %s: %+v", day, task)
+		}
+	}
+	undo, _ := svc.SnoozeTask(today, id, at)
+	want(today, "16:30", "2026-09-09 16:40")
+	undo()
+	want(today, "16:30", "")
+
+	// Another time, or another day, is instead of it.
+	svc.SnoozeTask(today, id, at)
+	undo, _ = svc.SetTaskAlarm(today, id, "18:00")
+	want(today, "18:00", "")
+	undo()
+	want(today, "16:30", "2026-09-09 16:40")
+	tomorrow := dateutil.ShiftDay(today, 1)
+	back, _ := svc.RescheduleTask(today, id, tomorrow)
+	want(tomorrow, "16:30", "")
+	back()
+	want(today, "16:30", "2026-09-09 16:40")
+
+	svc.ToggleTask(id)
+	if _, ok := svc.SnoozeTask(today, id, at); ok {
+		t.Error("a task that is done reminds")
+	}
+}

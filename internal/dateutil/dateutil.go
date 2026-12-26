@@ -17,6 +17,9 @@ var (
 	looseAlarmRe = regexp.MustCompile(`^(\d{1,2}):?(\d{2})$`)
 )
 
+// MinuteLayout is how a local day and time are written as one.
+const MinuteLayout = "2006-01-02 15:04"
+
 // TodayKey returns local YYYY-MM-DD for t.
 func TodayKey(t time.Time) string {
 	return t.Local().Format("2006-01-02")

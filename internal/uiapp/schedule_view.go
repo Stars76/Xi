@@ -47,8 +47,6 @@ func repeatLabel(on dateutil.Repeat) string {
 func repeatBadge(on dateutil.Repeat) string {
 	s := repeatLabel(on)
 	switch {
-	case s == "每天":
-		return "每日"
 	case on.MonthDay == lastDay:
 		return "每月底"
 	case len(on.Weekdays) > 2 && strings.HasPrefix(s, "每周"):

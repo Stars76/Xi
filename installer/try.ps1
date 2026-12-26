@@ -119,11 +119,11 @@ try {
     try {
       [Windows.Forms.SendKeys]::SendWait("^2")
       Start-Sleep 1
-      Press-Button $p "汐" "弹出画中画"
+      Press-Button $p "汐" "弹出小窗"
       Save-Picture "floating"
-      Press-Button $p "专注钟" "切换灵动条"
+      Press-Button $p "专注钟" "收成细条"
       Save-Picture "folded"
-      Press-Button $p "专注钟" "展开专注钟"
+      Press-Button $p "专注钟" "展开小窗"
       Save-Picture "unfolded"
     } catch {
       Write-Host "::warning::no pictures of the floating window: $_"

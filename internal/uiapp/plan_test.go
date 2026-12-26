@@ -69,7 +69,7 @@ func TestTasksThatComeBackAsTyped(t *testing.T) {
 	wantTexts(t, tt, "每天重复 · 21:00 提醒")
 	press(tt, 0, ui.KeyEnter)
 	wantTasks(t, a, "背单词,买菜")
-	wantTexts(t, tt, "每日", "每次都在 21:00 提醒")
+	wantTexts(t, tt, "每天", "每次都在 21:00 提醒")
 
 	typeTask(t, tt, "每月15号交房租")
 	press(tt, 0, ui.KeyEnter)
