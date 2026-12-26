@@ -85,7 +85,6 @@ type Palette struct {
 	TimerVeilTop    ui.Color
 	TimerVeilBot    ui.Color
 	TimerVeilZero   ui.Color
-	TimerNumGlow    ui.Color
 	TimerHCBack     ui.Color
 	ModalBackdrop   ui.Color
 
@@ -94,6 +93,12 @@ type Palette struct {
 	ElevatedShadow ui.Color
 	TopRimLight    ui.Color
 	BtnGlow        ui.Color
+
+	// Fills under white text, from top to bottom: the primary button at rest, and with the pointer on it.
+	BtnA    ui.Color
+	BtnB    ui.Color
+	BtnHotA ui.Color
+	BtnHotB ui.Color
 }
 
 var LightPalette = Palette{
@@ -108,13 +113,13 @@ var LightPalette = Palette{
 	Navy:            ui.Hex("#002E58"),
 	Ink:             ui.Hex("#122D46"),
 	Ink2:            ui.Hex("#465E73"),
-	Ink3:            ui.Hex("#60778B"),
-	Ink4:            ui.Hex("#708497"),
+	Ink3:            ui.Hex("#536A7E"),
+	Ink4:            ui.Hex("#5C7387"),
 	Success:         ui.Hex("#0B6B4F"),
 	SuccessSoft:     ui.Hex("#EAF7F0"),
 	SuccessLine:     ui.Hex("#B9DFCF"),
 	DoneBadgeBg:     ui.Hex("#E7F5EB"),
-	DoneBadgeInk:    ui.Hex("#1E8E4E"),
+	DoneBadgeInk:    ui.Hex("#187A42"),
 	AccentSoft:      ui.Hex("#EDF6FF"),
 	AccentVeil:      ui.Hex("#C6E2FF"),
 	Warn:            ui.Hex("#E08A00"),
@@ -155,21 +160,24 @@ var LightPalette = Palette{
 	ChartBgB:        ui.Hex("#F5F9FE"),
 	ChartGrid:       ui.RGBA(0, 46, 88, 0.06),
 	ChartSlot:       ui.RGBA(0, 46, 88, 0.03),
-	TimerDockBg:     ui.RGBA(247, 251, 255, 0.96),
-	TimerChipBg:     ui.RGBA(255, 255, 255, 0.92),
+	TimerDockBg:     ui.Hex("#F7FBFF"),
+	TimerChipBg:     ui.Hex("#FFFFFF"),
 	TimerSegBg:      ui.RGBA(255, 255, 255, 0.78),
 	TimerDoneBg:     ui.RGBA(240, 244, 248, 0.86),
 	TimerDoneDetail: ui.Hex("#F4F9FF"),
 	TimerVeilTop:    ui.RGBA(243, 247, 252, 0.92),
 	TimerVeilBot:    ui.RGBA(243, 247, 252, 0.94),
 	TimerVeilZero:   ui.RGBA(243, 247, 252, 0.0),
-	TimerNumGlow:    ui.RGBA(248, 252, 255, 0.96),
 	TimerHCBack:     ui.RGBA(255, 255, 255, 0.96),
 	ModalBackdrop:   ui.RGBA(8, 25, 44, 0.42),
 	CardShadow:      ui.RGBA(0, 46, 88, 0.055),
 	ElevatedShadow:  ui.RGBA(0, 46, 88, 0.13),
 	TopRimLight:     ui.RGBA(255, 255, 255, 0.85),
 	BtnGlow:         ui.RGBA(0, 124, 255, 0.24),
+	BtnA:            ui.Hex("#0072EC"),
+	BtnB:            ui.Hex("#0066D6"),
+	BtnHotA:         ui.Hex("#0068DA"),
+	BtnHotB:         ui.Hex("#0058B8"),
 }
 
 var DarkPalette = Palette{
@@ -180,12 +188,12 @@ var DarkPalette = Palette{
 	Blue:            ui.Hex("#3B9BFF"),
 	Blue2:           ui.Hex("#62B4FF"),
 	BlueSoft:        ui.Hex("#85C7FF"),
-	BlueDeep:        ui.Hex("#2584F0"),
+	BlueDeep:        ui.Hex("#3B94F7"),
 	Navy:            ui.Hex("#EBF3FC"),
 	Ink:             ui.Hex("#E2ECF7"),
 	Ink2:            ui.Hex("#B4C6D8"),
-	Ink3:            ui.Hex("#879DB4"),
-	Ink4:            ui.Hex("#6D849C"),
+	Ink3:            ui.Hex("#8FA5BC"),
+	Ink4:            ui.Hex("#7B93AB"),
 	Success:         ui.Hex("#22B573"),
 	SuccessSoft:     ui.RGBA(34, 181, 115, 0.14),
 	SuccessLine:     ui.RGBA(34, 181, 115, 0.36),
@@ -231,21 +239,24 @@ var DarkPalette = Palette{
 	ChartBgB:        ui.Hex("#111A26"),
 	ChartGrid:       ui.RGBA(180, 210, 245, 0.08),
 	ChartSlot:       ui.RGBA(180, 210, 245, 0.04),
-	TimerDockBg:     ui.RGBA(16, 24, 36, 0.95),
-	TimerChipBg:     ui.RGBA(24, 35, 50, 0.92),
+	TimerDockBg:     ui.Hex("#101824"),
+	TimerChipBg:     ui.Hex("#182332"),
 	TimerSegBg:      ui.RGBA(24, 35, 50, 0.85),
 	TimerDoneBg:     ui.RGBA(10, 16, 24, 0.88),
 	TimerDoneDetail: ui.Hex("#182536"),
 	TimerVeilTop:    ui.RGBA(13, 20, 30, 0.92),
 	TimerVeilBot:    ui.RGBA(13, 20, 30, 0.95),
 	TimerVeilZero:   ui.RGBA(13, 20, 30, 0.0),
-	TimerNumGlow:    ui.RGBA(13, 20, 30, 0.95),
 	TimerHCBack:     ui.RGBA(15, 24, 36, 0.95),
 	ModalBackdrop:   ui.RGBA(3, 8, 16, 0.68),
 	CardShadow:      ui.RGBA(0, 0, 0, 0.34),
 	ElevatedShadow:  ui.RGBA(0, 0, 0, 0.52),
 	TopRimLight:     ui.RGBA(180, 215, 255, 0.09),
 	BtnGlow:         ui.RGBA(59, 155, 255, 0.28),
+	BtnA:            ui.Hex("#1B6FD0"),
+	BtnB:            ui.Hex("#1968C4"),
+	BtnHotA:         ui.Hex("#1F74D6"),
+	BtnHotB:         ui.Hex("#1B6FD0"),
 }
 
 var (
@@ -284,11 +295,11 @@ func makeUITheme(dark bool) *ui.Theme {
 		t.Border = p.Line
 		t.Text = p.Ink
 		t.TextMuted = p.Ink3
-		t.Accent = p.Blue
-		t.AccentHover = p.Blue2
-		t.AccentPressed = p.BlueDeep
+		t.Accent = p.BtnA
+		t.AccentHover = p.BtnHotA
+		t.AccentPressed = p.BtnB
 		t.AccentText = ui.Hex("#FFFFFF")
-		t.InactiveAccent = p.Blue
+		t.InactiveAccent = p.BtnA
 		t.Danger = p.Danger
 		t.Warning = p.Warn
 		t.Success = p.Success
@@ -312,11 +323,11 @@ func makeUITheme(dark bool) *ui.Theme {
 	t.Border = p.Line
 	t.Text = p.Ink
 	t.TextMuted = p.Ink3
-	t.Accent = p.BlueDeep
-	t.AccentHover = p.Blue
+	t.Accent = p.BtnB
+	t.AccentHover = p.BtnHotB
 	t.AccentPressed = p.Navy
 	t.AccentText = ui.Hex("#FFFFFF")
-	t.InactiveAccent = p.BlueDeep
+	t.InactiveAccent = p.BtnB
 	t.Danger = p.Danger
 	t.Warning = p.Warn
 	t.Success = p.Success

@@ -69,7 +69,7 @@ func (a *App) circleCheck(c *ui.Context, taskID string, checked bool, size float
 		Transition(colorFadeFast).Label(label).Checked(checked)
 	hov := btn.Hovered()
 	if checked {
-		btn.Background(p.BlueDeep).Border(1.5, p.BlueDeep)
+		btn.Background(p.BtnB).Border(1.5, p.BtnB)
 	} else {
 		bd := p.CheckBorder
 		if hov {
@@ -193,7 +193,7 @@ func (a *App) renderTodoWorkspace(c *ui.Context, snap timer.Snapshot, p Palette)
 								})
 							})
 
-							statusLine := fmt.Sprintf("待机中 · 今日专注 %d 分钟 · %d/%d 完成", snap.Stats.Minutes, doneCount, totalCount)
+							statusLine := fmt.Sprintf("待机中 · 今日专注 %d 分钟", snap.Stats.Minutes)
 							if t.Running {
 								if t.Task != nil && t.Task.Title != "" {
 									statusLine = fmt.Sprintf("专注中 · %s", t.Task.Title)
@@ -201,7 +201,7 @@ func (a *App) renderTodoWorkspace(c *ui.Context, snap timer.Snapshot, p Palette)
 									statusLine = fmt.Sprintf("%s中 · 今日专注 %d 分钟", t.PhaseLabel, snap.Stats.Minutes)
 								}
 							} else if t.Paused {
-								statusLine = fmt.Sprintf("已暂停 · 今日专注 %d 分钟 · %d/%d 完成", snap.Stats.Minutes, doneCount, totalCount)
+								statusLine = fmt.Sprintf("已暂停 · 今日专注 %d 分钟", snap.Stats.Minutes)
 							}
 							ui.Text(c, statusLine).FontSize(13).TextColor(p.Ink3).SingleLine()
 						})
@@ -332,7 +332,7 @@ func (a *App) renderTodoWorkspace(c *ui.Context, snap timer.Snapshot, p Palette)
 						a.focusNewTask = false
 						in.Focus()
 					}
-					addBtn := primaryBtn(c, "添加", 14.5, p).Height(44).Padding(0, 18).Radius(10)
+					addBtn := outlineBtn(c, "添加", 14.5, p).Height(44).Padding(0, 18).Radius(10)
 					if in.Submitted() || addBtn.Clicked() {
 						if a.addTaskSmart(c, a.newTaskDraft) {
 							a.newTaskDraft = ""
@@ -359,7 +359,7 @@ func (a *App) renderTodoWorkspace(c *ui.Context, snap timer.Snapshot, p Palette)
 				if len(tasks) > 0 {
 					ratio = float64(doneCount) / float64(len(tasks))
 				}
-				ui.Progress(c, ratio).Width(78).Height(4)
+				ui.Progress(c, ratio).Width(78).Height(4).TextColor(p.BlueDeep)
 				filterLabel := "只看未完成"
 				fBtn := ui.ButtonBase(c).Padding(4, 10).Radius(7).
 					Background(p.Paper).Border(1, p.Line).Transition(colorFadeFast).Label(filterLabel).Checked(a.onlyOpen)
@@ -515,19 +515,24 @@ func (a *App) renderBindPicker(c *ui.Context, openTasks []store.Task, p Palette)
 }
 
 func (a *App) renderTaskCard(c *ui.Context, idx int, task store.Task, isToday bool, viewDay string, totals map[string]int, activeID, activeDay string, snap timer.Snapshot, p Palette) {
+	ruled(c.Key(task.ID), p).Transition(taskRowMotion).Children(func() {
+		a.renderTaskRow(c, idx, task, isToday, viewDay, totals, activeID, activeDay, snap, p)
+	})
+}
+
+func (a *App) renderTaskRow(c *ui.Context, idx int, task store.Task, isToday bool, viewDay string, totals map[string]int, activeID, activeDay string, snap timer.Snapshot, p Palette) {
 	isCurrentFocus := activeID == task.ID && activeDay == viewDay
 
-	row := ui.Column(c.Key(task.ID)).FillWidth().Padding(14, 12).Radius(11).
-		BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Transition(taskRowMotion).Gap(8).Clip()
+	row := ui.Column(c).FillWidth().Padding(14, 12).Radius(11).Transition(cardFadeFast).Gap(8).Clip()
 
 	hovered := row.Hovered() || row.FocusWithin()
 	if isCurrentFocus {
 		row.Background(p.AccentSoft).Border(1.5, p.Blue).Shadow(0, 6, 18, 0, p.BtnGlow).
 			Draw(func(pt *ui.Painter, r ui.Rect) {
-				// Clean 3px ocean-blue focus rail + whisper-soft bottom glow (zero glyphs colliding with task text)
-				pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: 3, H: r.H}, p.Blue, 0)
+				// Clean 3px ocean-blue focus rail, inside the round corners + whisper-soft bottom glow (zero glyphs colliding with task text)
+				pt.Fill(ui.Rect{X: r.X + 4, Y: r.Y + 12, W: 3, H: r.H - 24}, p.Blue, 1.5)
 				if snap.Timer.Running {
-					pt.FillGradient(ui.Rect{X: r.X + 3, Y: r.Y + r.H - 14, W: r.W - 3, H: 14}, ui.LinearGradient{
+					pt.FillGradient(ui.Rect{X: r.X + 11, Y: r.Y + r.H - 14, W: r.W - 22, H: 14}, ui.LinearGradient{
 						Angle: 180,
 						Stops: []ui.GradientStop{
 							{Color: ui.Transparent, At: 0.0},
@@ -646,7 +651,7 @@ func (a *App) renderTaskCard(c *ui.Context, idx int, task store.Task, isToday bo
 				if task.Done {
 					titleEl.FontWeight(500).TextColor(p.Ink3).Strikethrough()
 				} else if isCurrentFocus {
-					titleEl.FontWeight(700).TextColor(p.Navy).TextShadow(0, 0, 10, p.TimerNumGlow)
+					titleEl.FontWeight(700).TextColor(p.Navy)
 				} else {
 					titleEl.TextColor(p.Ink)
 				}
@@ -671,7 +676,7 @@ func (a *App) renderTaskCard(c *ui.Context, idx int, task store.Task, isToday bo
 					liveTag = "已绑定专注"
 				}
 				livePill := ui.ButtonBase(c).Height(24).Padding(0, 9).Radius(999).
-					Background(p.Paper.Alpha(0.92)).Border(1, p.Blue).Label("回到专注钟")
+					Background(p.Paper).Border(1, p.Blue).Label("回到专注钟")
 				livePill.Children(func() {
 					ui.Text(c, liveTag).Font(FontMono).FontSize(11).FontWeight(700).TextColor(p.BlueDeep).SingleLine()
 				})
@@ -882,7 +887,7 @@ func (a *App) renderCalendarOverlay(c *ui.Context, p Palette) {
 	}
 	y, m, _ := a.calMonth.Date()
 	firstDay := time.Date(y, m, 1, 12, 0, 0, 0, time.Local)
-	startOffset := int(firstDay.Weekday())
+	startOffset := (int(firstDay.Weekday()) + 6) % 7 // weeks begin on Monday, as in the statistics
 	daysInMonth := time.Date(y, m+1, 0, 12, 0, 0, 0, time.Local).Day()
 	today := a.Todo.TodayKey()
 	viewDay := a.Todo.ViewDay()
@@ -932,7 +937,7 @@ func (a *App) renderCalendarOverlay(c *ui.Context, p Palette) {
 
 			ui.Column(c).FillWidth().Padding(16, 22, 22, 22).Gap(10).Children(func() {
 				ui.Grid(c).Columns(7).Gap(6).FillWidth().Children(func() {
-					for _, wd := range []string{"日", "一", "二", "三", "四", "五", "六"} {
+					for _, wd := range []string{"一", "二", "三", "四", "五", "六", "日"} {
 						ui.Box(c).Center().PaddingY(4).Children(func() {
 							ui.Text(c, wd).Font(FontMono).FontSize(12).FontWeight(600).TextColor(p.Ink3)
 						})
@@ -964,7 +969,7 @@ func (a *App) renderCalendarOverlay(c *ui.Context, p Palette) {
 						cell := ui.ButtonBase(c.Key("cal-"+dk)).Height(52).Radius(12).Center().
 							Transition(colorFadeFast).Label(dk)
 						if isTodayCell {
-							cell.Background(p.BlueDeep).Shadow(0, 4, 12, 0, p.BtnGlow)
+							cell.Background(p.BtnB).Shadow(0, 4, 12, 0, p.BtnGlow)
 						} else if isSel {
 							cell.Background(p.AccentSoft).Border(2, p.BlueDeep)
 						} else if cell.Hovered() {

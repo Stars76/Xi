@@ -139,6 +139,8 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 				numWrap := ui.Column(c).Center().Gap(6).Padding(14, 30)
 				if prefs.HighContrast {
 					numWrap.Radius(20).Background(p.TimerHCBack).Border(1, p.Line)
+				} else {
+					clearing(numWrap, 44, 34, p)
 				}
 				numWrap.Children(func() {
 					weight := 600
@@ -146,12 +148,10 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 						weight = 800
 					}
 					rollDigits(c, ui.Text(c, timeStr).Font(FontNum).FontSize(92).FontWeight(weight).
-						FontFeatures("tnum").TextColor(p.Navy).
-						TextShadow(0, 0, 22, p.TimerNumGlow).SingleLine(), prefs.Motion)
+						FontFeatures("tnum").TextColor(p.Navy).SingleLine(), prefs.Motion)
 					if t.Plan != nil {
 						ui.Textf(c, "%s · 第 %d / %d 段", t.Plan.Name, t.Plan.Index+1, t.Plan.Total).
-							FontSize(13).FontWeight(700).TextColor(p.BlueDeep).
-							TextShadow(0, 0, 12, p.TimerNumGlow)
+							FontSize(13).FontWeight(700).TextColor(p.BlueDeep)
 					}
 				})
 
@@ -264,7 +264,7 @@ func stageToolBtn(c *ui.Context, icon *ui.SVG, text, label, tip string, active b
 
 func (a *App) renderStageBoundTaskCard(c *ui.Context, taskDay string, task store.Task, p Palette) {
 	ui.Column(c.Key("stage-bound-card")).FillWidth().MaxWidth(540).Padding(13, 16).Radius(14).
-		Background(p.Paper.Alpha(0.94)).Border(1, p.Line).Shadow(0, 8, 24, 0, p.CardShadow).Gap(8).Children(func() {
+		Background(p.Paper).Border(1, p.Line).Shadow(0, 8, 24, 0, p.CardShadow).Gap(8).Children(func() {
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 			cb := a.circleCheck(c.Key("stg-cb-"+task.ID), task.ID, task.Done, 22, "舞台完成 "+task.Title, p)
 			if cb.Clicked() {
@@ -348,7 +348,7 @@ func (a *App) renderStageQuickBindStrip(c *ui.Context, p Palette) {
 		openTasks = openTasks[:collapsedCount]
 	}
 	ui.Row(c).FillWidth().MaxWidth(620).Padding(10, 14).Radius(13).
-		Background(p.Paper.Alpha(0.90)).Border(1, p.Line).Shadow(0, 6, 18, 0, p.CardShadow).
+		Background(p.Paper).Border(1, p.Line).Shadow(0, 6, 18, 0, p.CardShadow).
 		Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 		ui.Text(c, "绑定今日任务").FontSize(12).FontWeight(700).TextColor(p.Ink3).SingleLine()
 		for _, tk := range openTasks {

@@ -101,43 +101,14 @@ func (a *App) renderSettingsPanel(c *ui.Context, snap timer.Snapshot, p Palette)
 
 				cfg := a.Todo.DailyConfig()
 				for _, dt := range cfg.Tasks {
-					drow := ui.Row(c.Key("dt-"+dt.ID)).FillWidth().Padding(10, 6).Radius(7).
-						BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Transition(colorFadeFast).Gap(8).AlignItems(ui.Center)
-					dhov := drow.Hovered() || drow.FocusWithin() || a.editingDid == dt.ID
-					if dhov {
-						drow.Background(p.AccentSoft)
-					}
-					drow.Children(func() {
-						if a.editingDid == dt.ID {
-							in := ui.TextInput(c.Key("dted-"+dt.ID), &a.editingDVal).AutoFocus().Grow(1).Label("编辑每日任务")
-							okb := primaryBtn(c, "保存", 12, p).Padding(4, 10)
-							canb := ui.Button(c, "取消").Padding(4, 10).FontSize(12)
-							if in.Submitted() || okb.Clicked() {
-								a.Todo.RenameDaily(dt.ID, a.editingDVal)
-								a.editingDid = ""
-							} else if canb.Clicked() {
-								a.editingDid = ""
-							}
-						} else {
-							ui.Text(c, dt.Title).FontSize(14).FontWeight(500).TextColor(p.Ink).Grow(1)
-							if dhov {
-								eb := iconBtn(c, IconEdit, "修改每日任务 "+dt.Title, "修改", p).Size(26, 26)
-								if eb.Clicked() {
-									a.editingDid = dt.ID
-									a.editingDVal = dt.Title
-								}
-								db := iconBtn(c, IconDelete, "删除每日任务 "+dt.Title, "删除", p).Size(26, 26)
-								if db.Clicked() {
-									a.Todo.RemoveDaily(dt.ID)
-								}
-							}
-						}
+					ruled(c.Key("dt-"+dt.ID), p).Children(func() {
+						a.renderDailyRow(c, dt, p)
 					})
 				}
 
 				ui.Row(c).FillWidth().Margin(6, 0, 0, 0).Gap(8).Children(func() {
 					di := ui.TextInput(c.Key("daily-new-in"), &a.newDailyDraft).Height(40).FontSize(14).Placeholder("例如：睡前读十分钟书").Grow(1).Label("新每日任务")
-					db := primaryBtn(c, "添加", 13, p).Height(40).Padding(0, 16)
+					db := outlineBtn(c, "添加", 13, p).Height(40).Padding(0, 16)
 					if di.Submitted() || db.Clicked() {
 						if a.Todo.AddDaily(a.newDailyDraft) != nil {
 							a.newDailyDraft = ""
@@ -158,7 +129,7 @@ func (a *App) renderSettingsPanel(c *ui.Context, snap timer.Snapshot, p Palette)
 
 				ui.TextArea(c.Key("tpl-ed-"+curKind), &a.tplDraft[a.tplTab]).Font(FontMono).FontSize(12).Height(150).Label("模板内容")
 				ui.Row(c).Gap(8).Children(func() {
-					saveTpl := primaryBtn(c, "保存模板", 12, p).Padding(5, 12)
+					saveTpl := outlineBtn(c, "保存模板", 12, p).Padding(5, 12)
 					if saveTpl.Clicked() {
 						var cur store.ExportTemplate
 						_ = a.Store.GetJSON(store.KeyExportTemplate, &cur)
@@ -254,6 +225,41 @@ func (a *App) renderSettingsPanel(c *ui.Context, snap timer.Snapshot, p Palette)
 			})
 		})
 	})
+	})
+}
+
+func (a *App) renderDailyRow(c *ui.Context, dt store.DailyTemplate, p Palette) {
+	drow := ui.Row(c).FillWidth().Padding(10, 6).Radius(7).
+		Transition(colorFadeFast).Gap(8).AlignItems(ui.Center)
+	dhov := drow.Hovered() || drow.FocusWithin() || a.editingDid == dt.ID
+	if dhov {
+		drow.Background(p.AccentSoft)
+	}
+	drow.Children(func() {
+		if a.editingDid == dt.ID {
+			in := ui.TextInput(c.Key("dted-"+dt.ID), &a.editingDVal).AutoFocus().Grow(1).Label("编辑每日任务")
+			okb := primaryBtn(c, "保存", 12, p).Padding(4, 10)
+			canb := ui.Button(c, "取消").Padding(4, 10).FontSize(12)
+			if in.Submitted() || okb.Clicked() {
+				a.Todo.RenameDaily(dt.ID, a.editingDVal)
+				a.editingDid = ""
+			} else if canb.Clicked() {
+				a.editingDid = ""
+			}
+		} else {
+			ui.Text(c, dt.Title).FontSize(14).FontWeight(500).TextColor(p.Ink).Grow(1)
+			if dhov {
+				eb := iconBtn(c, IconEdit, "修改每日任务 "+dt.Title, "修改", p).Size(26, 26)
+				if eb.Clicked() {
+					a.editingDid = dt.ID
+					a.editingDVal = dt.Title
+				}
+				db := iconBtn(c, IconDelete, "删除每日任务 "+dt.Title, "删除", p).Size(26, 26)
+				if db.Clicked() {
+					a.Todo.RemoveDaily(dt.ID)
+				}
+			}
+		}
 	})
 }
 

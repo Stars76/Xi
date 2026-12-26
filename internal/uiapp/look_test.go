@@ -1,0 +1,288 @@
+package uiapp
+
+import (
+	"image"
+	"image/color"
+	"math"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Stars76/Xi/internal/timer"
+	"github.com/egoist/mygo/ui"
+)
+
+// contrast is the contrast ratio of two opaque colours as WCAG has it.
+func contrast(a, b ui.Color) float64 {
+	light := func(c ui.Color) float64 {
+		lin := func(v uint8) float64 {
+			x := float64(v) / 255
+			if x <= 0.04045 {
+				return x / 12.92
+			}
+			return math.Pow((x+0.055)/1.055, 2.4)
+		}
+		return 0.2126*lin(c.R) + 0.7152*lin(c.G) + 0.0722*lin(c.B)
+	}
+	x, y := light(a), light(b)
+	return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+}
+
+// on is c as it looks on an opaque background.
+func on(c, back ui.Color) ui.Color {
+	a := float64(c.A) / 255
+	mix := func(f, b uint8) uint8 { return uint8(math.Round(float64(f)*a + float64(b)*(1-a))) }
+	return ui.Color{R: mix(c.R, back.R), G: mix(c.G, back.G), B: mix(c.B, back.B), A: 255}
+}
+
+func TestTextIsLegible(t *testing.T) {
+	white := ui.Hex("#FFFFFF")
+	for name, p := range map[string]Palette{"light": LightPalette, "dark": DarkPalette} {
+		check := func(what string, text, back ui.Color) {
+			t.Helper()
+			back = on(back, p.Paper)
+			if got := contrast(on(text, back), back); got < 4.5 {
+				t.Errorf("%s: %s has a contrast of %.2f", name, what, got)
+			}
+		}
+		backs := map[string]ui.Color{"paper": p.Paper, "surface": p.Surface, "surface 2": p.Surface2, "accent": p.AccentSoft,
+			"timeline": p.TlBg, "chart": p.ChartBgB, "dock": p.TimerDockBg, "chip": p.TimerChipBg}
+		for on, back := range backs {
+			for what, ink := range map[string]ui.Color{"Navy": p.Navy, "Ink": p.Ink, "Ink2": p.Ink2, "Ink3": p.Ink3, "Ink4": p.Ink4, "BlueDeep": p.BlueDeep} {
+				check(what+" on "+on, ink, back)
+			}
+		}
+		check("the badge of what is done", p.DoneBadgeInk, p.DoneBadgeBg)
+		check("a carried-over task", p.RolledInk, p.RolledBg)
+		check("a warning", p.WarnInk, p.WarnBg)
+		check("a running round", p.Success, p.SuccessSoft)
+		check("a destructive action", p.Danger, p.DangerSoft)
+		check("a badge in grey", p.Ink2, p.CreditBg)
+		th, _ := BuildUITheme(p.Dark)
+		for what, fill := range map[string]ui.Color{"the top of a button": p.BtnA, "the bottom of a button": p.BtnB,
+			"the top of a hovered button": p.BtnHotA, "the bottom of a hovered button": p.BtnHotB,
+			"the accent": th.Accent, "the hovered accent": th.AccentHover, "the pressed accent": th.AccentPressed} {
+			if p.Dark || what != "the pressed accent" {
+				check("white on "+what, white, fill)
+			}
+		}
+		if contrast(p.Ink3, p.Paper) <= contrast(p.Ink4, p.Paper) || contrast(p.Ink2, p.Paper) <= contrast(p.Ink3, p.Paper) {
+			t.Errorf("%s: the inks do not get fainter from Ink2 to Ink4", name)
+		}
+	}
+}
+
+// lookApp is an app with a day's worth of data in one of the themes, on one of the pages.
+func lookApp(t *testing.T, theme, page string) (*App, Palette) {
+	c := &shotClock{wall: time.Date(2026, 9, 9, 13, 5, 0, 0, time.Local)}
+	a := newClockApp(t, t.TempDir(), c)
+	seedShotData(a, c.wall)
+	a.Timer.SetPrefs(timer.PrefsPatch{Theme: &theme})
+	a.navigate(page)
+	_, p := BuildUITheme(theme == "dark")
+	return a, p
+}
+
+// plain reports the first pixel of r that is not the colour c.
+func plain(img *image.RGBA, r ui.Rect, c ui.Color) (at image.Point, got color.RGBA, ok bool) {
+	want := color.RGBA{c.R, c.G, c.B, 255}
+	for y := int(r.Y); y < int(r.Y+r.H); y++ {
+		for x := int(r.X); x < int(r.X+r.W); x++ {
+			if img.RGBAAt(x, y) != want {
+				return image.Pt(x, y), img.RGBAAt(x, y), false
+			}
+		}
+	}
+	return image.Point{}, color.RGBA{}, true
+}
+
+func TestSeaKeepsClearOfText(t *testing.T) {
+	for _, theme := range []string{"light", "dark"} {
+		a, p := lookApp(t, theme, "focus")
+		for name, tt := range map[string]*ui.Tester{
+			"the Focus Clock":        ui.NewTester(a.MainView, 1060, 780),
+			"the picture in picture": ui.NewTester(a.TimerView, 320, 430),
+		} {
+			tt.Frame()
+			img := tt.Image()
+			n, ok := tt.Find("25:00")
+			if !ok {
+				t.Fatalf("%s: %s shows no time", theme, name)
+			}
+			for _, r := range []ui.Rect{{X: n.X - 12, Y: n.Y, W: 12, H: n.H}, {X: n.X + n.W, Y: n.Y, W: 12, H: n.H}, {X: n.X, Y: n.Y - 8, W: n.W, H: 8}} {
+				if at, got, ok := plain(img, r, p.Paper); !ok {
+					t.Errorf("%s: %s has %v next to the time at %v", theme, name, got, at)
+				}
+			}
+			if s, ok := tt.Find("绑定今日任务"); ok {
+				if at, got, ok := plain(img, ui.Rect{X: s.X - 11, Y: s.Y - 6, W: 9, H: s.H + 12}, p.Paper); !ok {
+					t.Errorf("%s: %v shows through the tasks to choose from at %v", theme, got, at)
+				}
+			} else if name == "the Focus Clock" {
+				t.Errorf("%s: no tasks to choose from", theme)
+			}
+		}
+	}
+}
+
+func TestStatisticsLabelsStayDry(t *testing.T) {
+	for tab, label := range map[int]string{1: "专注分钟", 3: "年度专注分钟"} {
+		a, _ := lookApp(t, "light", "stats")
+		a.statsTab = tab
+		tt := ui.NewTester(a.MainView, 1060, 780)
+		tt.Frame()
+		img := tt.Image()
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("no %q", label)
+		}
+		// Next to the label, of 12 DIPs a character, there is the card alone, which is close to white.
+		end := int(r.X) + 12*len([]rune(label))
+		for y := int(r.Y); y < int(r.Y+r.H)+3; y++ {
+			for x := end + 1; x < end+6; x++ {
+				if c := img.RGBAAt(x, y); c.R < 0xF0 {
+					t.Fatalf("water of the colour %v next to %q at %d, %d", c, label, x, y)
+				}
+			}
+		}
+	}
+}
+
+func TestTaskLinesAreStraight(t *testing.T) {
+	a, p := lookApp(t, "light", "")
+	tt := ui.NewTester(a.MainView, 1060, 780)
+	tt.Frame()
+	img := tt.Image()
+	first, ok := tt.Find(a.Todo.Tasks()[0].Title)
+	if !ok {
+		t.Fatal("no task")
+	}
+	paper, line := color.RGBA{p.Paper.R, p.Paper.G, p.Paper.B, 255}, color.RGBA{p.LineSoft.R, p.LineSoft.G, p.LineSoft.B, 255}
+	x, y := int(first.X), int(first.Y+first.H)
+	for img.RGBAAt(x, y) == paper {
+		y++
+	}
+	if got := img.RGBAAt(x, y); got != line {
+		t.Fatalf("under the task there is %v, not a line", got)
+	}
+	left, right := x, x
+	for img.RGBAAt(left-1, y) == line {
+		left--
+	}
+	for img.RGBAAt(right+1, y) == line {
+		right++
+	}
+	if right-left < 700 {
+		t.Fatalf("the line goes from %d to %d", left, right)
+	}
+	for _, r := range []ui.Rect{{X: float32(left), Y: float32(y - 9), W: 11, H: 9}, {X: float32(right - 10), Y: float32(y - 9), W: 11, H: 9}} {
+		if at, got, ok := plain(img, r, p.Paper); !ok {
+			t.Errorf("the line turns up at its end: %v at %v", got, at)
+		}
+	}
+}
+
+func TestOneButtonStandsOut(t *testing.T) {
+	filled := func(tt *ui.Tester, label string, p Palette) bool {
+		t.Helper()
+		r, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("no %q", label)
+		}
+		c := tt.Image().RGBAAt(int(r.X)-6, int(r.Y+r.H/2))
+		return c != (color.RGBA{p.Paper.R, p.Paper.G, p.Paper.B, 255})
+	}
+	a, p := lookApp(t, "light", "")
+	tt := ui.NewTester(a.MainView, 1060, 780)
+	tt.Frame()
+	if !filled(tt, "开始专注", p) || filled(tt, "添加", p) {
+		t.Error("on Today, starting a round stands out and nothing else")
+	}
+	a.navigate("settings")
+	tt = ui.NewTester(a.MainView, 1060, 2200)
+	tt.Frame()
+	if !filled(tt, "导出 JSON 备份", p) || filled(tt, "添加", p) || filled(tt, "保存模板", p) {
+		t.Error("in the settings, the backup stands out and nothing else")
+	}
+}
+
+func TestTodayCountsItsTasksOnceInThePage(t *testing.T) {
+	a, _ := lookApp(t, "light", "")
+	tt := ui.NewTester(a.MainView, 1060, 780)
+	tt.Frame()
+	wantTexts(t, tt, "02 / 05", "待机中 · 今日专注 75 分钟")
+	for _, s := range tt.Texts() {
+		if strings.Contains(s, "2/5") && s != "2/5" { // the sidebar's
+			t.Errorf("another count of the tasks: %q", s)
+		}
+	}
+}
+
+func TestRecordsShowTheirButtonOnDemand(t *testing.T) {
+	a, _ := lookApp(t, "light", "stats")
+	a.statsTab = 1
+	tt := ui.NewTester(a.MainView, 1060, 780)
+	tt.Frame()
+	shown := func() bool { return slices.Contains(tt.Texts(), "删除") }
+	if shown() {
+		t.Error("the button shows from the start")
+	}
+	hover(t, tt, "整理读书笔记")
+	if !shown() {
+		t.Error("the button does not show under the pointer")
+	}
+	tt.Move(5, 700)
+	tt.Frame()
+	if shown() {
+		t.Error("the button stays")
+	}
+
+	before := len(a.Timer.History())
+	for range 40 {
+		if tt.Key(0, ui.KeyTab); shown() {
+			break
+		}
+	}
+	if !shown() {
+		t.Fatal("the keyboard does not get to the button")
+	}
+	tt.Key(0, ui.KeyTab)
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if got := len(a.Timer.History()); got != before-1 {
+		t.Errorf("%d records after deleting one of %d with the keyboard", got, before)
+	}
+
+	if err := tt.RightClick("完成架构文档与发布准备"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("删除记录"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := len(a.Timer.History()); got != before-2 {
+		t.Errorf("%d records after deleting two of %d", got, before)
+	}
+}
+
+func TestCalendarWeeksBeginOnMonday(t *testing.T) {
+	a, _ := lookApp(t, "light", "calendar")
+	tt := ui.NewTester(a.MainView, 1060, 780)
+	tt.Frame()
+	middle := func(s string) float32 {
+		r, ok := tt.Find(s)
+		if !ok {
+			t.Fatalf("no %q", s)
+		}
+		return r.X + r.W/2
+	}
+	for day, wd := range map[string]string{"2026-09-07": "一", "2026-09-09": "三", "2026-09-06": "日", "2026-09-01": "二"} {
+		if d := math.Abs(float64(middle(day) - middle(wd))); d > 2 {
+			t.Errorf("%s is not under %s", day, wd)
+		}
+	}
+	if middle("一") > middle("日") {
+		t.Error("the week begins on Sunday")
+	}
+}

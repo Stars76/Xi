@@ -37,6 +37,17 @@ func clickAll(t *testing.T, tt *ui.Tester, targets ...string) {
 	}
 }
 
+// hover moves the pointer onto what shows s.
+func hover(t *testing.T, tt *ui.Tester, s string) {
+	t.Helper()
+	r, ok := tt.Find(s)
+	if !ok {
+		t.Fatalf("%q is not on screen: %q", s, tt.Texts())
+	}
+	tt.Move(r.X+4, r.Y+r.H/2)
+	tt.Frame()
+}
+
 func wantTexts(t *testing.T, tt *ui.Tester, want ...string) {
 	t.Helper()
 	for _, s := range want {
@@ -331,7 +342,8 @@ func TestUndoRestoresOldFocusRecord(t *testing.T) {
 	a.statsTab = 2 // 本月
 	tt := ui.NewTester(a.MainView, 1140, 1000)
 	wantTexts(t, tt, "专注记录明细（3 条）")
-	clickAll(t, tt, "删除专注 未定任务的专注 0")
+	hover(t, tt, "2026-09-01 08:00")
+	clickAll(t, tt, "删除专注 2026-09-01 08:00 未定任务的专注")
 	wantTexts(t, tt, "专注记录明细（2 条）")
 	if got := a.Store.History(); !slices.Equal(got, all[1:]) || a.rangeSummaryCached("month").Rounds != 2 {
 		t.Fatalf("%d records left, want all but the first", len(got))

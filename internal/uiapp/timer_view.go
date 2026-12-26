@@ -171,6 +171,8 @@ func (a *App) TimerView(c *ui.Context) {
 				numWrap := ui.Column(c).Center().Gap(6).Padding(12, 22)
 				if prefs.HighContrast {
 					numWrap.Radius(16).Background(p.TimerHCBack).Border(1, p.Line)
+				} else {
+					clearing(numWrap, 32, 20, p)
 				}
 				numWrap.Children(func() {
 					if t.Task != nil && t.Task.Title != "" {
@@ -183,12 +185,10 @@ func (a *App) TimerView(c *ui.Context) {
 						weight = 800
 					}
 					rollDigits(c, ui.Text(c, timeStr).Font(FontNum).FontSize(68).FontWeight(weight).
-						FontFeatures("tnum").TextColor(p.Navy).
-						TextShadow(0, 0, 18, p.TimerNumGlow).SingleLine(), prefs.Motion)
+						FontFeatures("tnum").TextColor(p.Navy).SingleLine(), prefs.Motion)
 					if t.Plan != nil {
 						ui.Textf(c, "%s · %d/%d", t.Plan.Name, t.Plan.Index+1, t.Plan.Total).
-							FontSize(12).FontWeight(700).TextColor(p.BlueDeep).
-							TextShadow(0, 0, 10, p.TimerNumGlow)
+							FontSize(12).FontWeight(700).TextColor(p.BlueDeep)
 					}
 					if snap.ClockJumpAt > 0 {
 						ui.Text(c, "已校对系统时间跳变").FontSize(11).TextColor(p.WarnInk)
@@ -255,9 +255,7 @@ func (a *App) renderTimerMiniPill(c *ui.Context, snap timer.Snapshot, p Palette)
 				playIcon = IconPause
 				playLabel = "暂停计时"
 			}
-			ppBtn := ui.ButtonBase(c).Size(30, 30).Radius(999).Center().
-				LinearGradient(ui.LinearGradient{From: p.Blue, To: p.BlueDeep, Angle: 180, Oklab: true}).
-				Shadow(0, 2, 8, 0, p.BtnGlow).Transition(cardFadeFast).
+			ppBtn := primaryFill(ui.ButtonBase(c).Size(30, 30).Radius(999).Center(), p).
 				Label(playLabel).Tooltip(playLabel)
 			ppBtn.Children(func() {
 				ui.Icon(c, playIcon).Size(13, 13).TextColor(ui.Hex("#FFFFFF"))
@@ -365,15 +363,7 @@ func (a *App) renderTimerDock(c *ui.Context, snap timer.Snapshot, p Palette) {
 			} else if t.Paused {
 				primaryLabel = "继续"
 			}
-			mainBtn := ui.ButtonBase(c).Height(32).Padding(0, 14).Radius(9).Center().
-				LinearGradient(ui.LinearGradient{From: p.Blue, To: p.BlueDeep, Angle: 180, Oklab: true}).
-				Shadow(0, 3, 10, 0, p.BtnGlow).Transition(cardFadeFast).Label(primaryLabel)
-			if mainBtn.Hovered() {
-				mainBtn.LinearGradient(ui.LinearGradient{From: p.Blue2, To: p.Blue, Angle: 180, Oklab: true})
-			}
-			mainBtn.Children(func() {
-				ui.Text(c, primaryLabel).FontSize(13).FontWeight(700).TextColor(ui.Hex("#FFFFFF")).SingleLine()
-			})
+			mainBtn := primaryBtn(c, primaryLabel, 13, p)
 			if mainBtn.Clicked() {
 				a.timerShowSetup = false
 				a.timerShowSet = false

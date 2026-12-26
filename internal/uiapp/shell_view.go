@@ -422,7 +422,7 @@ func (a *App) renderSidebar(c *ui.Context, snap timer.Snapshot, p Palette, rail 
 				if totalCount > 0 {
 					ratio = float64(doneCount) / float64(totalCount)
 				}
-				ui.Progress(c, ratio).FillWidth().Height(4)
+				ui.Progress(c, ratio).FillWidth().Height(4).TextColor(p.BlueDeep)
 			})
 		})
 }

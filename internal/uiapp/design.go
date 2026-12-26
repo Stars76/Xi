@@ -10,7 +10,10 @@ import "github.com/egoist/mygo/ui"
 //     and it stays where it belongs: the Focus Clock, and the tide ribbon on Today.
 //   - Today and the Focus Clock, the two pages the app is about, carry the two-tone title;
 //     the other pages use a plain one.
-//   - There is one primary button.
+//   - There is one primary button, and a page has it once: for the thing most people come to do.
+//     The other actions get an outline (outlineBtn).
+//   - Text has a contrast of 4.5:1 or more to what it stands on, in both themes. Nothing moves
+//     behind it: the sea keeps clear of the countdown (clearing).
 //   - The Calendar and Stats pages keep their own established layout and chart style.
 //
 // Type scale. Text is set at one of these sizes and nothing in between:
@@ -47,19 +50,46 @@ func hairline(c *ui.Context, col ui.Color) ui.Element {
 	return ui.Box(c).Height(2).Shrink(0).BorderWidth(1, 0, 0, 0).BorderColor(col)
 }
 
+// ruled is the place of a row in a list, on a thin line. The line has a box of its own: the row's has
+// round corners, where the ends of the line would turn up.
+func ruled(c *ui.Context, p Palette) ui.Element {
+	return ui.Column(c).FillWidth().BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft)
+}
+
 // primaryBtn is the one primary button: Today's ocean-blue button, at any text size.
 // Callers chain Height / Padding / Radius as they would on a stock button.
 func primaryBtn(c *ui.Context, label string, fs float32, p Palette) ui.Element {
-	b := ui.ButtonBase(c).Height(32).Padding(0, 14).Radius(9).Center().
-		LinearGradient(ui.LinearGradient{From: p.Blue, To: p.BlueDeep, Angle: 180, Oklab: true}).
-		Shadow(0, 3, 10, 0, p.BtnGlow).
-		Transition(cardFadeFast).Label(label)
-	if b.Hovered() {
-		b.LinearGradient(ui.LinearGradient{From: p.Blue2, To: p.Blue, Angle: 180, Oklab: true}).
-			Shadow(0, 5, 14, 0, p.BtnGlow)
-	}
+	b := primaryFill(ui.ButtonBase(c).Height(32).Padding(0, 14).Radius(9).Center(), p).Label(label)
 	b.Children(func() {
 		ui.Text(c, label).FontSize(fs).FontWeight(700).TextColor(ui.Hex("#FFFFFF")).SingleLine()
 	})
 	return b
+}
+
+// primaryFill gives a button the fill and glow of the primary one, for white text or a white icon.
+func primaryFill(b ui.Element, p Palette) ui.Element {
+	from, to, drop, blur := p.BtnA, p.BtnB, float32(3), float32(10)
+	if b.Hovered() {
+		from, to, drop, blur = p.BtnHotA, p.BtnHotB, 5, 14
+	}
+	return b.LinearGradient(ui.LinearGradient{From: from, To: to, Angle: 180, Oklab: true}).
+		Shadow(0, drop, blur, 0, p.BtnGlow).Transition(cardFadeFast)
+}
+
+// outlineBtn is the button for what is not the page's main action.
+func outlineBtn(c *ui.Context, label string, fs float32, p Palette) ui.Element {
+	b := ui.ButtonBase(c).Height(32).Padding(0, 14).Radius(9).Center().
+		Background(p.Paper).Border(1, p.BorderMid).Transition(colorFadeFast).Label(label)
+	if b.Hovered() {
+		b.Background(p.AccentSoft).Border(1, p.Blue)
+	}
+	b.Children(func() {
+		ui.Text(c, label).FontSize(fs).FontWeight(600).TextColor(p.BlueDeep).SingleLine()
+	})
+	return b
+}
+
+// clearing keeps the sea off the digits on el: the water fades out around it over some reach.
+func clearing(el ui.Element, radius, reach float32, p Palette) ui.Element {
+	return el.Radius(radius).Background(p.Paper).Shadow(0, 0, reach, reach, p.Paper)
 }

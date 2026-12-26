@@ -647,6 +647,21 @@ func (a *App) renderDayTimelineTab(c *ui.Context, p Palette) {
 	})
 }
 
+// drawCardTide draws the still water at the bottom of a statistics card. It begins behind the card's
+// label, which it would make hard to read.
+func (a *App) drawCardTide(c *ui.Context, p Palette) {
+	box := ui.Box(c).Absolute().Bottom(0).Left(3).Right(0).Height(26).ZIndex(0).PassThrough()
+	a.miniSea.DrawTideRibbon(c, box, SeaView{
+		RemainRatio:  1.0,
+		Idle:         true,
+		Motion:       "off",
+		Dark:         p.Dark,
+		ReduceMotion: true,
+		Now:          a.now(),
+		Shore:        96,
+	})
+}
+
 func (a *App) renderRangeStatsTab(c *ui.Context, sum stats.PeriodSummary, p Palette) {
 	ui.Scroll(c.Key("stats-range-scroll")).TrackScroll(&a.statsScroll).Grow(1).Gap(18).Children(func() {
 		// 4 KPI Cards (mirrors .stats-grid with 3px left accent stripe + FontNum rolling display numerals)
@@ -656,15 +671,7 @@ func (a *App) renderRangeStatsTab(c *ui.Context, sum stats.PeriodSummary, p Pale
 				LinearGradient(ui.LinearGradient{From: p.Paper, To: p.StatHeroB, Angle: 165, Oklab: true}).
 				Border(1, p.AccentVeil).Shadow(0, 4, 16, 0, p.CardShadow).Clip()
 			hero.Children(func() {
-				ribbonBox := ui.Box(c).Absolute().Bottom(0).Left(3).Right(0).Height(26).ZIndex(0).PassThrough()
-				a.miniSea.DrawTideRibbon(c, ribbonBox, SeaView{
-					RemainRatio:  1.0,
-					Idle:         true,
-					Motion:       "off",
-					Dark:         p.Dark,
-					ReduceMotion: true,
-					Now:          a.now(),
-				})
+				a.drawCardTide(c, p)
 				ui.Row(c).Absolute().Top(0).Right(0).Bottom(0).Left(0).ZIndex(1).Children(func() {
 					ui.Box(c).Width(3).FillHeight().Background(p.Blue)
 					ui.Column(c).Padding(14, 16).Gap(4).Children(func() {
@@ -838,53 +845,8 @@ func (a *App) renderRangeStatsTab(c *ui.Context, sum stats.PeriodSummary, p Pale
 				})
 			}
 			for _, it := range displayList {
-				h := it.entry
-				origIdx := it.idx
-				title := h.TaskTitle
-				if title == "" {
-					if h.TaskID != "" {
-						title = "（未命名任务）"
-					} else {
-						title = "未定任务的专注"
-					}
-				}
-				timeTag := h.Day
-				if st, err := time.Parse(time.RFC3339Nano, h.StartedAt); err == nil {
-					timeTag += " " + st.Local().Format("15:04")
-				} else if fin, err := time.Parse(time.RFC3339Nano, h.FinishedAt); err == nil {
-					timeTag += " " + fin.Local().Format("15:04")
-				}
-				row := ui.Row(c.Key(fmt.Sprintf("hist-rec-%d", origIdx))).FillWidth().Padding(9, 8).Radius(8).
-					BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft).Transition(colorFadeFast).Gap(10).AlignItems(ui.Center)
-				if row.Hovered() {
-					row.Background(p.AccentSoft)
-				}
-				row.Children(func() {
-					ui.Text(c, timeTag).Font(FontMono).FontSize(11.5).TextColor(p.Ink3).Width(116).SingleLine()
-					ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(p.Ink).Grow(1).SingleLine()
-					if h.TaskID == "" {
-						badgeChip(c, "未定任务", p.Surface, p.Ink3, p.LineSoft)
-					}
-					if h.Result == "abandoned" {
-						badgeChip(c, fmt.Sprintf("中断 %d分", h.ActualMinutes), p.WarnBg, p.WarnInk, p.WarnLine)
-					} else {
-						badgeChip(c, fmt.Sprintf("%d 分钟", h.PlannedMinutes), p.AccentSoft, p.BlueDeep, ui.Transparent)
-					}
-					delB := ui.ButtonBase(c.Key(fmt.Sprintf("hist-del-%d", origIdx))).Height(26).Padding(0, 9).Radius(7).
-						Background(p.DangerSoft).Border(1, p.DangerLine).Transition(colorFadeFast).
-						Label(fmt.Sprintf("删除专注 %s %d", title, origIdx)).Tooltip("删除此条专注记录（可撤销）")
-					if delB.Hovered() {
-						delB.Border(1, p.Danger)
-					}
-					delB.Children(func() {
-						ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-							ui.Icon(c, IconDelete).Size(12, 12).TextColor(p.Danger)
-							ui.Text(c, "删除").FontSize(11.5).FontWeight(600).TextColor(p.Danger).SingleLine()
-						})
-					})
-					if delB.Clicked() {
-						a.deleteFocusHistory(c, []store.HistoryEntry{h}, title)
-					}
+				ruled(c.Key(fmt.Sprintf("hist-rec-%d", it.idx)), p).Children(func() {
+					a.renderRecordRow(c, it.entry, p)
 				})
 			}
 			if truncated {
@@ -904,6 +866,67 @@ func (a *App) renderRangeStatsTab(c *ui.Context, sum stats.PeriodSummary, p Pale
 	})
 }
 
+// renderRecordRow renders one focus record of the list under the statistics. As with the tasks of Today,
+// what can be done with it shows as the pointer or the keyboard comes to it, and is in its menu.
+func (a *App) renderRecordRow(c *ui.Context, h store.HistoryEntry, p Palette) {
+	title := h.TaskTitle
+	if title == "" {
+		if h.TaskID != "" {
+			title = "（未命名任务）"
+		} else {
+			title = "未定任务的专注"
+		}
+	}
+	timeTag := h.Day
+	if st, err := time.Parse(time.RFC3339Nano, h.StartedAt); err == nil {
+		timeTag += " " + st.Local().Format("15:04")
+	} else if fin, err := time.Parse(time.RFC3339Nano, h.FinishedAt); err == nil {
+		timeTag += " " + fin.Local().Format("15:04")
+	}
+	remove := func() { a.deleteFocusHistory(c, []store.HistoryEntry{h}, title) }
+
+	row := ui.Row(c).FillWidth().Height(44).Padding(0, 8).Radius(8).Transition(colorFadeFast).Gap(10).
+		AlignItems(ui.Center).Focusable().Label("专注记录 " + timeTag + " " + title)
+	active := row.Hovered() || row.FocusWithin()
+	if active {
+		row.Background(p.AccentSoft)
+	}
+	row.PopoverMenu(func(m *ui.Menu) {
+		if m.Item("删除记录").Chosen() {
+			remove()
+		}
+	})
+	row.Children(func() {
+		ui.Text(c, timeTag).Font(FontMono).FontSize(11.5).TextColor(p.Ink3).Width(116).SingleLine()
+		ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(p.Ink).Grow(1).SingleLine()
+		if active {
+			del := ui.ButtonBase(c).Height(26).Padding(0, 9).Radius(7).
+				Background(p.DangerSoft).Border(1, p.DangerLine).Transition(colorFadeFast).
+				Label("删除专注 " + timeTag + " " + title).Tooltip("删除此条专注记录（可撤销）")
+			if del.Hovered() {
+				del.Border(1, p.Danger)
+			}
+			del.Children(func() {
+				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, IconDelete).Size(12, 12).TextColor(p.Danger)
+					ui.Text(c, "删除").FontSize(11.5).FontWeight(600).TextColor(p.Danger).SingleLine()
+				})
+			})
+			if del.Clicked() {
+				remove()
+			}
+		}
+		if h.TaskID == "" {
+			badgeChip(c, "未定任务", p.Surface, p.Ink3, p.LineSoft)
+		}
+		if h.Result == "abandoned" {
+			badgeChip(c, fmt.Sprintf("中断 %d分", h.ActualMinutes), p.WarnBg, p.WarnInk, p.WarnLine)
+		} else {
+			badgeChip(c, fmt.Sprintf("%d 分钟", h.PlannedMinutes), p.AccentSoft, p.BlueDeep, ui.Transparent)
+		}
+	})
+}
+
 func (a *App) renderYearHeatmapTab(c *ui.Context, ys stats.YearSummary, p Palette) {
 	ui.Scroll(c.Key("stats-year-scroll")).Grow(1).Gap(16).Children(func() {
 		// 4 Annual KPI Cards
@@ -913,15 +936,7 @@ func (a *App) renderYearHeatmapTab(c *ui.Context, ys stats.YearSummary, p Palett
 				LinearGradient(ui.LinearGradient{From: p.Paper, To: p.StatHeroB, Angle: 165, Oklab: true}).
 				Border(1, p.AccentVeil).Shadow(0, 4, 16, 0, p.CardShadow).Clip()
 			hero.Children(func() {
-				ribbonBox := ui.Box(c).Absolute().Bottom(0).Left(3).Right(0).Height(26).ZIndex(0).PassThrough()
-				a.miniSea.DrawTideRibbon(c, ribbonBox, SeaView{
-					RemainRatio:  1.0,
-					Idle:         true,
-					Motion:       "off",
-					Dark:         p.Dark,
-					ReduceMotion: true,
-					Now:          a.now(),
-				})
+				a.drawCardTide(c, p)
 				ui.Row(c).Absolute().Top(0).Right(0).Bottom(0).Left(0).ZIndex(1).Children(func() {
 					ui.Box(c).Width(3).FillHeight().Background(p.Blue)
 					ui.Column(c).Padding(14, 16).Gap(4).Children(func() {

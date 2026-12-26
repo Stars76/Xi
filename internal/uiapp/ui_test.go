@@ -378,7 +378,10 @@ func TestDeleteUnboundFocusRecordInStats(t *testing.T) {
 	if tt.HasText("正常任务") || !tt.HasText("未定任务的专注") {
 		t.Fatalf("expected only unbound sessions after filter, got %v", tt.Texts())
 	}
-	if err := tt.Click("删除专注 未定任务的专注 0"); err != nil {
+	if err := tt.RightClick("未定任务的专注"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("删除记录"); err != nil {
 		t.Fatal(err)
 	}
 	if len(a.Timer.History()) != 1 || a.Timer.Snapshot().Stats.Minutes != 25 || a.Timer.Snapshot().Stats.Rounds != 1 {

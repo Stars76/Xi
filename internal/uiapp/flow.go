@@ -277,6 +277,7 @@ type SeaView struct {
 	OnEncounter  func(kind string) // called when a natural random encounter spawns
 
 	MaxFPS float32 // the most frames a second to paint, 0 = as many as the motion needs
+	Shore  float32 // how much of a tide ribbon's left end stays dry, for a text there
 }
 
 func (s *SeaState) Draw(c *ui.Context, box ui.Element, v SeaView) {
@@ -659,6 +660,9 @@ func (s *SeaState) DrawTideRibbon(c *ui.Context, box ui.Element, v SeaView) {
 					edgeFade = u / 0.05
 				} else if u > 0.95 {
 					edgeFade = (1.0 - u) / 0.05
+				}
+				if v.Shore > 0 {
+					edgeFade *= smoothstep01((x - float64(v.Shore)) / 40)
 				}
 
 				// The ribbon is far wider than it is tall, so the wave repeats a few times across it.
