@@ -153,8 +153,11 @@ func TestSeaFollowsTheDigits(t *testing.T) {
 					}
 				}
 				for d := float32(3); d < nearest; d++ {
-					if _, _, ok := plain(img, ui.Rect{X: r.X - d, Y: r.Y, W: 1, H: r.H}, p.Paper); !ok {
-						nearest = d
+					// On either side: the glyphs stand in columns, and which are the closest is up to those.
+					for _, x := range []float32{r.X - d, right + d - 1} {
+						if _, _, ok := plain(img, ui.Rect{X: x, Y: r.Y, W: 1, H: r.H}, p.Paper); !ok {
+							nearest = d
+						}
 					}
 				}
 			}

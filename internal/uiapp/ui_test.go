@@ -101,9 +101,18 @@ func TestTimerViewPlanAndControls(t *testing.T) {
 		t.Fatalf("expected 25:00 initial countdown, got %v", tt.Texts())
 	}
 
-	// Open plan selector, pick 深专注 (45 min)
-	if err := tt.Click("选择计划 单轮 25 分钟"); err != nil {
-		t.Fatal(err)
+	// Of a single round the digits say it all.
+	for _, text := range tt.Texts() {
+		if strings.Contains(text, "单轮") {
+			t.Fatalf("the floating window says %q", text)
+		}
+	}
+
+	// Open the plans from the settings, pick 深专注 (45 min)
+	for _, name := range []string{"专注钟设置", "选择多轮计划"} {
+		if err := tt.Click(name); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if !tt.HasText("时长与计划") {
 		t.Fatal("expected plan selector overlay")

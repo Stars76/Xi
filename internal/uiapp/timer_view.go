@@ -558,6 +558,11 @@ func (a *App) renderTimerSettings(c *ui.Context, snap timer.Snapshot, p Palette)
 		dialogTitle(c, "专注钟设置", p, func() { a.timerShowSet = false })
 		ui.Scroll(c.Key("tset-scroll")).Shrink(1).MinHeight(0).Gap(10).Padding(0, 10, 0, 0).Children(func() {
 			a.lengthRows(c, snap.Prefs, fs, p, row)
+			row("多轮计划", "", func() {
+				if outlineBtn(c, "选择…", 12, p).Height(28).Padding(0, 12).Label("选择多轮计划").Clicked() {
+					a.openClockDialog(&a.timerShowSetup, true)
+				}
+			})
 			a.signalRows(c, snap.Prefs, row)
 			row("动画", "", func() { a.motionChoice(c, snap.Prefs) })
 			row("主题", "", func() { a.themeChoice(c, snap.Prefs) })
