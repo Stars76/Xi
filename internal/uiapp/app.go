@@ -28,7 +28,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const AppVersion = "3.2.0"
+const AppVersion = "3.3.0"
 
 // App coordinates domain services, native windows, tray, audio, and UI state.
 type App struct {
