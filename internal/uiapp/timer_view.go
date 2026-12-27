@@ -231,8 +231,9 @@ func (a *App) renderTimerMiniPill(c *ui.Context, snap timer.Snapshot, p Palette)
 			if over {
 				ui.Text(c, overTitle).FontSize(14).FontWeight(700).TextColor(p.Navy).SingleLine()
 			} else {
-				rollDigits(c, ui.Text(c, timeStr).Font(FontNum).FontSize(22).FontWeight(700).FontFeatures("tnum").
-					TextColor(p.Navy).SingleLine(), prefs.Motion)
+				const size = countdown(22)
+				rollDigits(c, ui.Text(c, timeStr).Font(FontNum).FontSize(float32(size)).FontWeight(700).FontFeatures("tnum").
+					TextColor(p.Navy).SingleLine().Top(size.drop()), prefs.Motion)
 			}
 
 			ui.Spacer(c)

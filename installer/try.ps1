@@ -93,9 +93,10 @@ function Save-Picture([string]$name) {
 }
 
 try {
-  # The keys to write a task down from anywhere are off until somebody chooses some.
+  # The keys to write a task down from anywhere are off until somebody chooses some. With data there already,
+  # the app keeps the light theme of old, unless that follows Windows as it does for new users.
   New-Item -ItemType Directory -Force $data | Out-Null
-  Set-Content "$data\sisy-store.json" '{"schema":1,"data":{"sisy-app":{"newKeys":"Ctrl+Alt+N"}}}' -Encoding utf8
+  Set-Content "$data\sisy-store.json" '{"schema":1,"data":{"sisy-app":{"newKeys":"Ctrl+Alt+N"},"sisy-timer-prefs":{"theme":"system"}}}' -Encoding utf8
   Install
   Write-Host "installed $((Get-ItemProperty $entry).DisplayVersion)"
 
@@ -172,7 +173,7 @@ try {
   if (-not $saved.data.'sisy-timer-state'.running) { throw "the round is not saved" }
   Write-Host "updated while it ran, with the tasks and the round saved"
 
-  # New users have the theme of Windows.
+  # It is dark when Windows is.
   Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize AppsUseLightTheme 0
   $p = Start-Xi "--new-task"
   $null = Find-Window $p "记一件事" # it does not take the start of the app for the user turning away

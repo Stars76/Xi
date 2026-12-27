@@ -150,8 +150,9 @@ func (a *App) renderTodayHero(c *ui.Context, snap timer.Snapshot, p Palette) {
 			})
 
 			ui.Row(c).Gap(10).Shrink(0).AlignItems(ui.Center).Children(func() {
-				rollDigits(c, ui.Text(c, dateutil.FmtDuration(t.LeftSec, prefs.ShowSeconds)).Font(FontNum).FontSize(32).FontWeight(700).
-					FontFeatures("tnum").TextColor(p.Navy).SingleLine(), prefs.Motion)
+				const size = countdown(32)
+				rollDigits(c, ui.Text(c, dateutil.FmtDuration(t.LeftSec, prefs.ShowSeconds)).Font(FontNum).FontSize(float32(size)).FontWeight(700).
+					FontFeatures("tnum").TextColor(p.Navy).SingleLine().Top(size.drop()), prefs.Motion)
 
 				ui.Box(c).Width(2).Height(24).BorderWidth(0, 0, 0, 1).BorderColor(p.LineSoft)
 

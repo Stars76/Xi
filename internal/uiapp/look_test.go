@@ -177,6 +177,36 @@ func TestCountdownGrowsWithTheWindow(t *testing.T) {
 	}
 }
 
+// Digits beside a button are level with it, whatever room their font wants above and below them.
+func TestDigitsAreLevelWithTheButtons(t *testing.T) {
+	a, p := lookApp(t, "light", "")
+	a.timerMiniPill = true
+	for _, v := range []struct {
+		tt     *ui.Tester
+		button string
+	}{{ui.NewTester(a.MainView, 1060, 780), "开始专注"}, {ui.NewTester(a.TimerView, 264, 50), "开始计时"}} {
+		v.tt.Frame()
+		img := v.tt.Image()
+		line, ok := v.tt.Find("25:00")
+		b, there := v.tt.Access(v.button)
+		if !ok || !there {
+			t.Fatalf("no time beside %s", v.button)
+		}
+		top, bottom := img.Bounds().Max.Y, 0
+		for y := range img.Bounds().Max.Y {
+			for x := int(line.X); x < int(line.X+line.W); x++ {
+				q := img.RGBAAt(x, y)
+				if line.Y-6 < float32(y) && float32(y) < line.Y+line.H+6 && contrast(ui.Color{R: q.R, G: q.G, B: q.B, A: 255}, p.Paper) > 7 {
+					top, bottom = min(top, y), max(bottom, y+1)
+				}
+			}
+		}
+		if off := float32(top+bottom)/2 - (b.Bounds.Y + b.Bounds.H/2); bottom <= top || off < -1 || off > 1 {
+			t.Errorf("the digits, from %d to %d, are %.1f off the middle of %s, which is at %v", top, bottom, off, v.button, b.Bounds)
+		}
+	}
+}
+
 // A whale that surfaces above the countdown is whole, though the water keeps away there. One
 // that surfaces behind the digits leaves them readable.
 func TestWhaleNextToTheTime(t *testing.T) {
