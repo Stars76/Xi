@@ -430,9 +430,7 @@ func TestSeaScenePresetsAndYearlyHeatmap(t *testing.T) {
 	openSettings(a, setFocus)
 	tt := ui.NewTester(a.MainView, 1140, 820)
 
-	if err := tt.Click("布置海域场景"); err != nil {
-		t.Fatal(err)
-	}
+	clickBelow(t, tt, 820, "布置海域场景")
 	if !tt.HasText("场景预设") || !tt.HasText("环境音") {
 		t.Fatalf("expected presets and ambient noise visible, got %v", tt.Texts())
 	}

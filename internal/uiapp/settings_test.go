@@ -16,6 +16,22 @@ func openSettings(a *App, page int) {
 	a.settingsTab = page
 }
 
+// clickBelow clicks the control name of the page, scrolling down to it first where the page is longer than the window.
+// How long it is depends on the font.
+func clickBelow(t *testing.T, tt *ui.Tester, height int, name string) {
+	t.Helper()
+	tt.Frame()
+	r, ok := tt.Find(name)
+	if !ok {
+		t.Fatalf("there is no %q\non screen: %q", name, tt.Texts())
+	}
+	if over := r.Y + r.H + 20 - float32(height); over > 0 {
+		tt.Scroll(r.X, float32(height)/2, 0, over)
+		tt.Frame()
+	}
+	clickAll(t, tt, name)
+}
+
 func settingsApp(t *testing.T, page int) (*App, *ui.Tester) {
 	t.Helper()
 	a, tt := listApp(t, 1060, 1100, "写周报")
