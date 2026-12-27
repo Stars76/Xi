@@ -101,9 +101,18 @@ func TestTimerViewPlanAndControls(t *testing.T) {
 		t.Fatalf("expected 25:00 initial countdown, got %v", tt.Texts())
 	}
 
-	// Open plan selector, pick 深专注 (45 min)
-	if err := tt.Click("选择计划 单轮 25 分钟"); err != nil {
-		t.Fatal(err)
+	// Of a single round the digits say it all.
+	for _, text := range tt.Texts() {
+		if strings.Contains(text, "单轮") {
+			t.Fatalf("the floating window says %q", text)
+		}
+	}
+
+	// Open the plans from the settings, pick 深专注 (45 min)
+	for _, name := range []string{"专注钟设置", "选择多轮计划"} {
+		if err := tt.Click(name); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if !tt.HasText("时长与计划") {
 		t.Fatal("expected plan selector overlay")
@@ -304,15 +313,11 @@ func TestSmartAlarmNLPAndMiniPill(t *testing.T) {
 	}
 }
 
-func TestUnifiedFocusStageAndSubtaskSync(t *testing.T) {
+func TestFocusStageRunsTheRound(t *testing.T) {
 	a := newUITestApp(t)
 	tk := a.Todo.AddTask("融合字符海与任务")
 	if tk == nil {
 		t.Fatal("failed to seed task")
-	}
-	sub := a.Todo.AddSubtask(tk.ID, "在专注舞台直接勾选步骤")
-	if sub == nil {
-		t.Fatal("failed to seed subtask")
 	}
 	a.Timer.StartTask(tk.ID, a.Todo.TodayKey(), false)
 
@@ -325,16 +330,8 @@ func TestUnifiedFocusStageAndSubtaskSync(t *testing.T) {
 	if err := tt.Click("专注钟"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("这一轮在做") || !tt.HasText("在专注舞台直接勾选步骤") {
-		t.Fatalf("expected bound task and subtask rendered inside Focus Clock, got %v", tt.Texts())
-	}
-
-	// Check off subtask directly inside Focus Stage
-	if err := tt.Click("舞台步骤 在专注舞台直接勾选步骤"); err != nil {
-		t.Fatal(err)
-	}
-	if !a.Todo.Tasks()[0].Subtasks[0].Done {
-		t.Fatal("expected subtask marked done from inside Focus Stage")
+	if !tt.HasText("融合字符海与任务") {
+		t.Fatalf("expected the task of the round inside Focus Clock, got %v", tt.Texts())
 	}
 
 	// Pause and resume timer directly from Focus Stage (StartTask already auto-started)
@@ -393,9 +390,8 @@ func TestDeleteUnboundFocusRecordInStats(t *testing.T) {
 func TestAuditUXFixes(t *testing.T) {
 	a := newUITestApp(t)
 	tk := a.Todo.AddTask("写季度复盘")
-	sub := a.Todo.AddSubtask(tk.ID, "核对核心数据")
-	if tk == nil || sub == nil {
-		t.Fatal("failed to seed task/subtask")
+	if tk == nil {
+		t.Fatal("failed to seed task")
 	}
 
 	tt := ui.NewTester(a.MainView, 1120, 780)
@@ -411,27 +407,14 @@ func TestAuditUXFixes(t *testing.T) {
 		t.Fatalf("expected new task added cleanly, got %+v", a.Todo.Tasks())
 	}
 
-	// Bind today's task, switch Todo to yesterday, then open Focus Clock -> bound task must STILL show and subtask toggle must update today's bucket!
+	// Bind today's task, switch Todo to yesterday, then open Focus Clock -> bound task must STILL show
 	today := a.Todo.TodayKey()
 	a.Timer.StartTask(tk.ID, today, false)
 	a.Todo.ShiftView(-1)
 	a.activeOverlay = "focus"
 	tt.Frame()
-	if !tt.HasText("这一轮在做") || !tt.HasText("核对核心数据") {
+	if !tt.HasText("写季度复盘") {
 		t.Fatalf("expected bound task visible in Focus Clock even when Todo views past day, got %v", tt.Texts())
-	}
-	if err := tt.Click("舞台步骤 核对核心数据"); err != nil {
-		t.Fatal(err)
-	}
-	todayTasks := a.Todo.TasksForDay(today)
-	foundDone := false
-	for _, x := range todayTasks {
-		if x.ID == tk.ID && len(x.Subtasks) > 0 && x.Subtasks[0].Done {
-			foundDone = true
-		}
-	}
-	if !foundDone {
-		t.Fatal("expected today's subtask toggled done from Focus Clock while Todo views yesterday")
 	}
 
 	// Switching custom/single focus duration preserves bound task
@@ -442,16 +425,16 @@ func TestAuditUXFixes(t *testing.T) {
 	}
 }
 
-func TestSeaScenePresetsEncountersAndYearlyHeatmap(t *testing.T) {
+func TestSeaScenePresetsAndYearlyHeatmap(t *testing.T) {
 	a := newUITestApp(t)
-	a.activeOverlay = "focus"
+	openSettings(a, setFocus)
 	tt := ui.NewTester(a.MainView, 1140, 820)
 
-	if err := tt.Click("海域场景"); err != nil {
+	if err := tt.Click("布置海域场景"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("场景预设") || !tt.HasText("环境音") || !tt.HasText("蓝鲸") || !tt.HasText("海豚") || !tt.HasText("极光") {
-		t.Fatalf("expected presets, ambient noise, and 6-card atlas visible, got %v", tt.Texts())
+	if !tt.HasText("场景预设") || !tt.HasText("环境音") {
+		t.Fatalf("expected presets and ambient noise visible, got %v", tt.Texts())
 	}
 
 	// Apply built-in preset 雨夜 -> dark theme + rain + ambient on + 45m
@@ -471,33 +454,6 @@ func TestSeaScenePresetsEncountersAndYearlyHeatmap(t *testing.T) {
 		t.Fatal("expected custom preset saved")
 	}
 
-	// Summon Angler Boat, render frame to record bounds, then click on it to catch a fish!
-	if err := tt.Click("召唤 垂钓小船"); err != nil {
-		t.Fatal(err)
-	}
-	if a.sceneModalOpen {
-		t.Fatal("expected scene modal closed after summon")
-	}
-	a.stageSea.TriggerEncounter(EncounterAngler, a.now().Add(-10*time.Second), false)
-	tt.Frame()
-	a.stageSea.mu.Lock()
-	b := a.stageSea.scene.active.bounds
-	a.stageSea.mu.Unlock()
-	if b.W <= 0 {
-		t.Fatal("expected encounter bounds recorded during draw")
-	}
-	tt.ClickAt(b.X+b.W/2, b.Y+b.H/2)
-	if a.seaSceneSnapshot().FishCaught != 1 {
-		t.Fatalf("expected clicking angler boat to increment FishCaught=1, got %d", a.seaSceneSnapshot().FishCaught)
-	}
-
-	// Record natural sighting and verify 6-item Atlas counter
-	a.recordNaturalEncounter(EncounterDolphin)
-	a.sceneModalOpen = true
-	tt.Frame()
-	if !tt.HasText("1 / 6") {
-		t.Fatalf("expected atlas updated with 1 / 6, got %v", tt.Texts())
-	}
 	a.sceneModalOpen = false
 
 	// Switch to Stats -> 年度 tab and verify 52-week Heatmap renders cleanly
@@ -509,7 +465,7 @@ func TestSeaScenePresetsEncountersAndYearlyHeatmap(t *testing.T) {
 	}
 }
 
-func TestDoneGroupFoldAndSharedPiPOcean(t *testing.T) {
+func TestDoneGroupFold(t *testing.T) {
 	a := newUITestApp(t)
 	t1 := a.Todo.AddTask("进行中任务")
 	t2 := a.Todo.AddTask("已完成示例任务")
@@ -533,14 +489,6 @@ func TestDoneGroupFoldAndSharedPiPOcean(t *testing.T) {
 	}
 	if !tt.HasText("已完成示例任务") {
 		t.Fatalf("expected completed task visible after expanding group, got %v", tt.Texts())
-	}
-
-	// Trigger encounter on shared stageSea and render PiP TimerView -> shares same ocean bounds
-	a.stageSea.TriggerEncounter(EncounterWhale, a.now().Add(-5*time.Second), false)
-	pip := ui.NewTester(a.TimerView, 320, 430)
-	pip.Frame()
-	if a.stageSea.ActiveEncounterKind(a.now()) != EncounterWhale {
-		t.Fatal("expected PiP TimerView to share stageSea encounter")
 	}
 }
 
@@ -697,7 +645,7 @@ func TestP1KeyboardMenuAndPersistedLayout(t *testing.T) {
 	}
 }
 
-func TestP1SpaceShortcutAndFullBindStrip(t *testing.T) {
+func TestP1SpaceShortcutAndBindPicker(t *testing.T) {
 	a := newUITestApp(t)
 	tt := ui.NewTester(a.MainView, 1060, 780)
 	for _, title := range []string{"任务一", "任务二", "任务三", "任务四", "任务五"} {
@@ -710,22 +658,15 @@ func TestP1SpaceShortcutAndFullBindStrip(t *testing.T) {
 	if a.Timer.Snapshot().Timer.Running || !a.bindPickOpen {
 		t.Fatal("expected Space on Today to open the bind picker")
 	}
-	tt.Key(0, ui.KeyEscape)
 
-	// On the Focus Clock, the quick-bind strip can reach every open task, not just the first three.
-	tt.Key(ui.Ctrl, ui.Key2)
-	if tt.HasText("任务一") { // newest first: 任务五/四/三 are shown, 任务一 is hidden
-		t.Fatalf("expected strip collapsed to three tasks, texts=%v", tt.Texts())
-	}
-	if err := tt.Click("展开全部今日任务"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.Click("这一轮做 任务一"); err != nil {
+	// The picker reaches every open task, and has the round begin on the one chosen.
+	tt.Frame()
+	if err := tt.Click("专注 任务一"); err != nil {
 		t.Fatal(err)
 	}
 	snap := a.Timer.Snapshot()
 	if !snap.Timer.Running || snap.Timer.Task == nil || snap.Timer.Task.Title != "任务一" {
-		t.Fatalf("expected round bound to the previously unreachable task, got %+v", snap.Timer)
+		t.Fatalf("expected round bound to the chosen task, got %+v", snap.Timer)
 	}
 
 	// Space toggles pause / resume while a round is active.
@@ -751,7 +692,7 @@ func TestP2ResponsiveShellAndYearDetail(t *testing.T) {
 	a.markStatsDirty()
 	tt := ui.NewTester(a.MainView, 1060, 780)
 
-	// Wide window: full sidebar with the info-only summary card (pop-outs live on the Focus Clock).
+	// Wide window: full sidebar with the info-only summary card (the pop-out is on the Settings page).
 	if !slices.Contains(tt.Texts(), "专注 50 分钟 · 1 轮") || tt.HasText("小窗") {
 		t.Fatalf("expected info-only sidebar summary on a wide window, texts=%v", tt.Texts())
 	}

@@ -1,7 +1,6 @@
 package uiapp
 
 import (
-	"fmt"
 	"image"
 	"image/color"
 	"math"
@@ -10,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Stars76/Xi/internal/store"
 	"github.com/Stars76/Xi/internal/timer"
 	"github.com/egoist/mygo/ui"
 )
@@ -125,7 +125,8 @@ func inkOf(n ui.Rect) ui.Rect {
 	return countdown(size).ink(n)
 }
 
-func TestSeaKeepsClearOfText(t *testing.T) {
+// The water follows the shape of the digits: it touches none, and yet comes close to them.
+func TestSeaFollowsTheDigits(t *testing.T) {
 	for _, theme := range []string{"light", "dark"} {
 		a, p := lookApp(t, theme, "focus")
 		for name, tt := range map[string]*ui.Tester{
@@ -134,25 +135,34 @@ func TestSeaKeepsClearOfText(t *testing.T) {
 		} {
 			tt.Frame()
 			img := tt.Image()
-			n, ok := tt.Find("25:00")
+			line, ok := tt.Find("25:00")
 			if !ok {
 				t.Fatalf("%s: %s shows no time", theme, name)
 			}
-			n = inkOf(n)
-			const free = 4
-			// The digits of some fonts reach a pixel or two beyond.
-			for _, r := range []ui.Rect{{X: n.X - free, Y: n.Y, W: free, H: n.H}, {X: n.X + n.W, Y: n.Y, W: free, H: n.H},
-				{X: n.X, Y: n.Y - free, W: n.W, H: free / 2}, {X: n.X, Y: n.Y + n.H, W: n.W, H: free / 2}} {
-				if at, got, ok := plain(img, r, p.Paper); !ok {
-					t.Errorf("%s: %s has %v at %v, next to the time in %v", theme, name, got, at, n)
+			shape := countdown(math.Round(float64(inkOf(line).H/0.76/4))*4).shape(line, "25:00")
+			if len(shape) < 15 {
+				t.Fatalf("%s: %s has digits of %d stripes", theme, name, len(shape))
+			}
+			// Beyond the pixel at the edge, which the digits share.
+			nearest := float32(math.Inf(1))
+			for _, r := range shape {
+				right := r.X + r.W
+				for _, side := range []ui.Rect{{X: r.X - 3, Y: r.Y + 1, W: 2, H: r.H - 2}, {X: right + 2, Y: r.Y + 1, W: 1, H: r.H - 2}} {
+					if at, got, ok := plain(img, side, p.Paper); !ok {
+						t.Errorf("%s: %s has %v at %v, next to the time", theme, name, got, at)
+					}
+				}
+				for d := float32(3); d < nearest; d++ {
+					// On either side: the glyphs stand in columns, and which are the closest is up to those.
+					for _, x := range []float32{r.X - d, right + d - 1} {
+						if _, _, ok := plain(img, ui.Rect{X: x, Y: r.Y, W: 1, H: r.H}, p.Paper); !ok {
+							nearest = d
+						}
+					}
 				}
 			}
-			if s, ok := tt.Find("从哪件事开始？"); ok {
-				if at, got, ok := plain(img, ui.Rect{X: s.X - 11, Y: s.Y - 6, W: 9, H: s.H + 12}, p.Paper); !ok {
-					t.Errorf("%s: %v shows through the tasks to choose from at %v", theme, got, at)
-				}
-			} else if name == "the Focus Clock" {
-				t.Errorf("%s: no tasks to choose from", theme)
+			if nearest > 10 {
+				t.Errorf("%s: %s has the water %v away from the time", theme, name, nearest)
 			}
 		}
 	}
@@ -167,11 +177,9 @@ func TestCountdownGrowsWithTheWindow(t *testing.T) {
 		tt.Frame()
 		n, _ := tt.Find("25:00")
 		n = inkOf(n)
-		title, _ := tt.Find("待机中")
 		start, _ := tt.Find("开始专注")
-		tasks, ok := tt.Find("从哪件事开始？")
-		if !ok || n.H <= last || n.Y < title.Y+title.H || start.Y < n.Y+n.H || tasks.Y < start.Y+start.H {
-			t.Errorf("in a window of %v the countdown is %v, below %v and above %v and %v", size, n, title, start, tasks)
+		if n.H <= last || n.Y < titleBarHeight || start.Y < n.Y+n.H || start.Y+start.H > float32(size[1]) {
+			t.Errorf("in a window of %v the countdown is %v, and the button at %v", size, n, start)
 		}
 		last = n.H
 	}
@@ -207,73 +215,24 @@ func TestDigitsAreLevelWithTheButtons(t *testing.T) {
 	}
 }
 
-// A whale that surfaces above the countdown is whole, though the water keeps away there. One
-// that surfaces behind the digits leaves them readable.
-func TestWhaleNextToTheTime(t *testing.T) {
+// Nothing but the sea is on the Focus Clock, whatever the weather: nothing falls into it or hangs above it.
+func TestNothingButTheSea(t *testing.T) {
 	for _, theme := range []string{"light", "dark"} {
-		// The countdown and what is to be seen in r, a whale having come up after so many minutes, and
-		// what was there before it did.
-		look := func(minutes int) (digits, whale ui.Rect, p Palette, see func(r ui.Rect, fn func(now, before ui.Color))) {
-			c := &shotClock{wall: time.Date(2026, 9, 9, 13, 5, 0, 0, time.Local)}
+		for _, sky := range []string{"clear", "rain", "snow", "storm", "fog"} {
+			c := &shotClock{wall: time.Date(2026, 9, 9, 23, 5, 0, 0, time.Local)}
 			a, p := lookAppAt(t, c, theme, "focus")
+			a.updateSeaScene(func(sc *store.SeaSceneConfig) { sc.WeatherMode = sky })
 			a.Timer.Command("start")
-			c.advance(time.Duration(minutes) * time.Minute)
+			c.advance(19 * time.Minute) // the water is low, and much is free above it
 			a.Timer.Tick()
-			tt := ui.NewTester(a.MainView, 720, 560)
-			tt.Frame()
-			before := tt.Image()
-			a.stageSea.TriggerEncounter(EncounterWhale, c.wall.Add(-5*time.Second), false)
-			a.stageSea.scene.active.dir = -1
-			tt.Advance(time.Millisecond)
-			tt.Frame()
-			digits, ok := tt.Find(fmt.Sprintf("%d:00", 25-minutes))
-			if !ok {
-				t.Fatal("no countdown")
-			}
-			now := tt.Image()
-			return inkOf(digits), a.stageSea.scene.active.bounds, p, func(r ui.Rect, fn func(now, before ui.Color)) {
-				for y := int(r.Y); y < int(r.Y+r.H); y++ {
-					for x := int(r.X); x < int(r.X+r.W); x++ {
-						q, b := now.RGBAAt(x, y), before.RGBAAt(x, y)
-						fn(ui.Color{R: q.R, G: q.G, B: q.B, A: 255}, ui.Color{R: b.R, G: b.G, B: b.B, A: 255})
-					}
+			tt := ui.NewTester(a.MainView, 1060, 780)
+			for range 20 {
+				tt.Advance(700 * time.Millisecond)
+				tt.Frame()
+				if at, got, ok := plain(tt.Image(), ui.Rect{Y: titleBarHeight + 1, W: 1060, H: 200}, p.Paper); !ok {
+					t.Fatalf("%s, %s: %v is above the sea at %v", theme, sky, got, at)
 				}
 			}
-		}
-
-		digits, whale, p, see := look(8)
-		row := whale.H / float32(len(artWhale))
-		bottom := whale.Y + 7*row // the rest is under water
-		if gap := digits.Y - bottom; gap < 0 || gap > 50 {
-			t.Fatalf("%s: the whale is %v above the digits", theme, gap)
-		}
-		var most, last float64
-		see(whale, func(q, _ ui.Color) { most = max(most, contrast(q, p.Paper)) })
-		see(ui.Rect{X: whale.X, Y: bottom - row, W: whale.W, H: row}, func(q, _ ui.Color) { last = max(last, contrast(q, p.Paper)) })
-		if last < 0.9*most {
-			t.Errorf("%s: the whale fades out towards the digits, from a contrast of %.1f to %.1f", theme, most, last)
-		}
-
-		var over ui.Rect
-		for minutes := 11; whale.X > over.X || whale.Y > over.Y+12 || over.H < 20; minutes++ { // when, that depends on the font
-			if minutes > 15 {
-				t.Fatalf("%s: the whale at %v is not behind the digits at %v", theme, whale, digits)
-			}
-			digits, whale, p, see = look(minutes)
-			over = ui.Rect{X: digits.X, Y: digits.Y, W: whale.X + whale.W - digits.X, H: whale.Y + 5*row - digits.Y}
-		}
-		shows, strong := 0, 0
-		see(over, func(q, before ui.Color) {
-			if before != p.Paper || q == p.Paper {
-				return // a digit, or nothing
-			}
-			shows++
-			if contrast(p.Navy, q) < 4.5 {
-				strong++
-			}
-		})
-		if shows < 100 || strong > shows/50 {
-			t.Errorf("%s: of the whale behind the digits %d pixels show, %d of them too much", theme, shows, strong)
 		}
 	}
 }

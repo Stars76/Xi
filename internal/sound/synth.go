@@ -46,37 +46,6 @@ func (p *Player) getOrBuild(kind string) *audio.Sound {
 }
 
 func synthKind(kind string) *audio.Sound {
-	// Delicate water-droplet chirp for clicking fishing boat / breaching whale
-	if kind == "droplet" {
-		dur := 0.14
-		total := int(math.Ceil(dur * sampleRate))
-		out := make([]float32, total)
-		phase := 0.0
-		for i := 0; i < total; i++ {
-			t := float64(i) / sampleRate
-			frac := t / dur
-			freq := 520.0 + 760.0*frac*frac
-			phase += 2 * math.Pi * freq / sampleRate
-			env := math.Sin(math.Min(1, t/0.012)*math.Pi*0.5) * math.Pow(0.004, frac)
-			out[i] = float32(math.Sin(phase) * 0.24 * env)
-		}
-		return audio.NewSound(sampleRate, 1, out)
-	}
-	// Ethereal gentle wind-chime harmonic for clicking pirate ship / lighthouse / aurora
-	if kind == "chime" {
-		dur := 0.42
-		total := int(math.Ceil(dur * sampleRate))
-		out := make([]float32, total)
-		for i := 0; i < total; i++ {
-			t := float64(i) / sampleRate
-			frac := t / dur
-			env := math.Sin(math.Min(1, t/0.014)*math.Pi*0.5) * math.Pow(0.002, frac)
-			s := 0.65*math.Sin(2*math.Pi*1174.66*t) + 0.35*math.Sin(2*math.Pi*1760.0*t)
-			out[i] = float32(s * 0.20 * env)
-		}
-		return audio.NewSound(sampleRate, 1, out)
-	}
-
 	var seq []note
 	dur := 0.60
 	gain := 0.22

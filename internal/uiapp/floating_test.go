@@ -1,6 +1,7 @@
 package uiapp
 
 import (
+	"bytes"
 	"testing"
 	"time"
 
@@ -115,14 +116,13 @@ func TestDialogsKeepTheKeyboard(t *testing.T) {
 	a.Timer.SetPrefs(timer.PrefsPatch{Motion: &still})
 	a.navigate("focus")
 	for name, open := range map[string]func(){
-		"the plans":    func() { a.openClockDialog(&a.timerShowSetup, false) },
-		"the settings": func() { a.openClockDialog(&a.timerShowSet, false) },
-		"the scene":    func() { a.sceneModalOpen = true },
+		"the plans": func() { a.openClockDialog(&a.timerShowSetup, false) },
+		"the scene": func() { a.sceneModalOpen = true },
 	} {
 		open()
 		main.Frame()
 		main.Frame()
-		outside := []string{"今日事", "搜索任务", "小窗", "开始专注"}
+		outside := []string{"今日事", "搜索任务", "开始专注"}
 		for range 25 {
 			main.Key(0, ui.KeyTab)
 			main.Frame()
@@ -136,12 +136,12 @@ func TestDialogsKeepTheKeyboard(t *testing.T) {
 		if a.activeOverlay != "focus" {
 			t.Errorf("with %s open, Ctrl+1 turns the page", name)
 		}
-		a.timerShowSetup, a.timerShowSet, a.sceneModalOpen = false, false, false
+		a.timerShowSetup, a.sceneModalOpen = false, false
 		main.Frame()
 		open()
 		main.Frame()
 		press(main, 0, ui.KeyTab, ui.KeyEscape)
-		if a.timerShowSetup || a.timerShowSet || a.sceneModalOpen || a.activeOverlay != "focus" {
+		if a.timerShowSetup || a.sceneModalOpen || a.activeOverlay != "focus" {
 			t.Errorf("Escape does not just close %s", name)
 		}
 	}
@@ -253,7 +253,7 @@ func TestLengthBesideTheDigits(t *testing.T) {
 	for _, tt := range []*ui.Tester{main, pip} {
 		tt.Frame()
 		clickAll(t, tt, "延长 5 分钟", "延长 5 分钟")
-		wantTexts(t, tt, "35:00", "单轮 35 分钟")
+		wantTexts(t, tt, "35:00")
 		clickAll(t, tt, "缩短 5 分钟", "缩短 5 分钟")
 		if got := a.Timer.Prefs().Phases.Focus; got != 25*60 {
 			t.Fatalf("%d seconds", got)
@@ -332,10 +332,14 @@ func TestAnotherTaskDuringARound(t *testing.T) {
 
 func TestScenePresetsCanBeUndone(t *testing.T) {
 	a, _, main, _ := clockApp(t)
-	a.navigate("focus")
+	openSettings(a, setFocus)
 	main.Frame()
 	before, length := a.seaSceneSnapshot(), a.Timer.Snapshot().Timer.TotalSec
-	clickAll(t, main, "晴空", "雷暴")
+	clickAll(t, main, "布置海域场景")
+	if a.activeOverlay != "focus" {
+		t.Fatalf("the scene is set on the page %q", a.activeOverlay)
+	}
+	clickAll(t, main, "雷暴")
 	if sc := a.seaSceneSnapshot(); sc.WeatherMode != "storm" || a.Timer.Snapshot().Timer.TotalSec != 45*60 {
 		t.Fatalf("the preset gives %s and %d s", sc.WeatherMode, a.Timer.Snapshot().Timer.TotalSec)
 	}
@@ -346,58 +350,68 @@ func TestScenePresetsCanBeUndone(t *testing.T) {
 	}
 }
 
-// A click on the boat is a click on the boat, in either window.
-func TestClickOnTheBoat(t *testing.T) {
-	a, c, main, pip := clockApp(t)
+// The sea does not play with the pointer: there is nothing on the Focus Clock to fiddle with.
+func TestTheSeaMindsNoPointer(t *testing.T) {
+	a, _, main, _ := clockApp(t)
 	a.navigate("focus")
-	for name, tt := range map[string]*ui.Tester{"main": main, "floating": pip} {
-		tt.Frame()
-		a.stageSea.TriggerEncounter(EncounterAngler, a.now(), false)
-		c.advance(8 * time.Second) // it takes its time to come up
-		tt.Frame()
-		tt.Image()
-		boat := a.stageSea.scene.active
-		at := boat.bounds
-		if tt == pip {
-			at = boat.pipBounds
-		}
-		if at.W <= 0 {
-			t.Fatalf("no boat in the %s window", name)
-		}
-		for _, off := range []float32{at.W + 80, 0} {
-			tt.ClickAt(at.X+at.W/2+off, at.Y+at.H/2)
-			if hit := boat.reactCount > 0; hit != (off == 0) {
-				t.Errorf("in the %s window, a click %v beside the boat at %v hits it: %v", name, off, at, hit)
-			}
-		}
+	main.Move(-1, -1)
+	main.Frame()
+	still := main.Image()
+	main.Move(400, 620)
+	main.Frame()
+	if !bytes.Equal(still.Pix, main.Image().Pix) {
+		t.Error("the sea moves under the pointer")
 	}
 }
 
-// The water rises under the pointer, not beside it.
-func TestTheSeaFollowsThePointer(t *testing.T) {
+// While a round of focus runs, the clock has the main window to itself, and the floating window shows its bars
+// only while the pointer is there. A pause brings all of it back.
+func TestTheRunningClockIsAlone(t *testing.T) {
 	a, _, main, pip := clockApp(t)
 	a.navigate("focus")
-	for _, tc := range []struct {
-		name string
-		tt   *ui.Tester
-		x, y float32
-	}{{"main", main, 400, 620}, {"floating", pip, 80, 320}} {
-		tc.tt.Move(-1, -1)
-		tc.tt.Frame()
-		still := tc.tt.Image()
-		tc.tt.Move(tc.x, tc.y)
-		tc.tt.Frame()
-		lit := tc.tt.Image()
-		var sumX, sumY, n float32
-		for y := range still.Bounds().Dy() {
-			for x := range still.Bounds().Dx() {
-				if still.RGBAAt(x, y) != lit.RGBAAt(x, y) {
-					sumX, sumY, n = sumX+float32(x), sumY+float32(y), n+1
-				}
-			}
+	a.Timer.Command("start")
+	around := []string{"切换侧栏", "搜索任务", "今日事", "设置与备份"}
+	main.Frame()
+	for _, name := range around {
+		if _, ok := main.Find(name); ok {
+			t.Errorf("%s shows beside the running clock", name)
 		}
-		if dx, dy := sumX/n-tc.x, sumY/n-tc.y; n < 50 || dx < -40 || dx > 40 || dy < -60 || dy > 60 {
-			t.Errorf("in the %s window %v pixels change, around (%v, %v) for the pointer at (%v, %v)", tc.name, n, sumX/n, sumY/n, tc.x, tc.y)
+	}
+	for _, name := range []string{"暂停", "结束", "最小化", "关闭"} {
+		if _, ok := main.Find(name); !ok {
+			t.Errorf("there is no %s", name)
 		}
+	}
+
+	p := LightPalette
+	if a.Timer.Prefs().Theme == "dark" {
+		p = DarkPalette
+	}
+	bar := ui.Rect{X: 2, Y: 2, W: 316, H: pipBar - 6}
+	pip.Move(-1, -1)
+	pip.Advance(time.Second)
+	pip.Frame()
+	if at, got, ok := plain(pip.Image(), bar, p.Paper); !ok {
+		t.Errorf("the bar of the floating window shows %v at %v", got, at)
+	}
+	pip.Move(160, 200)
+	pip.Advance(time.Second)
+	pip.Frame()
+	if _, _, ok := plain(pip.Image(), bar, p.Paper); ok {
+		t.Error("the bar of the floating window does not come for the pointer")
+	}
+
+	clickAll(t, main, "暂停")
+	main.Frame()
+	for _, name := range around {
+		if _, ok := main.Find(name); !ok {
+			t.Errorf("%s has not come back with the pause", name)
+		}
+	}
+	a.Timer.Command("start")
+	main.Frame()
+	press(main, 0, ui.KeyEscape)
+	if a.activeOverlay != "" {
+		t.Errorf("Escape leads from the clock to %q", a.activeOverlay)
 	}
 }

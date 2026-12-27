@@ -44,7 +44,10 @@ func TestBreakCanEndSoonerOrLater(t *testing.T) {
 				t.Fatalf("timer = %+v, want 9 minutes left", s)
 			}
 			clickAll(t, tt, "暂停")
-			wantTexts(t, tt, "休息已暂停", "跳过休息")
+			wantTexts(t, tt, "继续", "跳过休息")
+			if !pip {
+				wantTexts(t, tt, "短休息 · 标准番茄 · 第 2 / 8 段")
+			}
 			clickAll(t, tt, "跳过休息")
 			if s := a.Timer.Snapshot().Timer; s.Phase != "focus" || !s.Running || s.LeftSec != 25*60 || s.Plan == nil || s.Plan.Index != 2 {
 				t.Fatalf("timer = %+v, want the second round of the plan", s)

@@ -12,16 +12,12 @@ import (
 
 // The round, as both windows show it: what the clock is set to, how to change that, and how a round ends.
 
-// roundName says what the clock is set to: "单轮 25 分钟", "短休息 5 分钟", or where in its plan it is.
+// roundName says what a break is, "短休息 5 分钟", or where in its plan the clock is.
 func roundName(t timer.TimerView) string {
 	if t.Plan != nil {
 		return fmt.Sprintf("%s · 第 %d / %d 段", t.Plan.Name, t.Plan.Index+1, t.Plan.Total)
 	}
-	name := "单轮"
-	if t.Phase != "focus" {
-		name = t.PhaseLabel
-	}
-	return fmt.Sprintf("%s %d 分钟", name, (t.TotalSec+30)/60)
+	return fmt.Sprintf("%s %d 分钟", t.PhaseLabel, (t.TotalSec+30)/60)
 }
 
 // renderCountdown shows the digits in the sea, dry. They grow with the window, and are no less for a round
@@ -62,7 +58,7 @@ func (a *App) renderCountdown(c *ui.Context, snap timer.Snapshot, pip bool, dry 
 			digits := rollDigits(c, ui.Text(c, text).Font(FontNum).FontSize(float32(size)).FontWeight(weight).
 				FontFeatures("tnum").TextColor(p.Navy).SingleLine().Shrink(0).Top(size.drop()), snap.Prefs.Motion)
 			if !strong {
-				dry.hold(digits, p, size.ink)
+				dry.holdDigits(digits, text, size)
 			}
 		})
 		if can {
@@ -79,37 +75,23 @@ func nudged(mins, by int) int {
 	return max(-by, (mins-1)/by*by)
 }
 
-// renderRoundName shows roundName below the digits. At rest it opens the choice of another length or plan.
-func (a *App) renderRoundName(c *ui.Context, t timer.TimerView, pip bool, dry *dryPlace, p Palette) {
-	const height = 28 // for both, so that nothing moves as the round begins
-	name := roundName(t)
-	text := func() ui.Element {
-		return ui.Text(c, name).FontSize(13).FontWeight(700).TextColor(p.BlueDeep).SingleLine()
-	}
-	if !t.Idle {
-		line := ui.Row(c.Key("round-name")).Height(height).AlignItems(ui.Center)
-		if a.highContrast(c) {
-			line.Padding(0, 12).Radius(999).Background(p.TimerHCBack).Border(1, p.Line)
-			line.Children(func() { text() })
-		} else {
-			line.Children(func() { dry.hold(text(), p, wholeLine) })
-		}
+// renderRoundName shows roundName below the digits in the floating window, for a break and in a plan. Of a single
+// round the digits say it all.
+func (a *App) renderRoundName(c *ui.Context, t timer.TimerView, dry *dryPlace, p Palette) {
+	if t.Plan == nil && t.Phase == "focus" {
 		return
 	}
-	b := ui.ButtonBase(c.Key("round-pick")).Height(height).Padding(0, 10, 0, 12).Radius(999).Background(p.TimerChipBg).Border(1, p.Line).
-		Transition(colorFadeFast).Label("选择计划 " + name).Tooltip("换一个时长，或多轮计划")
-	if b.Hovered() {
-		b.Border(1, p.Blue)
+	line := ui.Row(c.Key("round-name")).Height(28).AlignItems(ui.Center)
+	strong := a.highContrast(c)
+	if strong {
+		line.Padding(0, 12).Radius(999).Background(p.TimerHCBack).Border(1, p.Line)
 	}
-	b.Children(func() {
-		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-			text()
-			ui.Icon(c, IconDown).Size(10, 10).TextColor(p.BlueDeep)
-		})
+	line.Children(func() {
+		el := ui.Text(c, roundName(t)).FontSize(13).FontWeight(700).TextColor(p.BlueDeep).SingleLine()
+		if !strong {
+			dry.hold(el)
+		}
 	})
-	if b.Clicked() {
-		a.openClockDialog(&a.timerShowSetup, pip)
-	}
 }
 
 // workedMin is how many minutes the round of focus in progress has to its credit, 0 before the first is over.

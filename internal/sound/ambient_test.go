@@ -50,7 +50,7 @@ func TestAmbientDecoderAllWeatherModes(t *testing.T) {
 }
 
 func TestSynthMicroFeedbackSounds(t *testing.T) {
-	for _, kind := range []string{"focus", "break", "warn", "droplet", "chime"} {
+	for _, kind := range []string{"focus", "break", "warn"} {
 		if s := synthKind(kind); s == nil {
 			t.Fatalf("synthKind(%q) returned nil", kind)
 		}

@@ -129,8 +129,11 @@ func (a *App) MainView(c *ui.Context) {
 		noRoom = "时间轴开着，侧栏先收成图标栏"
 	}
 	rail := a.sidebarCollapsed || noRoom != ""
+	alone := a.clockAlone(snap)
 	a.pageWidth = winW - sidebarWidth
-	if rail {
+	if alone {
+		a.pageWidth = winW
+	} else if rail {
 		a.pageWidth = winW - railWidth
 	}
 	bar := c.TitleBar()
@@ -143,12 +146,20 @@ func (a *App) MainView(c *ui.Context) {
 		// Sleek 48px studio titlebar
 		tb := ui.Row(c).Height(titleBarHeight).Padding(0, 0, 0, 0).AlignItems(ui.Center).
 			Background(p.Surface).BorderWidth(0, 0, 1, 0).BorderColor(p.Line).DragWindow()
+		if alone {
+			tb.Background(p.Paper).BorderColor(p.Paper)
+		}
 		if runtime.GOOS != "darwin" && tb.WindowDoubleClicked() && a.MainWin != nil {
 			a.MainWin.ToggleMaximize()
 		}
 		tb.Children(func() {
 			// Brand zone + collapsible sidebar toggle
 			brandW := float32(sidebarWidth)
+			if alone {
+				ui.Spacer(c)
+				a.renderCaptionButtons(c, snap, p)
+				return
+			}
 			if rail {
 				brandW = 160
 			}
@@ -183,63 +194,7 @@ func (a *App) MainView(c *ui.Context) {
 				a.renderShellTimerChip(c, snap, p)
 			})
 
-			// Edge-to-edge Windows caption controls
-			if runtime.GOOS != "darwin" {
-				ui.Row(c).FillHeight().AlignItems(ui.Center).Children(func() {
-					minBtn := ui.ButtonBase(c).Width(42).FillHeight().Center().Label("最小化").Tooltip("最小化").
-						Transition(colorFadeFast)
-					if minBtn.Hovered() {
-						minBtn.Background(p.AccentSoft)
-					}
-					minBtn.Children(func() {
-						ui.Icon(c, IconMin).Size(12, 12).TextColor(p.Ink2)
-					})
-					if minBtn.Clicked() && a.MainWin != nil {
-						a.MainWin.Minimize()
-					}
-
-					isMax := a.MainWin != nil && a.MainWin.IsMaximized()
-					maxIcon := IconMax
-					if isMax {
-						maxIcon = IconRestore
-					}
-					// No tooltip here: it would show under the snap layouts, which Windows 11 brings up.
-					maxBtn := ui.ButtonBase(c).Width(42).FillHeight().Center().Label("最大化").MaximizeButton().
-						Transition(colorFadeFast)
-					if maxBtn.Hovered() {
-						maxBtn.Background(p.AccentSoft)
-					}
-					maxBtn.Children(func() {
-						ui.Icon(c, maxIcon).Size(12, 12).TextColor(p.Ink2)
-					})
-					if maxBtn.Clicked() && a.MainWin != nil {
-						a.MainWin.ToggleMaximize()
-					}
-
-					closeTip := "关闭"
-					if snap.Prefs.CloseToTray && a.Tray != nil && a.Tray.Exists() {
-						closeTip = "关闭（会留在系统托盘继续计时）"
-					}
-					clsBtn := ui.ButtonBase(c).Width(44).FillHeight().Center().Label("关闭").Tooltip(closeTip).
-						Transition(colorFadeFast)
-					clsHov := clsBtn.Hovered()
-					if clsHov {
-						clsBtn.Background(ui.Hex("#C42B35"))
-					}
-					clsBtn.Children(func() {
-						col := p.Ink2
-						if clsHov {
-							col = ui.Hex("#FFFFFF")
-						}
-						ui.Icon(c, IconClose).Size(12, 12).TextColor(col)
-					})
-					if clsBtn.Clicked() && a.MainWin != nil {
-						a.MainWin.Close()
-					}
-				})
-			} else {
-				ui.Box(c).Width(10)
-			}
+			a.renderCaptionButtons(c, snap, p)
 		})
 
 		a.renderBanner(c, p)
@@ -248,7 +203,9 @@ func (a *App) MainView(c *ui.Context) {
 		// Studio body: Collapsible 196px Ocean-Tide Sidebar + Center Workspace + Optional Right Timeline Drawer
 		// (keyed, or it would be another one, without the focus and what is being typed, as a banner shows)
 		ui.Row(c.Key("body")).Grow(1).MinHeight(0).FillWidth().Children(func() {
-			a.renderSidebar(c, snap, p, rail)
+			if !alone {
+				a.renderSidebar(c, snap, p, rail)
+			}
 
 			// Center unified workspace
 			ui.Column(c).Grow(1).MinHeight(0).MinWidth(0).FillHeight().Background(p.Paper).Clip().Children(func() {
@@ -279,6 +236,72 @@ func (a *App) MainView(c *ui.Context) {
 	a.renderRoundAsk(c, false)
 	a.renderTimerDone(c, snap, p, false)
 	a.renderToasts(c)
+}
+
+// clockAlone reports whether the Focus Clock has the main window to itself, as it does while a round of focus runs.
+// Pausing it brings the sidebar back, and Escape leads to Today.
+func (a *App) clockAlone(snap timer.Snapshot) bool {
+	return a.activeOverlay == "focus" && snap.Timer.Running && snap.Timer.Phase == "focus"
+}
+
+// renderCaptionButtons shows the edge-to-edge caption controls of Windows.
+func (a *App) renderCaptionButtons(c *ui.Context, snap timer.Snapshot, p Palette) {
+	if runtime.GOOS != "darwin" {
+		ui.Row(c).FillHeight().AlignItems(ui.Center).Children(func() {
+			minBtn := ui.ButtonBase(c).Width(42).FillHeight().Center().Label("最小化").Tooltip("最小化").
+				Transition(colorFadeFast)
+			if minBtn.Hovered() {
+				minBtn.Background(p.AccentSoft)
+			}
+			minBtn.Children(func() {
+				ui.Icon(c, IconMin).Size(12, 12).TextColor(p.Ink2)
+			})
+			if minBtn.Clicked() && a.MainWin != nil {
+				a.MainWin.Minimize()
+			}
+
+			isMax := a.MainWin != nil && a.MainWin.IsMaximized()
+			maxIcon := IconMax
+			if isMax {
+				maxIcon = IconRestore
+			}
+			// No tooltip here: it would show under the snap layouts, which Windows 11 brings up.
+			maxBtn := ui.ButtonBase(c).Width(42).FillHeight().Center().Label("最大化").MaximizeButton().
+				Transition(colorFadeFast)
+			if maxBtn.Hovered() {
+				maxBtn.Background(p.AccentSoft)
+			}
+			maxBtn.Children(func() {
+				ui.Icon(c, maxIcon).Size(12, 12).TextColor(p.Ink2)
+			})
+			if maxBtn.Clicked() && a.MainWin != nil {
+				a.MainWin.ToggleMaximize()
+			}
+
+			closeTip := "关闭"
+			if snap.Prefs.CloseToTray && a.Tray != nil && a.Tray.Exists() {
+				closeTip = "关闭（会留在系统托盘继续计时）"
+			}
+			clsBtn := ui.ButtonBase(c).Width(44).FillHeight().Center().Label("关闭").Tooltip(closeTip).
+				Transition(colorFadeFast)
+			clsHov := clsBtn.Hovered()
+			if clsHov {
+				clsBtn.Background(ui.Hex("#C42B35"))
+			}
+			clsBtn.Children(func() {
+				col := p.Ink2
+				if clsHov {
+					col = ui.Hex("#FFFFFF")
+				}
+				ui.Icon(c, IconClose).Size(12, 12).TextColor(col)
+			})
+			if clsBtn.Clicked() && a.MainWin != nil {
+				a.MainWin.Close()
+			}
+		})
+	} else {
+		ui.Box(c).Width(10)
+	}
 }
 
 // fitText shows the window at the text size set in Windows, as far as what must fit into minW by minH still
