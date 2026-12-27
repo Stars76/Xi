@@ -62,7 +62,7 @@ func (a *App) renderCountdown(c *ui.Context, snap timer.Snapshot, pip bool, dry 
 			digits := rollDigits(c, ui.Text(c, text).Font(FontNum).FontSize(float32(size)).FontWeight(weight).
 				FontFeatures("tnum").TextColor(p.Navy).SingleLine().Shrink(0).Top(size.drop()), snap.Prefs.Motion)
 			if !strong {
-				dry.holdDigits(digits, text, size, p)
+				dry.holdDigits(digits, text, size)
 			}
 		})
 		if can {
@@ -92,7 +92,7 @@ func (a *App) renderRoundName(c *ui.Context, t timer.TimerView, dry *dryPlace, p
 			line.Padding(0, 12).Radius(999).Background(p.TimerHCBack).Border(1, p.Line)
 			line.Children(func() { text() })
 		} else {
-			line.Children(func() { dry.hold(text(), p) })
+			line.Children(func() { dry.hold(text()) })
 		}
 		return
 	}

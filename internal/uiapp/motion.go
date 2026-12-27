@@ -12,7 +12,7 @@ import (
 const (
 	dotFPS      = 20 // the breathing status dot
 	waterFPS    = 30 // slow water: the eye sees no difference to 60
-	livelyFPS   = 60 // rain, encounters and whatever answers the user
+	livelyFPS   = 60 // whatever answers the user
 	restFPS     = 10 // the main window while the user works in another one
 	restPipFPS  = 20 // the floating window then: it is there to be glanced at
 	dotBreath   = 1600 * time.Millisecond

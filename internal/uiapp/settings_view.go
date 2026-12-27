@@ -139,7 +139,7 @@ func (a *App) renderFocusSettings(c *ui.Context, prefs timer.Prefs, p Palette) {
 	})
 	settingCard(c, "提醒与显示", p, func() { a.signalRows(c, prefs, row) })
 	settingCard(c, "海面与小窗", p, func() {
-		row("海域场景", "天气、天色、环境音，还有海洋图鉴。", func() {
+		row("海域场景", "浪的大小快慢，还有环境音。", func() {
 			if outlineBtn(c, "布置…", 13, p).Label("布置海域场景").Clicked() {
 				a.navigate("focus")
 				a.sceneModalOpen = true

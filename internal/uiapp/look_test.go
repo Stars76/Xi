@@ -1,7 +1,6 @@
 package uiapp
 
 import (
-	"fmt"
 	"image"
 	"image/color"
 	"math"
@@ -10,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Stars76/Xi/internal/store"
 	"github.com/Stars76/Xi/internal/timer"
 	"github.com/egoist/mygo/ui"
 )
@@ -212,80 +212,24 @@ func TestDigitsAreLevelWithTheButtons(t *testing.T) {
 	}
 }
 
-// A whale that surfaces above the countdown is whole, though the water keeps away there. One
-// that surfaces behind the digits leaves them readable.
-func TestWhaleNextToTheTime(t *testing.T) {
+// Nothing but the sea is on the Focus Clock, whatever the weather: nothing falls into it or hangs above it.
+func TestNothingButTheSea(t *testing.T) {
 	for _, theme := range []string{"light", "dark"} {
-		// The countdown and what is to be seen in r, a whale having come up after so many minutes, and
-		// what was there before it did.
-		look := func(minutes int) (digits, whale ui.Rect, p Palette, see func(r ui.Rect, fn func(now, before ui.Color))) {
-			c := &shotClock{wall: time.Date(2026, 9, 9, 13, 5, 0, 0, time.Local)}
+		for _, sky := range []string{"clear", "rain", "snow", "storm", "fog"} {
+			c := &shotClock{wall: time.Date(2026, 9, 9, 23, 5, 0, 0, time.Local)}
 			a, p := lookAppAt(t, c, theme, "focus")
+			a.updateSeaScene(func(sc *store.SeaSceneConfig) { sc.WeatherMode = sky })
 			a.Timer.Command("start")
-			c.advance(time.Duration(minutes) * time.Minute)
+			c.advance(19 * time.Minute) // the water is low, and much is free above it
 			a.Timer.Tick()
-			tt := ui.NewTester(a.MainView, 720, 560)
-			tt.Frame()
-			before := tt.Image()
-			a.stageSea.TriggerEncounter(EncounterWhale, c.wall.Add(-5*time.Second), false)
-			a.stageSea.scene.active.dir = -1
-			tt.Advance(time.Millisecond)
-			tt.Frame()
-			digits, ok := tt.Find(fmt.Sprintf("%d:00", 25-minutes))
-			if !ok {
-				t.Fatal("no countdown")
-			}
-			now := tt.Image()
-			return inkOf(digits), a.stageSea.scene.active.bounds, p, func(r ui.Rect, fn func(now, before ui.Color)) {
-				for y := int(r.Y); y < int(r.Y+r.H); y++ {
-					for x := int(r.X); x < int(r.X+r.W); x++ {
-						q, b := now.RGBAAt(x, y), before.RGBAAt(x, y)
-						fn(ui.Color{R: q.R, G: q.G, B: q.B, A: 255}, ui.Color{R: b.R, G: b.G, B: b.B, A: 255})
-					}
+			tt := ui.NewTester(a.MainView, 1060, 780)
+			for range 20 {
+				tt.Advance(700 * time.Millisecond)
+				tt.Frame()
+				if at, got, ok := plain(tt.Image(), ui.Rect{Y: titleBarHeight + 1, W: 1060, H: 200}, p.Paper); !ok {
+					t.Fatalf("%s, %s: %v is above the sea at %v", theme, sky, got, at)
 				}
 			}
-		}
-
-		begun := 8
-		digits, whale, p, see := look(begun)
-		row := whale.H / float32(len(artWhale))
-		bottom := whale.Y + 7*row  // the rest is under water
-		for digits.Y-bottom > 50 { // the water falls
-			begun++
-			digits, whale, p, see = look(begun)
-			bottom = whale.Y + 7*row
-		}
-		if gap := digits.Y - bottom; gap < 0 {
-			t.Fatalf("%s: the whale is %v above the digits", theme, gap)
-		}
-		var most, last float64
-		see(whale, func(q, _ ui.Color) { most = max(most, contrast(q, p.Paper)) })
-		see(ui.Rect{X: whale.X, Y: bottom - row, W: whale.W, H: row}, func(q, _ ui.Color) { last = max(last, contrast(q, p.Paper)) })
-		if last < 0.9*most {
-			t.Errorf("%s: the whale fades out towards the digits, from a contrast of %.1f to %.1f", theme, most, last)
-		}
-
-		var over ui.Rect
-		for minutes := begun + 1; whale.X > over.X || whale.Y > over.Y+12 || over.H < 20; minutes++ { // when, that depends on the font
-			if minutes > 20 {
-				t.Fatalf("%s: the whale at %v is not behind the digits at %v", theme, whale, digits)
-			}
-			digits, whale, p, see = look(minutes)
-			over = ui.Rect{X: digits.X, Y: digits.Y, W: whale.X + whale.W - digits.X, H: whale.Y + 5*row - digits.Y}
-		}
-		shows, strong := 0, 0
-		see(over, func(q, before ui.Color) {
-			if before != p.Paper || q == p.Paper {
-				return // a digit, or nothing
-			}
-			shows++
-			if contrast(p.Navy, q) < 4.5 {
-				strong++
-			}
-		})
-		// It shows whole beside the digits, as in the corner below a 1.
-		if shows < 100 || strong > shows/20 {
-			t.Errorf("%s: of the whale behind the digits %d pixels show, %d of them too much", theme, shows, strong)
 		}
 	}
 }

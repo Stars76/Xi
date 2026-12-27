@@ -112,7 +112,7 @@ func TestShowcaseShots(t *testing.T) {
 	}
 
 	// Showcase: the Focus Clock in the middle of a round at dawn. The sea has drained to the time
-	// that is left, the low sun lays a path of light on it, and a small boat sits in the water.
+	// that is left.
 	{
 		c := &shotClock{wall: time.Date(2026, 11, 27, 6, 40, 0, 0, time.Local)}
 		a := newShotApp(t, c)
@@ -127,7 +127,6 @@ func TestShowcaseShots(t *testing.T) {
 			t.Fatal(res.Error)
 		}
 		c.advance(10*time.Minute + 8*time.Second) // 14:52 of 25:00 left
-		a.stageSea.TriggerEncounter(EncounterAngler, c.wall, false)
 		c.advance(9 * time.Second)
 		saveShot(t, tt, c, dir, "showcase", 60)
 	}
@@ -156,7 +155,7 @@ func TestShowcaseShots(t *testing.T) {
 		saveShot(t, tt, c, dir, "stats-week", 6)
 	}
 
-	// README: Today, the Focus Clock with a whale by day, and the year in Stats.
+	// README: Today, the Focus Clock by day, and the year in Stats.
 	{
 		c := &shotClock{wall: time.Date(2026, 11, 27, 14, 5, 0, 0, time.Local)}
 		a := newShotApp(t, c)
@@ -167,18 +166,15 @@ func TestShowcaseShots(t *testing.T) {
 
 		tt.Key(ui.Ctrl, ui.Key2)
 		tt.Frame()
-		a.stageSea.TriggerEncounter(EncounterWhale, c.wall, false)
-		a.stageSea.scene.active.dir = -1
 		c.advance(5 * time.Second)
-		saveShot(t, tt, c, dir, "focus-whale-light", 6)
+		saveShot(t, tt, c, dir, "focus-light", 6)
 
-		a.stageSea.ClearEncounter()
 		tt.Key(ui.Ctrl, ui.Key4)
 		a.statsTab = 3
 		saveShot(t, tt, c, dir, "stats-heatmap", 6)
 	}
 
-	// README: the Focus Clock at night in the dark theme, the lighthouse lit.
+	// README: the Focus Clock at night in the dark theme.
 	{
 		c := &shotClock{wall: time.Date(2026, 11, 27, 23, 10, 0, 0, time.Local)}
 		a := newShotApp(t, c)
@@ -189,7 +185,6 @@ func TestShowcaseShots(t *testing.T) {
 		tt.SetScale(2)
 		tt.Key(ui.Ctrl, ui.Key2)
 		tt.Frame()
-		a.stageSea.TriggerEncounter(EncounterLighthouse, c.wall, false)
 		c.advance(7 * time.Second)
 		saveShot(t, tt, c, dir, "focus-night-dark", 6)
 	}
@@ -208,8 +203,7 @@ func TestWizardPictures(t *testing.T) {
 		sea := NewSeaState()
 		tt := ui.NewTester(func(c *ui.Context) {
 			box := ui.Column(c).Fill().Background(LightPalette.Paper).Padding(34, 0, 0, 0).AlignItems(ui.Center)
-			sea.Draw(c, box, SeaView{RemainRatio: 0.62, Motion: "full", Weather: "clear", TimeLighting: true,
-				Now: time.Date(2026, 11, 27, 6, 40, 0, 0, time.Local)})
+			sea.Draw(c, box, SeaView{RemainRatio: 0.62, Motion: "full", Weather: "clear"})
 			box.Children(func() { ui.Image(c, logoSource()).Size(52, 52) })
 		}, w, h)
 		tt.SetScale(float32(percent) / 100)
@@ -246,4 +240,12 @@ func bitmap(img image.Image) []byte {
 		b.Write(line)
 	}
 	return b.Bytes()
+}
+
+// cellHash is a number from 0 to 1 that looks random and is always the same for a and b.
+func cellHash(a, b int) float64 {
+	x := uint32((a+1)*374761393 + (b+1)*668265263)
+	x = (x ^ (x >> 13)) * 1274126177
+	x = x ^ (x >> 16)
+	return float64(x) / 4294967296.0
 }

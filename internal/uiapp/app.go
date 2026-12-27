@@ -167,9 +167,8 @@ type App struct {
 	planEdit         *timer.PlanPreset // the plan being edited in the setup overlay
 	timerDoneVisible bool
 	timerDoneEv      *timer.Event
-	confettiAt       time.Time
 
-	// ASCII Sea Scene (weather, time-of-day lighting, random encounters & atlas)
+	// ASCII Sea Scene (weather)
 	seaScene       store.SeaSceneConfig
 	sceneModalOpen bool
 	sceneCityDraft string
@@ -370,25 +369,6 @@ func (a *App) syncAmbientAudio(snap timer.Snapshot) {
 	a.Ambient.Sync(wantPlay, a.effectiveWeather(), sc.AmbientVolume)
 }
 
-// handleOceanClick answers a click at px, py in the box sea.
-func (a *App) handleOceanClick(sea ui.Element, px, py float32, pip bool) {
-	at := sea.LayoutBounds()
-	kind, snd, caught := a.stageSea.HandleOceanClick(at.X+px, at.Y+py, pip, a.now())
-	if kind == "" {
-		return
-	}
-	if a.Timer != nil && a.Timer.Prefs().Sound && snd != "" {
-		a.Sound.Play(snd)
-	}
-	if caught {
-		a.updateSeaScene(func(sc *store.SeaSceneConfig) {
-			sc.FishCaught++
-		})
-	} else {
-		a.InvalidateAll()
-	}
-}
-
 func (a *App) effectiveWeather() string {
 	a.mu.Lock()
 	mode := a.seaScene.WeatherMode
@@ -404,24 +384,6 @@ func (a *App) effectiveWeather() string {
 		return "clear"
 	}
 	return mode
-}
-
-func (a *App) recordNaturalEncounter(kind string) {
-	if kind == "" {
-		return
-	}
-	today := a.Todo.TodayKey()
-	a.updateSeaScene(func(sc *store.SeaSceneConfig) {
-		sc.Sightings[kind]++
-		sc.LastSeen[kind] = today
-	})
-}
-
-func (a *App) summonEncounter(kind string) string {
-	now := a.now()
-	chosen := a.stageSea.TriggerEncounter(kind, now, false)
-	a.InvalidateAll()
-	return chosen
 }
 
 // syncLiveWeatherAsync fetches the weather of city, in place of the one shown. By itself the app does so
@@ -813,19 +775,10 @@ func (a *App) onTimerEvent(ev timer.Event) {
 					a.Sound.Play("break")
 				}
 			}
-			// Reward completed focus rounds with a celebratory blue whale (or another ocean easter egg).
-			if ev.Phase == "focus" && !ev.Early && a.seaSceneSnapshot().EncountersOn {
-				kind := a.stageSea.TriggerEncounter(EncounterWhale, a.now(), true)
-				a.recordNaturalEncounter(kind)
-			}
 			evCopy := ev
 			runOnUI(a.MainWin, func() {
 				a.timerDoneEv = &evCopy
 				a.timerDoneVisible = true
-				a.confettiAt = time.Time{}
-				if !evCopy.Early {
-					a.confettiAt = time.Now()
-				}
 				a.InvalidateAll()
 			})
 		} else {

@@ -297,11 +297,13 @@ type FlowPreset struct {
 	AmbientVolume float64 `json:"ambientVolume"` // 0..1
 }
 
-// SeaSceneConfig corresponds to sisy-sea-scene (weather, time-of-day lighting, ambient sound, presets, encounters & atlas).
+// SeaSceneConfig corresponds to sisy-sea-scene (weather, ambient sound & presets).
+// EncountersOn, TimeLighting, Sightings, LastSeen and FishCaught are of versions up to 3.2, which had boats and whales come by on the
+// sea, and lit it by the hour. They are kept as they were, for the data and its backups to stay good for those versions.
 type SeaSceneConfig struct {
 	WeatherMode   string            `json:"weatherMode"`   // clear | rain | snow | storm | fog | live
-	TimeLighting  bool              `json:"timeLighting"`  // follow local time-of-day sky lighting
-	EncountersOn  bool              `json:"encountersOn"`  // random ocean easter eggs
+	TimeLighting  bool              `json:"timeLighting"`  // not used any more
+	EncountersOn  bool              `json:"encountersOn"`  // not used any more
 	AmbientOn     bool              `json:"ambientOn,omitempty"`
 	AmbientVolume float64           `json:"ambientVolume,omitempty"` // 0..1 (default 0.45)
 	City          string            `json:"city,omitempty"`

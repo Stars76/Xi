@@ -416,7 +416,7 @@ func TestAuditUXFixes(t *testing.T) {
 	}
 }
 
-func TestSeaScenePresetsEncountersAndYearlyHeatmap(t *testing.T) {
+func TestSeaScenePresetsAndYearlyHeatmap(t *testing.T) {
 	a := newUITestApp(t)
 	openSettings(a, setFocus)
 	tt := ui.NewTester(a.MainView, 1140, 820)
@@ -424,8 +424,8 @@ func TestSeaScenePresetsEncountersAndYearlyHeatmap(t *testing.T) {
 	if err := tt.Click("布置海域场景"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("场景预设") || !tt.HasText("环境音") || !tt.HasText("蓝鲸") || !tt.HasText("海豚") || !tt.HasText("极光") {
-		t.Fatalf("expected presets, ambient noise, and 6-card atlas visible, got %v", tt.Texts())
+	if !tt.HasText("场景预设") || !tt.HasText("环境音") {
+		t.Fatalf("expected presets and ambient noise visible, got %v", tt.Texts())
 	}
 
 	// Apply built-in preset 雨夜 -> dark theme + rain + ambient on + 45m
@@ -445,33 +445,6 @@ func TestSeaScenePresetsEncountersAndYearlyHeatmap(t *testing.T) {
 		t.Fatal("expected custom preset saved")
 	}
 
-	// Summon Angler Boat, render frame to record bounds, then click on it to catch a fish!
-	if err := tt.Click("召唤 垂钓小船"); err != nil {
-		t.Fatal(err)
-	}
-	if a.sceneModalOpen {
-		t.Fatal("expected scene modal closed after summon")
-	}
-	a.stageSea.TriggerEncounter(EncounterAngler, a.now().Add(-10*time.Second), false)
-	tt.Frame()
-	a.stageSea.mu.Lock()
-	b := a.stageSea.scene.active.bounds
-	a.stageSea.mu.Unlock()
-	if b.W <= 0 {
-		t.Fatal("expected encounter bounds recorded during draw")
-	}
-	tt.ClickAt(b.X+b.W/2, b.Y+b.H/2)
-	if a.seaSceneSnapshot().FishCaught != 1 {
-		t.Fatalf("expected clicking angler boat to increment FishCaught=1, got %d", a.seaSceneSnapshot().FishCaught)
-	}
-
-	// Record natural sighting and verify 6-item Atlas counter
-	a.recordNaturalEncounter(EncounterDolphin)
-	a.sceneModalOpen = true
-	tt.Frame()
-	if !tt.HasText("1 / 6") {
-		t.Fatalf("expected atlas updated with 1 / 6, got %v", tt.Texts())
-	}
 	a.sceneModalOpen = false
 
 	// Switch to Stats -> 年度 tab and verify 52-week Heatmap renders cleanly
@@ -483,7 +456,7 @@ func TestSeaScenePresetsEncountersAndYearlyHeatmap(t *testing.T) {
 	}
 }
 
-func TestDoneGroupFoldAndSharedPiPOcean(t *testing.T) {
+func TestDoneGroupFold(t *testing.T) {
 	a := newUITestApp(t)
 	t1 := a.Todo.AddTask("进行中任务")
 	t2 := a.Todo.AddTask("已完成示例任务")
@@ -507,14 +480,6 @@ func TestDoneGroupFoldAndSharedPiPOcean(t *testing.T) {
 	}
 	if !tt.HasText("已完成示例任务") {
 		t.Fatalf("expected completed task visible after expanding group, got %v", tt.Texts())
-	}
-
-	// Trigger encounter on shared stageSea and render PiP TimerView -> shares same ocean bounds
-	a.stageSea.TriggerEncounter(EncounterWhale, a.now().Add(-5*time.Second), false)
-	pip := ui.NewTester(a.TimerView, 320, 430)
-	pip.Frame()
-	if a.stageSea.ActiveEncounterKind(a.now()) != EncounterWhale {
-		t.Fatal("expected PiP TimerView to share stageSea encounter")
 	}
 }
 

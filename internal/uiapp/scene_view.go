@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -104,8 +105,7 @@ func liveWeather(sc store.SeaSceneConfig, now time.Time) string {
 	return text
 }
 
-// renderSeaSceneModal is the dialog of the scene: presets, the weather, the sound, the light, and the album
-// of what has come by.
+// renderSeaSceneModal is the dialog of the scene: presets, the weather and the sound.
 func (a *App) renderSeaSceneModal(c *ui.Context, p Palette) {
 	if !a.sceneModalOpen {
 		return
@@ -117,7 +117,7 @@ func (a *App) renderSeaSceneModal(c *ui.Context, p Palette) {
 		dialogTitle(c, "海域场景", p, func() { a.sceneModalOpen = false })
 		ui.Scroll(c.Key("sea-scene-scroll")).Shrink(1).MinHeight(0).Gap(12).Padding(0, 10, 0, 0).Children(func() {
 			for i, part := range []func(*ui.Context, store.SeaSceneConfig, Palette){
-				a.renderScenePresets, a.renderSceneWeather, a.renderSceneSound, a.renderSceneSwitches, a.renderSceneAlbum} {
+				a.renderScenePresets, a.renderSceneWeather, a.renderSceneSound} {
 				if i > 0 {
 					hairline(c, p.Line).FillWidth()
 				}
@@ -125,22 +125,12 @@ func (a *App) renderSeaSceneModal(c *ui.Context, p Palette) {
 			}
 		})
 		ui.Row(c).FillWidth().Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
-			random := ui.Button(c, "随机召唤").Height(32).Padding(0, 14).Radius(9).FontSize(12).Disabled(a.seaIsStill(c))
-			if random.Clicked() {
-				a.summonEncounter("")
-				a.sceneModalOpen = false
-			}
 			ui.Spacer(c)
 			if primaryBtn(c, "完成", 13, p).Padding(0, 18).Clicked() {
 				a.sceneModalOpen = false
 			}
 		})
 	})
-}
-
-// seaIsStill reports whether nothing comes by on the sea, as its motion is off or it is drawn for contrast.
-func (a *App) seaIsStill(c *ui.Context) bool {
-	return a.Timer.Prefs().Motion == "off" || c.Preferences().ReduceMotion || a.highContrast(c)
 }
 
 func (a *App) renderScenePresets(c *ui.Context, sc store.SeaSceneConfig, p Palette) {
@@ -191,7 +181,10 @@ func (a *App) renderScenePresets(c *ui.Context, sc store.SeaSceneConfig, p Palet
 }
 
 func (a *App) renderSceneWeather(c *ui.Context, sc store.SeaSceneConfig, p Palette) {
-	ui.Text(c, "天气").FontSize(13).FontWeight(700).TextColor(p.Navy)
+	ui.Column(c).Gap(2).Children(func() {
+		ui.Text(c, "天气").FontSize(13).FontWeight(700).TextColor(p.Navy)
+		ui.Text(c, "决定浪的大小快慢和环境音，画面上只有海。").FontSize(11).TextColor(p.Ink3)
+	})
 	ui.Grid(c).Columns(6).Gap(5).FillWidth().Children(func() {
 		for _, mode := range []string{"clear", "rain", "snow", "storm", "fog", "live"} {
 			label := weather.WeatherLabel(mode)
@@ -293,75 +286,26 @@ func (a *App) renderSceneSound(c *ui.Context, sc store.SeaSceneConfig, p Palette
 	})
 }
 
-func (a *App) renderSceneSwitches(c *ui.Context, sc store.SeaSceneConfig, p Palette) {
-	_, period := DayPeriod(a.now())
-	card := func(label, detail string, on bool, set func(bool)) {
-		ui.Row(c).Grow(1).Padding(8, 10).Radius(9).Background(p.Surface).Border(1, p.LineSoft).
-			AlignItems(ui.Center).Gap(6).Children(func() {
-			ui.Column(c).Grow(1).Gap(2).Children(func() {
-				ui.Text(c, label).FontSize(13).FontWeight(700).TextColor(p.Navy)
-				ui.Text(c, detail).FontSize(11).TextColor(p.Ink3)
-			})
-			if ui.Switch(c.Key("sc-"+label), &on).Label(label).Changed() {
-				set(on)
-			}
-		})
-	}
-	ui.Row(c).FillWidth().Gap(10).Children(func() {
-		card("天色光线", "跟随时间，现在是"+period, sc.TimeLighting, func(on bool) {
-			a.updateSeaScene(func(sc *store.SeaSceneConfig) { sc.TimeLighting = on })
-		})
-		card("海面彩蛋", "随机出现", sc.EncountersOn, func(on bool) {
-			a.updateSeaScene(func(sc *store.SeaSceneConfig) { sc.EncountersOn = on })
-			if !on {
-				a.stageSea.ClearEncounter()
-			}
-		})
-	})
+func formatTemp(c float64) string {
+	return fmtIntTemp(int(math.Round(c)))
 }
 
-func (a *App) renderSceneAlbum(c *ui.Context, sc store.SeaSceneConfig, p Palette) {
-	seen := 0
-	for _, m := range AllEncounters {
-		if sc.Sightings[m.Kind] > 0 {
-			seen++
+func fmtIntTemp(n int) string {
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	var digits []byte
+	if n == 0 {
+		digits = []byte{'0'}
+	} else {
+		for n > 0 {
+			digits = append([]byte{byte('0' + n%10)}, digits...)
+			n /= 10
 		}
 	}
-	ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, "图鉴").FontSize(13).FontWeight(700).TextColor(p.Navy).Grow(1)
-		badgeChip(c, fmt.Sprintf("%d / %d", seen, len(AllEncounters)), p.AccentSoft, p.BlueDeep, ui.Transparent)
-	})
-	still := a.seaIsStill(c)
-	if still {
-		ui.Text(c, "动画关闭或高对比度时，海面保持平静，它们不会出现。").FontSize(12).TextColor(p.Ink3)
+	if neg {
+		digits = append([]byte{'-'}, digits...)
 	}
-	ui.Grid(c).Columns(2).Gap(7).FillWidth().Children(func() {
-		for _, m := range AllEncounters {
-			count, here := sc.Sightings[m.Kind], a.stageSea.ActiveEncounterKind(a.now()) == m.Kind
-			bg, border := p.Surface, p.LineSoft
-			if here {
-				bg, border = p.AccentSoft, p.Blue
-			}
-			ui.Column(c.Key("atlas-"+m.Kind)).FillWidth().Padding(8, 10).Radius(10).Background(bg).Border(1, border).Gap(5).Children(func() {
-				ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, m.Name).FontSize(13).FontWeight(700).TextColor(p.Navy).Grow(1).SingleLine()
-					if here {
-						badgeChip(c, "出现中", p.SuccessSoft, p.Success, p.SuccessLine)
-					} else if count > 0 {
-						badgeChip(c, fmt.Sprintf("%d次", count), p.Paper, p.BlueDeep, p.Line)
-					}
-				})
-				ui.Text(c, m.Preview).Font(FontMono).FontSize(11).TextColor(p.BlueDeep).SingleLine()
-				ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, m.Hint).FontSize(11).TextColor(p.Ink4).Grow(1).SingleLine()
-					summon := outlineBtn(c.Key("summon-"+m.Kind), "召唤", 11, p).Height(24).Padding(0, 9).Radius(6).
-						Label("召唤 " + m.Name).Disabled(still)
-					if summon.Clicked() {
-						a.summonEncounter(m.Kind)
-						a.sceneModalOpen = false
-					}
-				})
-			})
-		}
-	})
+	return string(digits) + "°"
 }

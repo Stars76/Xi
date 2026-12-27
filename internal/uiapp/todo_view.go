@@ -168,7 +168,7 @@ func (a *App) renderTodayHero(c *ui.Context, snap timer.Snapshot, p Palette) {
 		})
 
 		ribbon := ui.Box(c.Key("today-tide-ribbon")).FillWidth().Height(32)
-		px, py, in := ribbon.PointerPosition()
+		px, _, in := ribbon.PointerPosition()
 		if ribbon.Clicked() {
 			a.stageSea.PulseTaskWave(a.now())
 		}
@@ -187,7 +187,6 @@ func (a *App) renderTodayHero(c *ui.Context, snap timer.Snapshot, p Palette) {
 			Dark:         p.Dark,
 			ReduceMotion: c.Preferences().ReduceMotion,
 			PointerX:     px,
-			PointerY:     py,
 			PointerIn:    in,
 			Now:          a.liveNow(),
 			MaxFPS:       frameCap(c, restFPS),

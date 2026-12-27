@@ -10,6 +10,9 @@ import (
 //
 //   - Colour: paper white with one ocean-blue ramp. Amber marks an interrupted round,
 //     red a destructive action.
+//   - The sea is all there is to see on the Focus Clock: nothing swims in it, falls into it or
+//     hangs above it, and it answers neither the pointer nor the last minute. While a round runs, the sidebar and
+//     the tools of the title bar are away, and the floating window shows its bars only under the pointer.
 //   - The sea is made of glyphs alone (~ ≈ ≋), filled continuously on one flat background,
 //     and it stays where it belongs: the Focus Clock, and the tide ribbon on Today.
 //   - Today carries the two-tone title; the other pages use a plain one, and the Focus Clock none.

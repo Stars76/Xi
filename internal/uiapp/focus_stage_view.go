@@ -23,15 +23,8 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 		remainRatio = float64(t.LeftMs) / float64(int64(t.TotalSec)*1000)
 	}
 
-	// Layer 0: Full-bleed interactive character ocean (with synchronized weather, lighting & encounters)
-	sc := a.seaSceneSnapshot()
-
 	// One flat paper colour behind the sea: the water is made of glyphs alone.
 	root := ui.Box(c).Fill().Background(p.Paper).Clip()
-	px, py, pIn := root.PointerPosition()
-	if root.Clicked() {
-		a.handleOceanClick(root, px, py, false)
-	}
 	root.Children(func() {
 		seaBox := ui.Box(c).Absolute().Top(0).Right(0).Bottom(0).Left(0).ZIndex(0).PassThrough()
 		var dry dryPlace // for the countdown, built further down
@@ -45,16 +38,7 @@ func (a *App) renderFocusStage(c *ui.Context, snap timer.Snapshot, p Palette) {
 			HighContrast: a.highContrast(c),
 			Dark:         p.Dark,
 			ReduceMotion: c.Preferences().ReduceMotion,
-			PointerX:     px,
-			PointerY:     py,
-			PointerIn:    pIn,
 			Weather:      a.effectiveWeather(),
-			TimeLighting: sc.TimeLighting,
-			EncountersOn: sc.EncountersOn,
-			TodayMinutes: snap.Stats.Minutes,
-			TodayRounds:  snap.Stats.Rounds,
-			Now:          a.liveNow(),
-			OnEncounter:  a.recordNaturalEncounter,
 			MaxFPS:       frameCap(c, restFPS),
 			Dry:          &dry,
 		})
@@ -133,7 +117,7 @@ func (a *App) renderStageCaption(c *ui.Context, t timer.TimerView, dry *dryPlace
 	line.Children(func() {
 		el := ui.Text(c, text).FontSize(14).FontWeight(600).TextColor(p.BlueDeep).MaxWidth(420).MinWidth(0).Shrink(1).SingleLine()
 		if !strong {
-			dry.hold(el, p)
+			dry.hold(el)
 		}
 		if t.Idle && t.Phase == "focus" && t.Task != nil {
 			if timerBarBtn(c, IconClose, "不记在这项任务上", "下一轮不记在这项任务上", false, false, p).Size(24, 24).Shrink(0).

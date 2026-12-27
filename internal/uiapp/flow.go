@@ -2,7 +2,6 @@ package uiapp
 
 import (
 	"math"
-	"slices"
 	"sync"
 	"time"
 
@@ -29,7 +28,6 @@ type SeaState struct {
 	moodClock   float64 // seconds of animated time; drives the slow drift between sea moods
 	moodCur     seaMood // the mood the water is in right now, eased towards what the weather asks for
 	moodInit    bool
-	frame       seaFrame // the surface as drawn this frame (read by weather, lighting and encounters)
 	lastPaintAt time.Time
 	cachedSize  int
 	glyphs      [][]ui.Glyph
@@ -42,9 +40,7 @@ type SeaState struct {
 	ribbonPhase    float64
 	ribbonAt       time.Time // when ribbonPhase last moved on
 
-	lit litRamp
-
-	scene sceneRuntime
+	taskPulseAt time.Time // when a task was last checked off, for the ribbon
 }
 
 func NewSeaState() *SeaState {
@@ -78,29 +74,6 @@ func (s *SeaState) ensureGlyphs(cell int) {
 	}
 }
 
-// lightSteps is how finely the light lying on the water is graded.
-const lightSteps = 16
-
-// litRamp is the colours of the sea on their way to that of the light on it. Mixing colours costs
-// more than anything else in the sea's painting, so the mixes are kept.
-type litRamp struct {
-	base, light ui.Color
-	mix         [7][lightSteps + 1]ui.Color
-}
-
-// of has the ramp lead from colors to light.
-func (l *litRamp) of(colors []ui.Color, light ui.Color) {
-	if l.base == colors[0] && l.light == light {
-		return
-	}
-	l.base, l.light = colors[0], light
-	for i := range l.mix {
-		for k := range l.mix[i] {
-			l.mix[i][k] = colors[i].MixOklab(light, float32(k)/lightSteps)
-		}
-	}
-}
-
 // maxStep is the longest time one frame may move the water on by. Frames are further apart than that
 // only after the window was hidden, and the water goes on from where it was.
 const maxStep = 0.25
@@ -111,13 +84,6 @@ func step(last, now time.Time) float64 {
 		return 0
 	}
 	return math.Max(0, math.Min(maxStep, now.Sub(last).Seconds()))
-}
-
-func cellHash(a, b int) float64 {
-	x := uint32((a+1)*374761393 + (b+1)*668265263)
-	x = (x ^ (x >> 13)) * 1274126177
-	x = x ^ (x >> 16)
-	return float64(x) / 4294967296.0
 }
 
 // The body of the sea is built from three glyphs only, light to heavy. Depth is carried by the
@@ -198,60 +164,13 @@ func seaSwellAt(weather string, clock float64) (centre, strength float64) {
 	return -0.3 + f*1.6, smoothstep01(f/0.25) * smoothstep01((1-f)/0.25)
 }
 
-// seaFrame is the water as drawn this frame. Weather, lighting and encounters read the waterline
-// from it, so everything floats on, falls onto or rises out of the very same surface.
-type seaFrame struct {
-	wl       float64 // waterline as a fraction of the height (0 top .. 1 bottom), before waves
-	tt       float64 // wave phase
-	mood     seaMood
-	swellU   float64
-	swellAmt float64
-	bumpU    float64 // an encounter standing in the water lifts it here, and
-	bumpAmt  float64 // this strongly
-	rowH     float64 // height of one row of sea glyphs, as a fraction of the height
-}
-
-// lift is how much the passing swell raises the wave height at xNorm.
-func (f seaFrame) lift(xNorm float64) float64 {
-	lift := 0.0
-	if f.swellAmt > 0 {
-		du := (xNorm - f.swellU) / 0.24
-		lift += 0.086 * f.swellAmt * math.Exp(-du*du)
+// seaLift is how much the passing swell raises the wave height at xNorm.
+func seaLift(xNorm, swellU, swellAmt float64) float64 {
+	if swellAmt <= 0 {
+		return 0
 	}
-	if f.bumpAmt > 0 {
-		du := (xNorm - f.bumpU) / 0.10
-		lift += 0.050 * f.bumpAmt * math.Exp(-du*du)
-	}
-	return lift
-}
-
-// height is the sea's wave-height field: glyphs are drawn wherever it reaches seaSurfaceH.
-func (f seaFrame) height(xNorm, vv float64) float64 {
-	return (vv-f.wl)*1.15 + 0.42 + 0.10*math.Sin(vv*3.4+f.tt*0.9) +
-		f.mood.Amp*math.Sin(xNorm*f.mood.K+vv*1.5-f.tt*1.3) + f.lift(xNorm)
-}
-
-// surfaceVV solves height(xNorm, vv) == seaSurfaceH for vv: where the waterline is at xNorm.
-func (f seaFrame) surfaceVV(xNorm float64) float64 {
-	vv := f.wl
-	for i := 0; i < 3; i++ {
-		rest := 0.10*math.Sin(vv*3.4+f.tt*0.9) + f.mood.Amp*math.Sin(xNorm*f.mood.K+vv*1.5-f.tt*1.3) + f.lift(xNorm)
-		vv = f.wl + (seaSurfaceH-0.42-rest)/1.15
-	}
-	return vv
-}
-
-// surfaceY is the waterline in pixels at xNorm inside r: the middle of the topmost row of glyphs.
-// (The height field crosses seaSurfaceH a little above that row, which is drawn on a grid.)
-func (f seaFrame) surfaceY(r ui.Rect, xNorm float64) float32 {
-	return r.Y + float32(f.surfaceVV(xNorm)+f.rowH*0.5)*r.H
-}
-
-// surfaceSlope is the waterline's slope (dy/dx in pixels) at xNorm, for tilting things that float.
-func (f seaFrame) surfaceSlope(r ui.Rect, xNorm float64) float64 {
-	const d = 0.01
-	dy := float64(f.surfaceVV(xNorm+d)-f.surfaceVV(xNorm-d)) * float64(r.H)
-	return dy / (2 * d * math.Max(1, float64(r.W)))
+	du := (xNorm - swellU) / 0.24
+	return 0.086 * swellAmt * math.Exp(-du*du)
 }
 
 type SeaView struct {
@@ -264,24 +183,16 @@ type SeaView struct {
 	HighContrast bool
 	Dark         bool
 	ReduceMotion bool
-	PointerX     float32 // in the box, from its top left corner
-	PointerY     float32
-	PointerIn    bool
-
-	// Atmospheric scene & random encounters (all optional; zero-value = classic clear ocean)
-	Weather      string            // clear | rain | snow | storm | fog
-	TimeLighting bool              // follow local time-of-day lighting
-	EncountersOn bool              // allow random ocean easter eggs
-	TodayMinutes int               // informs high-focus encounter weighting
-	TodayRounds  int               // informs high-focus encounter weighting
-	Now          time.Time         // wall-clock time for time-of-day & encounter timing
-	OnEncounter  func(kind string) // called when a natural random encounter spawns
+	Weather      string // clear | rain | snow | storm | fog: how the water moves; empty is clear
+	// For the tide ribbon alone, the sea answers to nothing:
+	PointerX  float32 // in the box, from its left edge
+	PointerIn bool
+	Now       time.Time // for the swell that runs through it as a task is checked off
 
 	MaxFPS float32 // the most frames a second to paint, 0 = as many as the motion needs
 	Shore  float32 // how much of a tide ribbon's left end stays dry, for a text there
 	Sky    float32 // how much of the sea's top stays free of water, for the title bar there
 	Dry    *dryPlace
-	Pip    bool // this is the sea of the floating window
 }
 
 // seaLevel is how high the water stands with so much of the time left, 1 being all of it. It falls to
@@ -293,7 +204,7 @@ func seaLevel(remain float64) float64 {
 }
 
 // dryPlace is the text that stands in the sea: the water leaves dryGap free around it, and comes back over
-// dryReach. What swims in the sea does not stay away, and shows dryGap from the letters.
+// dryReach.
 type dryPlace struct {
 	boxes []func() []ui.Rect // asked when the sea is painted, as it is built before what lies over it
 }
@@ -301,34 +212,13 @@ type dryPlace struct {
 const dryGap, dryReach = 2, 3
 
 // hold has the water stay away from the line of text el.
-func (d *dryPlace) hold(el ui.Element, p Palette) {
+func (d *dryPlace) hold(el ui.Element) {
 	d.boxes = append(d.boxes, func() []ui.Rect { return []ui.Rect{el.LayoutBounds()} })
-	el.TextStroke(2*dryGap, p.Paper)
 }
 
-// holdDigits has the water follow the shape of the digits el, which say text and are large enough for that. What
-// swims or falls behind them shows only faintly within it.
-func (d *dryPlace) holdDigits(el ui.Element, text string, size countdown, p Palette) {
+// holdDigits has the water follow the shape of the digits el, which say text and are large enough for that.
+func (d *dryPlace) holdDigits(el ui.Element, text string, size countdown) {
 	d.boxes = append(d.boxes, func() []ui.Rect { return size.shape(el.LayoutBounds(), text) })
-	el.TextStroke(2*dryGap, p.Paper)
-	el.Draw(func(pt *ui.Painter, r ui.Rect) {
-		shape := size.shape(r, text)
-		if len(shape) == 0 {
-			return
-		}
-		var veil ui.Path
-		veil.MoveTo(shape[0].X, shape[0].Y)
-		for _, s := range shape {
-			veil.LineTo(s.X+s.W, s.Y)
-			veil.LineTo(s.X+s.W, s.Y+s.H)
-		}
-		for _, s := range slices.Backward(shape) {
-			veil.LineTo(s.X, s.Y+s.H)
-			veil.LineTo(s.X, s.Y)
-		}
-		veil.Close()
-		pt.FillPath(&veil, p.Paper.Alpha(0.72))
-	})
 }
 
 // water returns how much there is, from 0 to 1, of a glyph of the water in the middle of x, y that reaches
@@ -373,15 +263,9 @@ func (s *SeaState) Draw(c *ui.Context, box ui.Element, v SeaView) {
 		}
 		remain := seaLevel(v.RemainRatio)
 
-		now := v.Now
-		if now.IsZero() {
-			now = time.Now()
-		}
-		hasWeatherAnim := v.Weather != "" && v.Weather != "clear" && v.Motion != "off" && !v.ReduceMotion
-		hasActiveEnc := s.ActiveEncounterKind(now) != "" && v.Motion != "off" && !v.ReduceMotion
-		// Keep a gentle living breath when idle (so waves, clouds, stars & birds never feel frozen);
+		// Keep a gentle living breath when idle (so the waves never feel frozen);
 		// only pause motion when explicitly paused, reduced-motion, or motion == "off".
-		still := v.Motion == "off" || v.ReduceMotion || (v.Paused && !hasWeatherAnim && !hasActiveEnc)
+		still := v.Motion == "off" || v.ReduceMotion || v.Paused
 
 		paintNow := p.Now()
 		s.mu.Lock()
@@ -405,15 +289,8 @@ func (s *SeaState) Draw(c *ui.Context, box ui.Element, v SeaView) {
 		s.levelAt = paintNow
 		if !still {
 			speed := 0.36 // calm living breath when idle
-			if hasActiveEnc || hasWeatherAnim {
-				speed = 0.62
-			}
 			if v.Running {
-				if v.RemainSec > 0 && v.RemainSec <= 60 {
-					speed = 2.1
-				} else {
-					speed = 1.0
-				}
+				speed = 1.0 // to the end: the last minute is no reason to hurry
 			}
 			if v.Motion == "calm" {
 				speed *= 0.52
@@ -441,9 +318,6 @@ func (s *SeaState) Draw(c *ui.Context, box ui.Element, v SeaView) {
 		mood := s.moodCur
 		swellU, swellAmt := seaSwellAt(v.Weather, s.moodClock)
 		levelShown := s.levelShown
-		s.frame = seaFrame{wl: 1.0 - levelShown, tt: tt, mood: mood, swellU: swellU, swellAmt: swellAmt,
-			bumpU: s.scene.bumpU, bumpAmt: s.scene.bumpAmt}
-		frame := s.frame
 
 		compact := w < 460 || h < 480
 		maxCells := 2300.0
@@ -456,7 +330,6 @@ func (s *SeaState) Draw(c *ui.Context, box ui.Element, v SeaView) {
 		cell := int(math.Max(9, math.Min(maxCell, math.Round(ideal))))
 		cols := max(1, int(math.Ceil(w/float64(cell))))
 		rows := max(1, int(math.Ceil(h/float64(cell))))
-		s.frame.rowH = float64(cell) / h
 		s.ensureGlyphs(cell)
 		glyphs := s.glyphs
 		ascents := s.ascents
@@ -475,38 +348,11 @@ func (s *SeaState) Draw(c *ui.Context, box ui.Element, v SeaView) {
 		}
 
 		wl := 1.0 - levelShown
-		// Atmospheric sky lighting + stars/moon/clouds/birds behind the waves
-		s.drawSceneBackdrop(p, r, v, wl, tt, now)
 
 		cellF := float64(cell)
 		half := cellF / 2.0
-		hurryBoost := 0.0
-		if v.Running && v.RemainSec > 0 && v.RemainSec <= 60 {
-			hurryBoost = 0.08
-		}
-		pxLocal := float64(v.PointerX)
-		pyLocal := float64(v.PointerY)
 		fog := v.Weather == "fog"
-		// The hour is told by light on the water: a path of lit glyphs under the sun or moon,
-		// and a slightly deeper sea at night.
-		light := sceneLight(v, now)
-		nightStep := 0
-		if light.period == "night" && v.TimeLighting && !v.HighContrast {
-			nightStep = 1
-			if v.Dark {
-				nightStep = -1
-			}
-		}
-		if light.strength > 0 {
-			s.lit.of(colors, light.col)
-		}
 		water := v.Dry.water(r, cellF*0.3, cellF*0.2)
-		flash := stormFlash(v, tt)
-		flashStep := -2 // on paper, light is less ink
-		if v.Dark {
-			flashStep = 2
-		}
-
 		for row := 0; row < rows; row++ {
 			y := float64(row)*cellF + half
 			vv := y / h
@@ -519,9 +365,7 @@ func (s *SeaState) Draw(c *ui.Context, box ui.Element, v SeaView) {
 				continue // whole row is above the waterline
 			}
 			rowPhase := vv*1.5 - tt*1.3
-			rowShimmer := 0.012 * math.Sin(tt*2.0+float64(row)*1.3)
 			rowShift := math.Mod(float64(row)*0.37, 1.0) * cellF
-			dy := y - pyLocal
 			for col := -1; col <= cols; col++ {
 				x := float64(col)*cellF + half + rowShift
 				if x < -cellF*0.5 || x > w+cellF*0.5 {
@@ -529,16 +373,7 @@ func (s *SeaState) Draw(c *ui.Context, box ui.Element, v SeaView) {
 				}
 				uu := x / w
 				waveSin := math.Sin(uu*mood.K + rowPhase)
-				H := rowBase + mood.Amp*waveSin + frame.lift(uu) // the passing swell lifts the surface locally
-				if v.PointerIn {
-					dx := x - pxLocal
-					distSq := dx*dx + dy*dy
-					if distSq < 76*76 {
-						dist := math.Sqrt(distSq)
-						falloff := 1.0 - dist/76.0
-						H += 0.22 * falloff * falloff * math.Sin(dist*0.18-tt*5.5)
-					}
-				}
+				H := rowBase + mood.Amp*waveSin + seaLift(uu, swellU, swellAmt) // the passing swell lifts the surface locally
 				// Nothing above the waterline, and no gaps below it: every cell under the surface
 				// carries a glyph, so the water is one continuous field of characters.
 				if H < seaSurfaceH {
@@ -558,33 +393,11 @@ func (s *SeaState) Draw(c *ui.Context, box ui.Element, v SeaView) {
 				depth := (H - seaSurfaceH) / (1 - seaSurfaceH) // 0 at the waterline .. 1 in deep water
 				idx := seaBodyGlyphs[min(2, int(depth*3))]
 				ci := min(len(colors)-1, 2+int(math.Round(depth*float64(len(colors)-3))))
-				alpha := 0.50 + 0.48*depth + hurryBoost
+				alpha := 0.50 + 0.48*depth
 				col := colors[ci]
-				shade := ci
-				if nightStep != 0 && depth > 0.18 {
-					shade = max(0, min(len(colors)-1, ci+nightStep))
-					col = colors[shade]
-				}
-				if light.strength > 0 {
-					// The light path narrows towards the horizon and shimmers with the rows.
-					spread := 0.030 + 0.085*depth
-					du := (uu - light.u + rowShimmer) / spread
-					// Further out than this g is below 0.05.
-					if du*du < 3.3 {
-						if g := math.Exp(-du*du-depth*1.5) * light.strength * 1.25; g > 0.05 {
-							col = s.lit.mix[shade][int(math.Round(math.Min(1, g)*lightSteps))]
-							alpha = math.Min(1, alpha+0.30*g)
-						}
-					}
-				}
 				if fog {
 					// Fog is told by the water itself: the surface thins out into the mist.
 					alpha *= 0.30 + 0.70*smoothstep01(depth/0.45)
-				}
-				if flash > 0 {
-					// Lightning lights the water for an instant: the glyphs flare towards the light end of the ramp.
-					col = colors[max(0, min(len(colors)-1, ci+flashStep))]
-					alpha = math.Min(1, alpha+0.22*flash)
 				}
 				if v.HighContrast {
 					alpha = math.Min(1, alpha+0.22)
@@ -599,21 +412,9 @@ func (s *SeaState) Draw(c *ui.Context, box ui.Element, v SeaView) {
 			}
 		}
 
-		// Task-completion ascending wave pulse
-		pulseAnim := s.drawTaskPulse(p, r, v, now)
-		// Surface & breaching random ASCII easter eggs (all 6 + click reaction quotes)
-		encActive := s.drawSceneEncounters(p, r, v, wl, tt, now)
-		// Weather particle layer (rain + splashes, snow, storm lightning, fog)
-		weatherAnim := s.drawSceneWeather(p, r, v, wl, tt)
-
-		settling := math.Abs(remain-levelShown) >= 0.0015
-		if !still || encActive || weatherAnim || pulseAnim || settling {
-			fps := float32(waterFPS)
-			falling := weatherAnim && (v.Weather == "rain" || v.Weather == "storm")
-			if v.Motion != "calm" && (encActive || pulseAnim || falling || settling) {
-				fps = livelyFPS
-			}
-			p.AnimationFrameRate(capped(fps, v.MaxFPS))
+		// Nothing else is painted: no weather, no light, no effects.
+		if !still || math.Abs(remain-levelShown) >= 0.0015 {
+			p.AnimationFrameRate(capped(waterFPS, v.MaxFPS))
 		}
 	})
 }
@@ -663,7 +464,7 @@ func (s *SeaState) DrawTideRibbon(c *ui.Context, box ui.Element, v SeaView) {
 		glyphs := s.ribbonGlyphs
 		ascents := s.ribbonAscents
 		advances := s.ribbonAdvances
-		pulseAt := s.scene.taskPulseAt
+		pulseAt := s.taskPulseAt
 		tt, phaseAt := s.ribbonPhase, s.ribbonAt
 		s.mu.Unlock()
 
@@ -810,6 +611,13 @@ func (s *SeaState) DrawTideRibbon(c *ui.Context, box ui.Element, v SeaView) {
 			p.AnimationFrameRate(capped(fps, v.MaxFPS))
 		}
 	})
+}
+
+// PulseTaskWave has a swell run through the tide ribbon, as a task is checked off.
+func (s *SeaState) PulseTaskWave(now time.Time) {
+	s.mu.Lock()
+	s.taskPulseAt = now
+	s.mu.Unlock()
 }
 
 // DrawCalmWave draws serene static ASCII wave ripples for empty states (zero animation cost).

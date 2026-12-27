@@ -92,13 +92,7 @@ func (a *App) TimerView(c *ui.Context) {
 
 	// Root card: one flat paper colour behind the sea
 	root := ui.Box(c).Fill().Background(p.Paper).Border(1, p.BorderSubtle).Clip()
-	px, py, pIn := root.PointerPosition()
-	if root.Clicked() {
-		a.handleOceanClick(root, px, py, true)
-	}
 	root.Children(func() {
-		// Layer 0: Shared 1:1 interactive character sea canvas (synced with Focus Clock)
-		sc := a.seaSceneSnapshot()
 		seaBox := ui.Box(c).Absolute().Top(0).Right(0).Bottom(0).Left(0).ZIndex(0).PassThrough()
 		var dry dryPlace // for the countdown, built further down
 		a.stageSea.Draw(c, seaBox, SeaView{
@@ -111,19 +105,9 @@ func (a *App) TimerView(c *ui.Context) {
 			HighContrast: a.highContrast(c),
 			Dark:         p.Dark,
 			ReduceMotion: c.Preferences().ReduceMotion,
-			PointerX:     px,
-			PointerY:     py,
-			PointerIn:    pIn,
 			Weather:      a.effectiveWeather(),
-			TimeLighting: sc.TimeLighting,
-			EncountersOn: sc.EncountersOn,
-			TodayMinutes: snap.Stats.Minutes,
-			TodayRounds:  snap.Stats.Rounds,
-			Now:          a.liveNow(),
-			OnEncounter:  a.recordNaturalEncounter,
 			MaxFPS:       frameCap(c, restPipFPS),
 			Sky:          pipBar,
-			Pip:          true,
 			Dry:          &dry,
 		})
 
@@ -131,6 +115,11 @@ func (a *App) TimerView(c *ui.Context) {
 		ui.Column(c).Absolute().Top(0).Right(0).Bottom(0).Left(0).ZIndex(2).Children(func() {
 			// Transparent draggable compact titlebar
 			wbar := ui.Row(c).FillWidth().Padding(9, 10, 6, 16).Gap(3).AlignItems(ui.Center).DragWindow()
+			byKey := false // the keyboard is on one of the buttons
+			tool := func(b ui.Element) ui.Element {
+				byKey = byKey || b.FocusVisible()
+				return b
+			}
 			wbar.Children(func() {
 				ui.RichText(c,
 					ui.Span{Text: "专注", Weight: 800, Size: 20, Color: p.Ink},
@@ -138,16 +127,16 @@ func (a *App) TimerView(c *ui.Context) {
 				)
 				ui.Spacer(c)
 
-				homeBtn := timerBarBtn(c, IconList, "返回主窗", "打开主窗口", false, false, p)
+				homeBtn := tool(timerBarBtn(c, IconList, "返回主窗", "打开主窗口", false, false, p))
 				if homeBtn.Clicked() {
 					a.OpenMainWindow()
 				}
 
-				if timerBarBtn(c, IconCompact, "收成细条", "收成一根细条", false, false, p).Clicked() {
+				if tool(timerBarBtn(c, IconCompact, "收成细条", "收成一根细条", false, false, p)).Clicked() {
 					a.foldFloating(true)
 				}
 
-				if timerBarBtn(c, IconSettings, "专注钟设置", "设置", a.timerShowSet, false, p).Clicked() {
+				if tool(timerBarBtn(c, IconSettings, "专注钟设置", "设置", a.timerShowSet, false, p)).Clicked() {
 					a.openClockDialog(&a.timerShowSet, true)
 				}
 
@@ -155,11 +144,11 @@ func (a *App) TimerView(c *ui.Context) {
 				if pinned {
 					pinTip = "取消置顶"
 				}
-				if timerBarBtn(c, IconPin, "切换置顶", pinTip, pinned, false, p).Checked(pinned).Clicked() {
+				if tool(timerBarBtn(c, IconPin, "切换置顶", pinTip, pinned, false, p)).Checked(pinned).Clicked() {
 					a.pinFloating(!pinned)
 				}
 
-				clsBtn := timerBarBtn(c, IconClose, "关闭小窗", "关闭", false, true, p)
+				clsBtn := tool(timerBarBtn(c, IconClose, "关闭小窗", "关闭", false, true, p))
 				if clsBtn.Clicked() && a.TimerWin != nil {
 					a.TimerWin.Close()
 				}
@@ -175,12 +164,20 @@ func (a *App) TimerView(c *ui.Context) {
 				a.renderCountdown(c, snap, true, &dry, p)
 				a.renderRoundName(c, t, &dry, p)
 				if a.clockJustJumped(c, snap) {
-					dry.hold(ui.Text(c, "已校对系统时间跳变").FontSize(11).TextColor(p.WarnInk), p)
+					dry.hold(ui.Text(c, "已校对系统时间跳变").FontSize(11).TextColor(p.WarnInk))
 				}
 			})
 
 			// Bottom dock
-			a.renderTimerDock(c, snap, p)
+			dock := a.renderTimerDock(c, snap, tool, p)
+
+			// While a round of focus runs there is only the time, until the pointer or the keyboard comes.
+			if t.Running && t.Phase == "focus" && !a.highContrast(c) && !root.Hovered() && !byKey {
+				wbar.Opacity(0)
+				dock.Opacity(0)
+			}
+			wbar.Transition(colorFadeFast)
+			dock.Transition(colorFadeFast)
 		})
 	})
 	a.renderTimerSetup(c, snap, p, true)
@@ -291,7 +288,7 @@ func (a *App) renderTimerMiniPill(c *ui.Context, snap timer.Snapshot, p Palette)
 	})
 }
 
-func (a *App) renderTimerDock(c *ui.Context, snap timer.Snapshot, p Palette) {
+func (a *App) renderTimerDock(c *ui.Context, snap timer.Snapshot, tool func(ui.Element) ui.Element, p Palette) ui.Element {
 	t := snap.Timer
 	dotCol, chipBg, chipBorder, chipInk := clockLook(t, p)
 	chipText := clockState(t)
@@ -299,7 +296,7 @@ func (a *App) renderTimerDock(c *ui.Context, snap timer.Snapshot, p Palette) {
 	side := func(text string) ui.Element {
 		return ui.Button(c.Key(text), text).Height(32).Padding(0, 12).Radius(9).FontSize(13).Transition(colorFadeFast)
 	}
-	ui.Column(c).FillWidth().Padding(9, 12, 11, 12).Background(p.TimerDockBg).
+	return ui.Column(c).FillWidth().Padding(9, 12, 11, 12).Background(p.TimerDockBg).
 		BorderWidth(1, 0, 0, 0).BorderColor(p.BorderSubtle).Gap(6).Children(func() {
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Row(c).Height(32).Padding(0, 10).Radius(999).Background(chipBg).Border(1, chipBorder).
@@ -308,11 +305,11 @@ func (a *App) renderTimerDock(c *ui.Context, snap timer.Snapshot, p Palette) {
 				ui.Text(c, chipText).FontSize(12).FontWeight(700).FontFeatures("tnum").TextColor(chipInk).SingleLine()
 			})
 			ui.Spacer(c)
-			if primaryBtn(c, startLabel(t), 13, p).Padding(0, 16).Clicked() {
+			if tool(primaryBtn(c, startLabel(t), 13, p)).Padding(0, 16).Clicked() {
 				a.startOrPause(t)
 			}
 			if endings(t) != nil {
-				a.endsRound(side("结束"), t, true)
+				a.endsRound(tool(side("结束")), t, true)
 			}
 		})
 		if t.Phase != "focus" {
@@ -574,38 +571,6 @@ func (a *App) renderTimerSettings(c *ui.Context, snap timer.Snapshot, p Palette)
 	})
 }
 
-// confettiTime is how long the confetti of a finished round flies.
-const confettiTime = 1300 * time.Millisecond
-
-// drawConfetti has it fly from the middle of the card el.
-func (a *App) drawConfetti(c *ui.Context, el ui.Element, p Palette) {
-	start := a.confettiAt
-	if time.Since(start) >= confettiTime || a.Timer.Prefs().Motion == "off" || c.Preferences().ReduceMotion {
-		return
-	}
-	cols := []ui.Color{p.Blue, p.Blue2, p.BlueSoft, p.Run, p.BlueDeep}
-	el.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-		elapsed := time.Since(start)
-		if elapsed < 0 || elapsed >= confettiTime {
-			return
-		}
-		t := elapsed.Seconds()
-		alpha := float32(1 - t/confettiTime.Seconds())
-		ox, oy := float64(r.X+r.W/2), float64(r.Y+r.H*0.3)
-		for i := range 28 {
-			ang := (float64(i)/28.0)*math.Pi*2 + float64(i%3)*0.17
-			spd := 70.0 + float64((i*37)%95)
-			px := float32(ox + math.Cos(ang)*spd*t)
-			py := float32(oy + math.Sin(ang)*spd*t + 160.0*t*t)
-			sz := 4.5 + float32(i%3)*1.6
-			pt.Transform(ui.Rotation(float32(t*float64(180+(i%5)*70))), px, py, func() {
-				pt.Fill(ui.Rect{X: px - sz/2, Y: py - sz/2, W: sz, H: sz * 0.65}, cols[i%len(cols)].Alpha(alpha), 1.5)
-			})
-		}
-		pt.AnimationFrameRate(livelyFPS)
-	})
-}
-
 // doneWords is what the card of a finished round says.
 func (a *App) doneWords(ev *timer.Event) (title, detail string) {
 	switch {
@@ -640,7 +605,6 @@ func (a *App) renderTimerDone(c *ui.Context, snap timer.Snapshot, p Palette, pip
 		if !pip {
 			panel.Width(290)
 		}
-		a.drawConfetti(c, panel, p)
 		a.renderTimerDoneBody(c, a.timerDoneEv, p, pip)
 	})
 }
