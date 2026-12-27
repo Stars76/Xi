@@ -51,6 +51,7 @@ jobs:
           $notes = [regex]::Match($log, "(?ms)^## $([regex]::Escape($version))\b[^\n]*\n(.*?)(?=^## |\z)").Groups[1].Value.Trim()
           if (-not $notes) { throw "CHANGELOG.md says nothing about $version" }
           Set-Content "$env:RUNNER_TEMP/notes.md" $notes -Encoding utf8
+          "VERSION=$version" >> $env:GITHUB_ENV
 
       - name: Verify
         # It stops at the first command that fails, which PowerShell does not.
@@ -81,28 +82,6 @@ jobs:
         shell: pwsh
         run: ./installer/try.ps1 dist/Xi-setup.exe -Pictures pictures
 
-      - name: TEMPORARY - paint the pages
-        if: "!cancelled()"
-        shell: bash
-        env:
-          OUT: ${{ github.workspace }}/pictures/pages
-          SCALE: "1"
-          ONLY: >-
-            today today-hover today-plan today-more today-note today-typed today-running today-narrow today-drawer today-pasted tomorrow later later-hover first-today rung rung-menu rung-narrow rung-focus focus focus-running focus-paused focus-setup focus-plan focus-settings focus-scene focus-scene-low focus-note focus-break focus-end focus-small focus-max focus-toast done ask calendar calendar-narrow calendar-day day day-chosen day-narrow week week-full month-full year year-narrow pip pip-idle pip-setup pip-settings pip-done pip-big pip-end pill pill-done quick quick-typed settings settings-focus settings-keys settings-data settings-narrow dailies templates restore backups clear notice notice-narrow save-trouble licenses about big-text goal-week goal-today strong-today strong-focus
-        run: mkdir -p "$OUT" && go test -tags mygo_nowebview -count=1 -timeout 300s -run TestZZPages6 ./internal/uiapp
-
-      - name: TEMPORARY - print the pictures
-        if: "!cancelled()"
-        shell: pwsh
-        run: |
-          $dark = "today", "today-plan", "rung", "focus", "focus-running", "focus-scene", "calendar", "week-full", "year", "pip", "pill", "settings", "done" | ForEach-Object { "$_-dark.png" }
-          Get-ChildItem pictures -Recurse -Filter *.png | Where-Object { $_.Directory.Name -ne "pages" -or $_.Name -notlike "*-dark.png" -or $dark -contains $_.Name } | ForEach-Object {
-            Write-Host "<<<$($_.Directory.Name)_$($_.Name)"
-            $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))
-            for ($i = 0; $i -lt $b.Length; $i += 12000) { Write-Host $b.Substring($i, [Math]::Min(12000, $b.Length - $i)) }
-            Write-Host ">>>"
-          }
-
       - name: Keep the build with the run
         if: "!cancelled()"
         uses: actions/upload-artifact@v4
@@ -117,6 +96,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          name: 汐 ${{ env.VERSION }}
           body_path: ${{ runner.temp }}/notes.md
           files: |
             dist/Xi-setup.exe
