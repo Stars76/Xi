@@ -28,6 +28,19 @@ func TestMapWMOCode(t *testing.T) {
 	}
 }
 
+func TestSkyIsNamedAsPeopleDo(t *testing.T) {
+	names := map[string]bool{"晴": true, "多云": true, "阴": true, "雾": true, "毛毛雨": true, "冻雨": true, "小雨": true,
+		"中雨": true, "大雨": true, "阵雨": true, "小雪": true, "中雪": true, "大雪": true, "阵雪": true, "飞雪": true, "雷雨": true}
+	for _, code := range []int{0, 1, 2, 3, 45, 48, 51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 71, 73, 75, 77, 80, 81, 82, 85, 86, 95, 96, 99} {
+		if got := Sky(code); !names[got] {
+			t.Errorf("Sky(%d) = %q", code, got)
+		}
+	}
+	if Sky(3) != "阴" || Sky(0) != "晴" || Sky(95) != "雷雨" {
+		t.Errorf("overcast %q, clear %q, thunder %q", Sky(3), Sky(0), Sky(95))
+	}
+}
+
 func TestGeocodeAndFetchCurrent(t *testing.T) {
 	geoSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("name") != "杭州" {

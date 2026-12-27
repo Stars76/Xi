@@ -5,15 +5,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/egoist/mygo/netproxy"
 )
 
 const (
 	DefaultGeoBaseURL      = "https://geocoding-api.open-meteo.com/v1/search"
 	DefaultForecastBaseURL = "https://api.open-meteo.com/v1/forecast"
+
+	maxBody = 1 << 20
 )
 
 // GeoResult holds a resolved city coordinate pair.
@@ -43,15 +48,47 @@ func NewClient() *Client {
 	return &Client{
 		GeoBaseURL:      DefaultGeoBaseURL,
 		ForecastBaseURL: DefaultForecastBaseURL,
-		HTTPClient:      &http.Client{Timeout: 6 * time.Second},
+		HTTPClient:      defaultHTTPClient,
 	}
 }
+
+// Windows' own proxy settings count, as they do for a browser.
+var defaultHTTPClient = &http.Client{Timeout: 6 * time.Second, Transport: netproxy.Transport()}
 
 func (c *Client) httpClient() *http.Client {
 	if c != nil && c.HTTPClient != nil {
 		return c.HTTPClient
 	}
-	return &http.Client{Timeout: 6 * time.Second}
+	return defaultHTTPClient
+}
+
+// Error says in the user's words what went wrong. Its cause is for the log.
+type Error struct {
+	msg   string
+	cause error
+}
+
+func (e *Error) Error() string { return e.msg }
+func (e *Error) Unwrap() error { return e.cause }
+
+// get reads the JSON at u into out.
+func (c *Client) get(ctx context.Context, u *url.URL, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		return &Error{"没有连上天气服务，看看网络，稍后再试", err}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return &Error{"天气服务暂时不可用，稍后再试", fmt.Errorf("HTTP %d", resp.StatusCode)}
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(out); err != nil {
+		return &Error{"天气服务的回答读不懂，稍后再试", err}
+	}
+	return nil
 }
 
 // MapWMOCode maps Open-Meteo WMO weather interpretation codes to the sea's weather states.
@@ -88,6 +125,42 @@ func WeatherLabel(w string) string {
 	}
 }
 
+// Sky names the weather of a WMO code as people do. The scenes of the sea tell it only roughly: an
+// overcast sky has none of its own and shows the sea of a clear one.
+func Sky(code int) string {
+	switch code {
+	case 0, 1:
+		return "晴"
+	case 2:
+		return "多云"
+	case 3:
+		return "阴"
+	case 45, 48:
+		return "雾"
+	case 51, 53, 55:
+		return "毛毛雨"
+	case 56, 57, 66, 67:
+		return "冻雨"
+	case 61:
+		return "小雨"
+	case 63:
+		return "中雨"
+	case 65:
+		return "大雨"
+	case 80, 81, 82:
+		return "阵雨"
+	case 71:
+		return "小雪"
+	case 73:
+		return "中雪"
+	case 75:
+		return "大雪"
+	case 85, 86:
+		return "阵雪"
+	}
+	return WeatherLabel(MapWMOCode(code))
+}
+
 // Geocode resolves a user-entered city name to coordinates via Open-Meteo Geocoding API.
 func (c *Client) Geocode(ctx context.Context, city string) (GeoResult, error) {
 	q := strings.TrimSpace(city)
@@ -109,19 +182,6 @@ func (c *Client) Geocode(ctx context.Context, city string) (GeoResult, error) {
 	params.Set("format", "json")
 	u.RawQuery = params.Encode()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return GeoResult{}, err
-	}
-	resp, err := c.httpClient().Do(req)
-	if err != nil {
-		return GeoResult{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return GeoResult{}, fmt.Errorf("城市解析失败 (HTTP %d)", resp.StatusCode)
-	}
-
 	var payload struct {
 		Results []struct {
 			Name      string  `json:"name"`
@@ -131,7 +191,7 @@ func (c *Client) Geocode(ctx context.Context, city string) (GeoResult, error) {
 			Longitude float64 `json:"longitude"`
 		} `json:"results"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+	if err := c.get(ctx, u, &payload); err != nil {
 		return GeoResult{}, err
 	}
 	if len(payload.Results) == 0 {
@@ -166,26 +226,13 @@ func (c *Client) FetchCurrent(ctx context.Context, lat, lon float64) (CurrentRes
 	params.Set("current", "weather_code,temperature_2m")
 	u.RawQuery = params.Encode()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return CurrentResult{}, err
-	}
-	resp, err := c.httpClient().Do(req)
-	if err != nil {
-		return CurrentResult{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return CurrentResult{}, fmt.Errorf("天气获取失败 (HTTP %d)", resp.StatusCode)
-	}
-
 	var payload struct {
 		Current struct {
 			WeatherCode   int     `json:"weather_code"`
 			Temperature2m float64 `json:"temperature_2m"`
 		} `json:"current"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+	if err := c.get(ctx, u, &payload); err != nil {
 		return CurrentResult{}, err
 	}
 	return CurrentResult{

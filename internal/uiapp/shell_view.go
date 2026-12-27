@@ -1,6 +1,7 @@
 package uiapp
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"runtime"
@@ -8,7 +9,6 @@ import (
 
 	"github.com/Stars76/Xi/internal/assets"
 	"github.com/Stars76/Xi/internal/dateutil"
-	"github.com/Stars76/Xi/internal/stats"
 	"github.com/Stars76/Xi/internal/timer"
 	"github.com/egoist/mygo/ui"
 )
@@ -48,9 +48,30 @@ func marshalPretty(v any) ([]byte, error) {
 	return json.MarshalIndent(v, "", "  ")
 }
 
+// turnBtn turns a page to the day, the week or the month beside. It keeps the keyboard, though what is around it
+// is new then.
+func (a *App) turnBtn(c *ui.Context, icon *ui.SVG, name string, p Palette) ui.Element {
+	b := iconBtn(c.Key(name), icon, name, name, p)
+	if a.focusTurn == name {
+		a.focusTurn = ""
+		b.Focus()
+	}
+	if b.Clicked() && b.FocusVisible() {
+		a.focusTurn = name
+	}
+	return b
+}
+
+// turnedBack gives the keyboard to the button to turn as b, which had it, goes away.
+func (a *App) turnedBack(b ui.Element, name string) {
+	if b.FocusVisible() {
+		a.focusTurn = name
+	}
+}
+
 func iconBtn(c *ui.Context, icon *ui.SVG, label, tip string, p Palette) ui.Element {
 	b := ui.ButtonBase(c).Size(32, 32).Radius(8).Center().Label(label).Tooltip(tip).
-		Cursor(ui.CursorPointer).Transition(colorFadeFast)
+		Transition(colorFadeFast)
 	hov := b.Hovered()
 	if hov {
 		b.Background(p.AccentSoft)
@@ -83,38 +104,14 @@ func (a *App) MainView(c *ui.Context) {
 	c.SetTheme(th)
 	a.consumePendingToast(c)
 
+	if a.Timer.Prefs().Motion == "off" {
+		c.DisableAnimations()
+	}
+	fitText(c, minMainWidth, minMainHeight)
+	_, a.toastFloor = c.Size()
+
 	if c.Shortcut(0, ui.KeyEscape) {
-		switch {
-		case a.importOpen:
-			a.importOpen = false
-		case a.clearAskOpen:
-			a.clearAskOpen = false
-		case a.sceneModalOpen:
-			a.sceneModalOpen = false
-		case a.timerShowSet:
-			a.timerShowSet = false
-		case a.timerShowSetup:
-			a.timerShowSetup = false
-			a.Timer.ClearAwaitPlan()
-		case a.timerDoneVisible:
-			a.timerDoneVisible = false
-		case a.bindPickOpen:
-			a.bindPickOpen = false
-		case a.alarmTaskID != "":
-			a.alarmTaskID = ""
-		case a.editingTaskID != "":
-			a.editingTaskID = ""
-		case a.editingSubKey != "":
-			a.editingSubKey = ""
-		case a.subAddTaskID != "":
-			a.subAddTaskID = ""
-		case a.tlFormOpen:
-			a.tlFormOpen = false
-		case a.tlActionKey != "":
-			a.tlActionKey = ""
-		case a.activeOverlay != "":
-			a.activeOverlay = ""
-		}
+		a.leave()
 	}
 
 	snap := a.Timer.Snapshot()
@@ -123,8 +120,19 @@ func (a *App) MainView(c *ui.Context) {
 	// Responsive shell: the sidebar folds to an icon rail (by choice, or when the window is narrow)
 	// and the timeline drawer only opens when the workspace keeps a usable width beside it.
 	winW, _ := c.Size()
-	rail := a.sidebarCollapsed || winW < railBelowWidth
 	drawerFits := winW >= drawerMinWidth
+	drawer := a.tlDrawerOpen && drawerFits && a.activeOverlay == ""
+	noRoom := "" // for the full sidebar
+	if winW < railBelowWidth {
+		noRoom = "窗口较窄，侧栏先收成图标栏"
+	} else if drawer && winW < bothMinWidth {
+		noRoom = "时间轴开着，侧栏先收成图标栏"
+	}
+	rail := a.sidebarCollapsed || noRoom != ""
+	a.pageWidth = winW - sidebarWidth
+	if rail {
+		a.pageWidth = winW - railWidth
+	}
 	bar := c.TitleBar()
 	leftPad := float32(14)
 	if runtime.GOOS == "darwin" && bar.Left > 0 {
@@ -133,7 +141,7 @@ func (a *App) MainView(c *ui.Context) {
 
 	ui.Column(c).Fill().Background(p.Paper).Children(func() {
 		// Sleek 48px studio titlebar
-		tb := ui.Row(c).Height(48).Padding(0, 0, 0, 0).AlignItems(ui.Center).
+		tb := ui.Row(c).Height(titleBarHeight).Padding(0, 0, 0, 0).AlignItems(ui.Center).
 			Background(p.Surface).BorderWidth(0, 0, 1, 0).BorderColor(p.Line).DragWindow()
 		if runtime.GOOS != "darwin" && tb.WindowDoubleClicked() && a.MainWin != nil {
 			a.MainWin.ToggleMaximize()
@@ -149,15 +157,13 @@ func (a *App) MainView(c *ui.Context) {
 				brandRow.BorderWidth(0, 1, 0, 0).BorderColor(p.LineSoft)
 			}
 			brandRow.Children(func() {
-				sbTip := "展开 / 收起导航侧栏"
-				if winW < railBelowWidth {
-					sbTip = "窗口较窄，侧栏已自动收为图标栏"
-				}
-				sbBtn := iconBtn(c, IconSidebar, "切换侧栏", sbTip, p).Size(28, 28)
-				if sbBtn.Clicked() {
-					a.sidebarCollapsed = !a.sidebarCollapsed
-					a.saveTodoViewPrefs()
-				}
+				ui.Box(c).Tooltip(cmp.Or(noRoom, "展开 / 收起导航侧栏")).Children(func() {
+					toggle := iconBtn(c, IconSidebar, "切换侧栏", "", p).Size(28, 28).Disabled(noRoom != "")
+					if toggle.Clicked() {
+						a.sidebarCollapsed = !a.sidebarCollapsed
+						a.saveTodoViewPrefs()
+					}
+				})
 				if logo := logoSource(); logo != nil {
 					ui.Image(c, logo).Size(20, 20).Radius(5)
 				}
@@ -166,24 +172,13 @@ func (a *App) MainView(c *ui.Context) {
 
 			ui.Spacer(c)
 
-			// Right timeline drawer toggle + live timer status chip (opens in-window Focus Stage or PiP!)
+			// Right timeline drawer toggle + live timer status chip (opens in-window Focus Stage)
 			ui.Row(c).Gap(8).Padding(0, 10, 0, 0).AlignItems(ui.Center).Children(func() {
-				tlBtn := iconBtn(c, IconTimeline, "切换今日时间轴侧栏", "展开 / 收起今日时间轴", p)
-				if a.tlDrawerOpen && drawerFits {
-					tlBtn.Background(p.AccentSoft).Border(1, p.AccentVeil)
+				if a.activeOverlay == "" {
+					a.renderDrawerButton(c, drawer, drawerFits, p)
 				}
-				if tlBtn.Clicked() {
-					if drawerFits {
-						a.tlDrawerOpen = !a.tlDrawerOpen
-						if a.tlDrawerOpen {
-							a.markStatsDirty()
-						}
-						a.saveTodoViewPrefs()
-					} else {
-						// No room for a side drawer: open the full day timeline instead.
-						a.statsTab = 0
-						a.navigate("stats")
-					}
+				if iconBtn(c, IconSearch, "搜索任务", "搜索任务（Ctrl+F）", p).Clicked() {
+					a.openSearch()
 				}
 				a.renderShellTimerChip(c, snap, p)
 			})
@@ -192,7 +187,7 @@ func (a *App) MainView(c *ui.Context) {
 			if runtime.GOOS != "darwin" {
 				ui.Row(c).FillHeight().AlignItems(ui.Center).Children(func() {
 					minBtn := ui.ButtonBase(c).Width(42).FillHeight().Center().Label("最小化").Tooltip("最小化").
-						Transition(colorFadeFast).Cursor(ui.CursorPointer)
+						Transition(colorFadeFast)
 					if minBtn.Hovered() {
 						minBtn.Background(p.AccentSoft)
 					}
@@ -208,8 +203,9 @@ func (a *App) MainView(c *ui.Context) {
 					if isMax {
 						maxIcon = IconRestore
 					}
-					maxBtn := ui.ButtonBase(c).Width(42).FillHeight().Center().Label("最大化").Tooltip("最大化 / 还原").
-						Transition(colorFadeFast).Cursor(ui.CursorPointer)
+					// No tooltip here: it would show under the snap layouts, which Windows 11 brings up.
+					maxBtn := ui.ButtonBase(c).Width(42).FillHeight().Center().Label("最大化").MaximizeButton().
+						Transition(colorFadeFast)
 					if maxBtn.Hovered() {
 						maxBtn.Background(p.AccentSoft)
 					}
@@ -221,11 +217,11 @@ func (a *App) MainView(c *ui.Context) {
 					}
 
 					closeTip := "关闭"
-					if snap.Prefs.CloseToTray {
+					if snap.Prefs.CloseToTray && a.Tray != nil && a.Tray.Exists() {
 						closeTip = "关闭（会留在系统托盘继续计时）"
 					}
 					clsBtn := ui.ButtonBase(c).Width(44).FillHeight().Center().Label("关闭").Tooltip(closeTip).
-						Transition(colorFadeFast).Cursor(ui.CursorPointer)
+						Transition(colorFadeFast)
 					clsHov := clsBtn.Hovered()
 					if clsHov {
 						clsBtn.Background(ui.Hex("#C42B35"))
@@ -246,8 +242,12 @@ func (a *App) MainView(c *ui.Context) {
 			}
 		})
 
+		a.renderBanner(c, p)
+		a.renderRung(c, p)
+
 		// Studio body: Collapsible 196px Ocean-Tide Sidebar + Center Workspace + Optional Right Timeline Drawer
-		ui.Row(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
+		// (keyed, or it would be another one, without the focus and what is being typed, as a banner shows)
+		ui.Row(c.Key("body")).Grow(1).MinHeight(0).FillWidth().Children(func() {
 			a.renderSidebar(c, snap, p, rail)
 
 			// Center unified workspace
@@ -267,23 +267,84 @@ func (a *App) MainView(c *ui.Context) {
 			})
 
 			// Optional right-hand live Today Timeline drawer
-			if a.tlDrawerOpen && drawerFits && a.activeOverlay == "" {
+			if drawer {
 				a.renderRightTimelineDrawer(c, p)
 			}
 		})
 	})
 
-	a.renderImportModal(c, p)
+	a.renderRestore(c, p)
 	a.renderClearAlert(c)
-	// The Focus Clock page draws its own completion overlay; every other page gets it as a modal
-	// so a finished round is never silent while the user is on Today / Stats / Settings.
-	if a.timerDoneVisible && a.timerDoneEv != nil && a.activeOverlay != "focus" {
-		ui.Modal(c, &a.timerDoneVisible, func() {
-			ui.Column(c.Key("shell-done-card")).Width(290).Center().Gap(10).Children(func() {
-				a.renderTimerDoneBody(c, p, "知道了")
-			})
-		})
+	a.renderSearch(c, p)
+	a.renderRoundAsk(c, false)
+	a.renderTimerDone(c, snap, p, false)
+	a.renderToasts(c)
+}
+
+// fitText shows the window at the text size set in Windows, as far as what must fit into minW by minH still
+// does.
+func fitText(c *ui.Context, minW, minH float32) {
+	want, zoom := c.Preferences().TextScale, c.Zoom()
+	if want <= 1 && zoom == 1 {
+		return
 	}
+	w, h := c.Size()
+	c.SetZoom(max(1, min(want, w*zoom/minW, h*zoom/minH)))
+}
+
+// leave is what Escape does where nothing else wants it: it ends the innermost thing that is open on the
+// page, and then leaves the page for the tasks. Dialogs close by themselves.
+func (a *App) leave() {
+	switch stats := a.activeOverlay == "stats"; {
+	case a.activeOverlay == "settings" && a.settingsTab == setDailies && a.editingDid != "":
+		a.editingDid = ""
+	case stats && a.tlFormOpen:
+		a.closeTimeForm()
+	case stats && a.tlActionKey != "":
+		a.tlActionKey = ""
+	case a.activeOverlay == "calendar":
+		a.closeCalendar()
+	case a.activeOverlay != "":
+		a.activeOverlay = ""
+	case a.bindPickOpen:
+		a.bindPickOpen = false
+	case a.plan.task != "":
+		a.closePlan()
+	case a.editingTaskID != "":
+		a.editingTaskID = ""
+	case a.editingSubKey != "":
+		a.editingSubKey = ""
+	case a.subAddTaskID != "":
+		a.subAddTaskID = ""
+	case a.noteTaskID != "":
+		a.noteTaskID = ""
+	}
+}
+
+// renderDrawerButton opens and closes the timeline beside the tasks. Without room for it, it goes to the one
+// on the Stats page.
+func (a *App) renderDrawerButton(c *ui.Context, open, fits bool, p Palette) {
+	tip := "展开今日时间轴"
+	if open {
+		tip = "收起今日时间轴"
+	} else if !fits {
+		tip = "查看今日时间轴"
+	}
+	b := iconBtn(c, IconTimeline, "切换今日时间轴侧栏", tip, p)
+	if open {
+		b.Background(p.AccentSoft).Border(1, p.AccentVeil)
+	}
+	if !b.Clicked() {
+		return
+	}
+	if !fits {
+		a.statsTab = 0
+		a.navigate("stats")
+		return
+	}
+	a.tlDrawerOpen = !open
+	a.markStatsDirty()
+	a.saveTodoViewPrefs()
 }
 
 const (
@@ -291,6 +352,9 @@ const (
 	railWidth      = 56
 	railBelowWidth = 900  // below this window width the sidebar always shows as the icon rail
 	drawerMinWidth = 1000 // the 280px timeline drawer needs at least this window width
+	bothMinWidth   = 1140 // and this one for the full sidebar to stay beside it
+
+	minMainWidth, minMainHeight = 720, 560 // of the main window
 )
 
 // navPages lists the main-window pages in sidebar order; Ctrl+1..5 follow the same order.
@@ -307,7 +371,7 @@ var navPages = []struct {
 }
 
 // handleGlobalShortcuts wires the keyboard-first paths: Ctrl+1..5 pages, Ctrl+N new task,
-// Space start / pause. Text inputs and focused buttons consume their own keys first.
+// Ctrl+F search, Ctrl+Z undo, Space start / pause. Text inputs and focused buttons consume their own keys first.
 func (a *App) handleGlobalShortcuts(c *ui.Context, snap timer.Snapshot) {
 	if a.overlayOpen() {
 		return
@@ -318,9 +382,13 @@ func (a *App) handleGlobalShortcuts(c *ui.Context, snap timer.Snapshot) {
 		}
 	}
 	if c.Shortcut(ui.Ctrl, ui.KeyN) {
-		a.navigate("")
-		a.Todo.GoToday()
-		a.focusNewTask = true
+		a.startNewTask()
+	}
+	if !c.FocusTakesText() && c.Shortcut(ui.Ctrl, ui.KeyZ) {
+		a.undoLast(c)
+	}
+	if c.Shortcut(ui.Ctrl, ui.KeyF) {
+		a.openSearch()
 	}
 	if c.Shortcut(0, ui.KeySpace) && !c.ShortcutRepeated() {
 		a.primaryTimerAction(snap, a.activeOverlay == "")
@@ -328,7 +396,7 @@ func (a *App) handleGlobalShortcuts(c *ui.Context, snap timer.Snapshot) {
 }
 
 func (a *App) renderSidebar(c *ui.Context, snap timer.Snapshot, p Palette, rail bool) {
-	_, doneCount, totalCount := a.todayTideLevel(snap)
+	doneCount, totalCount := a.todayCount()
 	openCount := totalCount - doneCount
 
 	if rail {
@@ -341,10 +409,10 @@ func (a *App) renderSidebar(c *ui.Context, snap timer.Snapshot, p Palette, rail 
 		BorderWidth(0, 1, 0, 0).BorderColor(p.Line).
 		Padding(14, 10, 12, 10).Gap(5).Children(func() {
 
-			navItem := func(id, label string, icon *ui.SVG, badge string, badgeLive bool, hint string) {
+			navItem := func(id, label string, icon *ui.SVG, badge, hint string) {
 				active := a.activeOverlay == id
 				item := ui.ButtonBase(c.Key("nav-"+id)).FillWidth().Height(38).Radius(10).
-					Padding(0, 11).Transition(cardFadeFast).Cursor(ui.CursorPointer).Label(label).Tooltip(hint)
+					Padding(0, 11).Transition(cardFadeFast).Label(label).Tooltip(hint)
 				hov := item.Hovered()
 				if active {
 					item.Background(p.Paper).Border(1, p.Line).Shadow(0, 2, 8, 0, p.CardShadow)
@@ -365,8 +433,8 @@ func (a *App) renderSidebar(c *ui.Context, snap timer.Snapshot, p Palette, rail 
 						ui.Text(c, label).FontSize(14).FontWeight(weight).TextColor(col).Grow(1).SingleLine()
 						if badge != "" {
 							bg, fg := p.CreditBg, p.Ink2
-							if badgeLive {
-								bg, fg = p.SuccessSoft, p.Success
+							if id == "focus" {
+								_, bg, _, fg = clockLook(snap.Timer, p)
 							} else if active {
 								bg, fg = p.AccentSoft, p.BlueDeep
 							}
@@ -389,36 +457,43 @@ func (a *App) renderSidebar(c *ui.Context, snap timer.Snapshot, p Palette, rail 
 			}
 
 			for i, pg := range navPages {
-				badge, live := "", false
+				badge := ""
 				switch pg.ID {
 				case "":
 					badge = openBadge
 				case "focus":
-					badge, live = focusBadge, snap.Timer.Running
+					badge = focusBadge
+				case "settings":
+					if a.newVersion() != "" {
+						badge = "新版"
+					}
 				}
-				navItem(pg.ID, pg.Label, pg.Icon, badge, live, fmt.Sprintf("Ctrl+%d", i+1))
+				navItem(pg.ID, pg.Label, pg.Icon, badge, fmt.Sprintf("Ctrl+%d", i+1))
 			}
 
 			ui.Spacer(c)
 
-			// Crisp "今日专注" summary card anchored cleanly at the bottom of the sidebar
+			// Crisp summary card of today anchored cleanly at the bottom of the sidebar
 			ui.Column(c.Key("sidebar-summary")).FillWidth().Padding(12, 11).Radius(13).
 				Background(p.Paper).Border(1, p.Line).
 				Shadow(0, 4, 14, 0, p.CardShadow).Gap(8).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "今日专注").FontSize(12).FontWeight(700).TextColor(p.Navy).Grow(1)
-					ui.Textf(c, "%d/%d", doneCount, totalCount).Font(FontMono).FontSize(11).FontWeight(600).TextColor(p.Ink3).SingleLine()
-				})
-				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Textf(c, "%d分 · %d轮", snap.Stats.Minutes, snap.Stats.Rounds).
-						Font(FontMono).FontSize(11).TextColor(p.Ink2).Grow(1).SingleLine()
-				})
-				// Pure at-a-glance summary: the pop-out windows are opened from the Focus Clock toolbar.
-				ratio := 0.0
-				if totalCount > 0 {
-					ratio = float64(doneCount) / float64(totalCount)
+				ui.Text(c, "今天").FontSize(12).FontWeight(700).TextColor(p.Navy)
+				focus, goal := fmt.Sprintf("专注 %d 分钟 · %d 轮", snap.Stats.Minutes, snap.Stats.Rounds), a.goal()
+				if goal > 0 {
+					focus = "专注 " + a.ofGoal(snap.Stats.Minutes)
 				}
-				ui.Progress(c, ratio).FillWidth().Height(4)
+				ui.Text(c, focus).FontSize(11).FontFeatures("tnum").TextColor(p.Ink2).SingleLine()
+				if goal > 0 {
+					ui.Progress(c, min(1, float64(snap.Stats.Minutes)/float64(goal))).FillWidth().Height(4).TextColor(p.BlueDeep).Label("每日目标")
+				}
+				if totalCount == 0 {
+					ui.Text(c, "还没有任务").FontSize(11).TextColor(p.Ink2).SingleLine()
+					return
+				}
+				ui.Textf(c, "完成 %d/%d 项", doneCount, totalCount).
+					FontSize(11).FontFeatures("tnum").TextColor(p.Ink2).SingleLine()
+				// Pure at-a-glance summary: the pop-out windows are opened from the Focus Clock toolbar.
+				ui.Progress(c, float64(doneCount)/float64(totalCount)).FillWidth().Height(4).TextColor(p.BlueDeep)
 			})
 		})
 }
@@ -432,7 +507,7 @@ func (a *App) renderSidebarRail(c *ui.Context, snap timer.Snapshot, openCount in
 		for i, pg := range navPages {
 			active := a.activeOverlay == pg.ID
 			item := ui.ButtonBase(c.Key("rail-"+pg.ID)).Size(38, 38).Radius(10).Center().
-				Transition(cardFadeFast).Cursor(ui.CursorPointer).Label(pg.Label).
+				Transition(cardFadeFast).Label(pg.Label).
 				Tooltip(fmt.Sprintf("%s · Ctrl+%d", pg.Label, i+1))
 			hov := item.Hovered()
 			if active {
@@ -443,10 +518,8 @@ func (a *App) renderSidebarRail(c *ui.Context, snap timer.Snapshot, openCount in
 			// A small dot carries what the full sidebar shows as a badge: open tasks / a live round.
 			dot := ui.Transparent
 			switch {
-			case pg.ID == "focus" && snap.Timer.Running:
-				dot = p.Success
-			case pg.ID == "focus" && snap.Timer.Paused:
-				dot = p.Warn
+			case pg.ID == "focus" && !snap.Timer.Idle:
+				dot, _, _, _ = clockLook(snap.Timer, p)
 			case pg.ID == "" && openCount > 0:
 				dot = p.Blue
 			}
@@ -472,10 +545,6 @@ func (a *App) renderSidebarRail(c *ui.Context, snap timer.Snapshot, openCount in
 func (a *App) renderRightTimelineDrawer(c *ui.Context, p Palette) {
 	today := a.Todo.TodayKey()
 	blocks, _ := a.dayTimelineCached(today)
-	totalM := 0
-	for _, b := range blocks {
-		totalM += b.Minutes
-	}
 
 	ui.Column(c.Key("right-tl-drawer")).Width(280).FillHeight().Padding(18, 16, 14, 16).
 		Background(p.Surface).BorderWidth(0, 0, 0, 1).BorderColor(p.Line).
@@ -483,7 +552,7 @@ func (a *App) renderRightTimelineDrawer(c *ui.Context, p Palette) {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).Gap(2).Children(func() {
 				ui.Text(c, "今日时间轴").FontSize(16).FontWeight(700).TextColor(p.Navy)
-				ui.Textf(c, "共 %d 段 · %d 分钟", len(blocks), totalM).Font(FontMono).FontSize(12).TextColor(p.Ink3)
+				ui.Text(c, a.dayWords(today)).FontSize(12).FontFeatures("tnum").TextColor(p.Ink3)
 			})
 			cls := iconBtn(c, IconClose, "收起时间轴", "收起", p).Size(28, 28)
 			if cls.Clicked() {
@@ -508,16 +577,15 @@ func (a *App) renderRightTimelineDrawer(c *ui.Context, p Palette) {
 				accent := p.Blue
 				bg := p.Paper
 				bd := p.Line
-				dur := fmt.Sprintf("%d分", bCopy.Minutes)
+				dur := blockLength(bCopy)
 				if bCopy.Result == "abandoned" {
 					accent = p.Warn
 					bg = p.TlWarnBg
 					bd = p.TlWarnBorder
-					dur = fmt.Sprintf("中断 %d分", bCopy.Minutes)
 				}
 				card := ui.ButtonBase(c.Key(fmt.Sprintf("rtblk-%d-%s", idx, bCopy.Key))).FillWidth().Radius(10).
 					Background(bg).Border(1, bd).Shadow(0, 2, 6, 0, p.CardShadow).Transition(cardFadeFast).
-					Cursor(ui.CursorPointer).Clip().Label("查看时段 " + bCopy.Title).Tooltip("点击在完整时间轴中定位或删除")
+					Clip().Label("查看时段 " + bCopy.Title).Tooltip("点击在完整时间轴中定位或删除")
 				if card.Hovered() {
 					card.Border(1, p.Blue)
 				}
@@ -526,7 +594,7 @@ func (a *App) renderRightTimelineDrawer(c *ui.Context, p Palette) {
 						ui.Box(c).Width(3).FillHeight().Background(accent)
 						ui.Column(c).Grow(1).Padding(8, 10).Gap(3).Children(func() {
 							ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-								ui.Text(c, fmt.Sprintf("%s–%s", stats.ToHhmm(bCopy.StartMin), stats.ToHhmm(bCopy.EndMin))).
+								ui.Text(c, blockSpan(bCopy)).
 									Font(FontMono).FontSize(11).FontWeight(600).TextColor(p.BlueDeep).SingleLine()
 								ui.Spacer(c)
 								ui.Text(c, dur).Font(FontMono).FontSize(11).TextColor(p.Ink3).SingleLine()
@@ -536,84 +604,38 @@ func (a *App) renderRightTimelineDrawer(c *ui.Context, p Palette) {
 					})
 				})
 				if card.Clicked() {
-					a.tlDayKey = today
-					a.statsTab = 0
-					a.tlActionKey = bCopy.Key
-					a.tlScrolledDay = ""
-					a.markStatsDirty()
-					a.activeOverlay = "stats"
+					a.openDay(today, bCopy.Key)
 				}
 			}
 		})
 
 		fullBtn := ui.Button(c, "查看完整 24h 时间轴").FillWidth().Height(34).Radius(9).FontSize(13)
 		if fullBtn.Clicked() {
-			a.tlDayKey = today
-			a.statsTab = 0
-			a.tlScrolledDay = ""
-			a.markStatsDirty()
-			a.activeOverlay = "stats"
+			a.openDay(today, "")
 		}
 	})
 }
 
 func (a *App) renderShellTimerChip(c *ui.Context, snap timer.Snapshot, p Palette) {
 	t := snap.Timer
-	// On Today and Focus Clock pages while idle, the page header already displays timer state — keep the titlebar uncluttered.
-	if (a.activeOverlay == "" || a.activeOverlay == "focus") && t.Idle && !t.Running && !t.Paused && t.Phase == "focus" {
+	// Today and the Focus Clock show the clock themselves.
+	if a.activeOverlay == "" && a.Todo.IsToday() || a.activeOverlay == "focus" || t.Idle && t.Phase == "focus" {
 		return
 	}
-	dotCol := p.IdleDot
-	chipBg := p.Paper
-	chipBorder := p.Line
-	textCol := p.Ink2
-	statusText := "待机中"
-
-	totalText := dateutil.FmtDuration(t.TotalSec, true)
-	if t.Phase != "focus" {
-		dotCol = p.Blue
-		chipBg = p.AccentSoft
-		chipBorder = p.AccentVeil
-		textCol = p.BlueDeep
-		label := "长休息"
-		if t.Phase == "short" {
-			label = "短休息"
-		}
-		if !t.Running && !t.Idle {
-			statusText = "休息已暂停 · " + totalText
-		} else {
-			statusText = label + " · " + totalText
-		}
-	} else if t.Running {
-		dotCol = p.Success
-		chipBg = p.SuccessSoft
-		chipBorder = p.SuccessLine
-		textCol = p.Success
-		if t.Recovered {
-			statusText = "恢复中 · " + totalText
-		} else {
-			statusText = "专注中 · " + dateutil.FmtClock(t.LeftSec)
-		}
-	} else if t.Paused {
-		dotCol = p.Warn
-		chipBg = p.WarnBg
-		chipBorder = p.WarnLine
-		textCol = p.WarnInk
-		statusText = "已暂停 · " + dateutil.FmtClock(t.LeftSec)
+	dotCol, chipBg, chipBorder, textCol := clockLook(t, p)
+	statusText := clockState(t)
+	if !t.Idle {
+		statusText += " · " + dateutil.FmtClock(t.LeftSec)
 	}
 
 	chip := ui.ButtonBase(c).Height(32).Padding(0, 12).Radius(999).Background(chipBg).Border(1, chipBorder).
-		Transition(colorFadeFast).Cursor(ui.CursorPointer).Label("打开专注钟状态条").Tooltip("打开专注钟（再次点击弹出画中画）")
+		Transition(colorFadeFast).Label("打开专注钟状态条").Tooltip("打开专注钟")
 	if chip.Hovered() {
 		chip.Border(1, p.Blue)
 	}
 	chip.Children(func() {
 		ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
-			dot := ui.Box(c).Size(6.5, 6.5).Radius(999).Background(dotCol)
-			if t.Running {
-				pulse := dot.Loop("shell-dot-pulse", 1600*time.Millisecond, ui.EaseInOut)
-				dot.Opacity(0.35 + 0.65*pulse)
-			}
+			statusDot(c, 6.5, dotCol, t.Running, snap.Prefs.Motion)
 			if t.Task != nil && t.Task.Title != "" {
 				ui.Text(c, t.Task.Title).FontSize(13).FontWeight(700).TextColor(p.Navy).MaxWidth(120).SingleLine()
 				ui.Text(c, "·").FontSize(13).TextColor(p.Ink4)
@@ -622,11 +644,6 @@ func (a *App) renderShellTimerChip(c *ui.Context, snap timer.Snapshot, p Palette
 		})
 	})
 	if chip.Clicked() {
-		if a.activeOverlay == "focus" {
-			a.SetTimerMiniPill(false)
-			a.OpenTimerWindow()
-		} else {
-			a.activeOverlay = "focus"
-		}
+		a.navigate("focus")
 	}
 }

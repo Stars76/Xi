@@ -10,7 +10,10 @@ import "github.com/egoist/mygo/ui"
 //     and it stays where it belongs: the Focus Clock, and the tide ribbon on Today.
 //   - Today and the Focus Clock, the two pages the app is about, carry the two-tone title;
 //     the other pages use a plain one.
-//   - There is one primary button.
+//   - There is one primary button, and a page has it once: for the thing most people come to do.
+//     The other actions get an outline (outlineBtn).
+//   - Text has a contrast of 4.5:1 or more to what it stands on, in both themes. Nothing moves
+//     behind it: the sea keeps clear of the countdown (dryPlace).
 //   - The Calendar and Stats pages keep their own established layout and chart style.
 //
 // Type scale. Text is set at one of these sizes and nothing in between:
@@ -40,19 +43,109 @@ func plainTitle(c *ui.Context, text string, p Palette) ui.Element {
 	return ui.Text(c, text).FontSize(24).FontWeight(700).TextColor(p.Navy).SingleLine()
 }
 
+// hairline is a thin line; give it a width in its column or row. A box of one DIP is not good enough for
+// that: at a display scale of 125% or 150% its edges fall between pixels and round now one way, now the
+// other, so that some lines come out twice as thick as others. A border is as thick everywhere.
+func hairline(c *ui.Context, col ui.Color) ui.Element {
+	return ui.Box(c).Height(2).Shrink(0).BorderWidth(1, 0, 0, 0).BorderColor(col)
+}
+
+// ruled is the place of a row in a list, on a thin line. The line has a box of its own: the row's has
+// round corners, where the ends of the line would turn up.
+func ruled(c *ui.Context, p Palette) ui.Element {
+	return ui.Column(c).FillWidth().BorderWidth(0, 0, 1, 0).BorderColor(p.LineSoft)
+}
+
 // primaryBtn is the one primary button: Today's ocean-blue button, at any text size.
 // Callers chain Height / Padding / Radius as they would on a stock button.
 func primaryBtn(c *ui.Context, label string, fs float32, p Palette) ui.Element {
-	b := ui.ButtonBase(c).Height(32).Padding(0, 14).Radius(9).Center().
-		LinearGradient(ui.LinearGradient{From: p.Blue, To: p.BlueDeep, Angle: 180, Oklab: true}).
-		Shadow(0, 3, 10, 0, p.BtnGlow).
-		Transition(cardFadeFast).Cursor(ui.CursorPointer).Label(label)
-	if b.Hovered() {
-		b.LinearGradient(ui.LinearGradient{From: p.Blue2, To: p.Blue, Angle: 180, Oklab: true}).
-			Shadow(0, 5, 14, 0, p.BtnGlow)
-	}
+	b := primaryFill(ui.ButtonBase(c).Height(32).Padding(0, 14).Radius(9).Center(), p).Label(label)
 	b.Children(func() {
 		ui.Text(c, label).FontSize(fs).FontWeight(700).TextColor(ui.Hex("#FFFFFF")).SingleLine()
 	})
 	return b
 }
+
+// primaryFill gives a button the fill and glow of the primary one, for white text or a white icon.
+func primaryFill(b ui.Element, p Palette) ui.Element {
+	from, to, drop, blur := p.BtnA, p.BtnB, float32(3), float32(10)
+	if b.Hovered() {
+		from, to, drop, blur = p.BtnHotA, p.BtnHotB, 5, 14
+	}
+	return b.LinearGradient(ui.LinearGradient{From: from, To: to, Angle: 180, Oklab: true}).
+		Shadow(0, drop, blur, 0, p.BtnGlow).Transition(cardFadeFast)
+}
+
+// outlineBtn is the button for what is not the page's main action.
+func outlineBtn(c *ui.Context, label string, fs float32, p Palette) ui.Element {
+	b := ui.ButtonBase(c).Height(32).Padding(0, 14).Radius(9).Center().
+		Background(p.Paper).Border(1, p.BorderMid).Transition(colorFadeFast).Label(label)
+	if b.Hovered() {
+		b.Background(p.AccentSoft).Border(1, p.Blue)
+	}
+	b.Children(func() {
+		ui.Text(c, label).FontSize(fs).FontWeight(600).TextColor(p.BlueDeep).SingleLine()
+	})
+	return b
+}
+
+// pipBar is the height of the floating window's title bar.
+const pipBar = 46
+
+// dialog shows a panel over the window while *open is true, for fn to fill. The keyboard goes to the panel
+// itself, so that a key meant for something else presses none of its buttons. Escape and a click beside the
+// panel close it. In the floating window the title bar stays free, to move the window by.
+func dialog(c *ui.Context, name string, open *bool, pip bool, p Palette, fn func(panel ui.Element)) {
+	_, winH := c.Size()
+	ui.DialogBase(c.Key(name), open, func(back, panel ui.Element) {
+		panel.Label(name).TabStop(false).AutoFocus().FocusRing(false).Radius(16).Background(p.Paper).Border(1, p.Line).
+			Shadow(0, 16, 40, 0, p.ElevatedShadow).Transition(timerOverlayMotion)
+		if pip {
+			back.Top(pipBar).Padding(2, 10, 10, 10).Background(p.TimerDoneBg)
+			panel.FillWidth().MaxHeight(winH - pipBar - 12).Padding(14).Gap(8)
+		} else {
+			back.Padding(24).Background(p.ModalBackdrop)
+			panel.Width(420).MaxWidthPercent(100).MaxHeight(min(480, winH-48)).Padding(18).Gap(10)
+		}
+		fn(panel)
+	})
+}
+
+// dialogTitle is the first line of a dialog, with a button to close it. That has no tooltip: with one, the
+// first Escape would be for it and not for the dialog.
+func dialogTitle(c *ui.Context, text string, p Palette, shut func()) {
+	ui.Row(c).FillWidth().Shrink(0).AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Text(c, text).FontSize(16).FontWeight(700).TextColor(p.Navy).Grow(1).SingleLine()
+		if timerBarBtn(c, IconClose, "关闭"+text, "", false, false, p).Size(26, 26).Clicked() {
+			shut()
+		}
+	})
+}
+
+// countdown is the size of the digits that stand in the sea. They grow with the window.
+type countdown float32
+
+// countdownFor returns the size for a window: that share of its width or height which is less, within bounds.
+// It goes in steps, for the digits not to be made anew at every pixel of a window being resized.
+func countdownFor(w, h, least, most float32) countdown {
+	const step = 4
+	return countdown(min(most, max(least, step*float32(int(min(w, h)/step)))))
+}
+
+// ink is where the digits show in the line of text they are, which is a good deal higher.
+func (size countdown) ink(line ui.Rect) ui.Rect {
+	const above, below = 0.74, 0.02 // the baseline, of the round ones, which reach the furthest
+	m := ui.Font{Family: FontNum, Size: float32(size)}.Metrics()
+	base := line.Y + (line.H-m.Ascent-m.Descent)/2 + m.Ascent
+	return ui.Rect{X: line.X, Y: base - above*float32(size), W: line.W, H: (above + below) * float32(size)}
+}
+
+// drop is how far down to move the line for the digits to be in the middle of its place. How far off they are
+// is up to the font: each has its own idea of the room that letters need above and below.
+func (size countdown) drop() float32 {
+	r := size.ink(ui.Rect{})
+	return -(r.Y + r.H/2)
+}
+
+// wholeLine is the ink of small text, as dryPlace.hold wants it.
+func wholeLine(line ui.Rect) ui.Rect { return line }

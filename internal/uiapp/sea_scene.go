@@ -2,7 +2,6 @@ package uiapp
 
 import (
 	"math"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -61,7 +60,8 @@ type activeEncounter struct {
 	natural    bool
 	reactAt    time.Time
 	reactCount int
-	bounds     ui.Rect
+	bounds     ui.Rect // where it was drawn last, in the main window
+	pipBounds  ui.Rect // and in the floating one
 }
 
 // sceneRuntime is owned by SeaState (guarded by s.mu) so Today & Focus Clock stay 100% synced.
@@ -391,8 +391,8 @@ func (s *SeaState) TriggerEncounter(kind string, now time.Time, natural bool) st
 	return kind
 }
 
-// HandleOceanClick checks if (px, py) hit the active ocean encounter and triggers its audio-visual micro-reaction.
-func (s *SeaState) HandleOceanClick(px, py float32, now time.Time) (kind string, soundKind string, caughtFish bool) {
+// HandleOceanClick checks if (px, py) in the window hit the active ocean encounter and triggers its audio-visual micro-reaction.
+func (s *SeaState) HandleOceanClick(px, py float32, pip bool, now time.Time) (kind string, soundKind string, caughtFish bool) {
 	if now.IsZero() {
 		now = time.Now()
 	}
@@ -403,6 +403,9 @@ func (s *SeaState) HandleOceanClick(px, py float32, now time.Time) (kind string,
 		return "", "", false
 	}
 	b := act.bounds
+	if pip {
+		b = act.pipBounds
+	}
 	if b.W <= 0 || b.H <= 0 {
 		return "", "", false
 	}
@@ -1078,7 +1081,9 @@ func (s *SeaState) drawSceneEncounters(p *ui.Painter, r ui.Rect, v SeaView, wl f
 		xNorm := 0.14
 		wy, _, _ := waveSample(xNorm)
 		cx := r.X + float32(xNorm)*r.W
-		b := drawArt(artLighthouse, cx, wy+pix*2.5, ea, noClip)
+		// At high tide its foot is under water, rather than its lamp in the title of the page.
+		top := r.Y + v.Sky + pix
+		b := drawArt(artLighthouse, cx, max(wy+pix*2.5, top+pix*float32(len(artLighthouse))), ea, noClip)
 		lampX, lampY := cx, b.Y+pix*4.5
 		turn := tt * 0.9
 		if reacting {
@@ -1160,7 +1165,11 @@ func (s *SeaState) drawSceneEncounters(p *ui.Painter, r ui.Rect, v SeaView, wl f
 
 	// Store latest hit bounds on the live encounter so clicks trigger visual + audio reactions cleanly
 	if s.scene.active != nil && s.scene.active.kind == act.kind {
-		s.scene.active.bounds = lastBounds
+		if v.Pip {
+			s.scene.active.pipBounds = lastBounds
+		} else {
+			s.scene.active.bounds = lastBounds
+		}
 	}
 
 	s.mu.Unlock()
@@ -1339,33 +1348,6 @@ func (s *SeaState) drawSceneWeather(p *ui.Painter, r ui.Rect, v SeaView, wl floa
 	}
 	s.mu.Unlock()
 	return animate
-}
-
-// WeatherDisplayBadge builds a concise status badge for the Focus Clock header button.
-func WeatherDisplayBadge(weatherMode, liveWeather string, liveTemp *float64) string {
-	eff := weatherMode
-	if eff == "live" {
-		if liveWeather != "" {
-			eff = liveWeather
-		} else {
-			eff = "clear"
-		}
-	}
-	lbl := "晴空"
-	switch eff {
-	case "rain":
-		lbl = "细雨"
-	case "snow":
-		lbl = "飞雪"
-	case "storm":
-		lbl = "雷雨"
-	case "fog":
-		lbl = "薄雾"
-	}
-	if weatherMode == "live" && liveTemp != nil {
-		return strings.TrimSpace(lbl) + " " + formatTemp(*liveTemp)
-	}
-	return lbl
 }
 
 func formatTemp(c float64) string {

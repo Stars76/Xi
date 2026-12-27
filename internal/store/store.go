@@ -2,24 +2,33 @@ package store
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 const (
 	MaxBackups    = 10
 	FlushDebounce = 250 * time.Millisecond
+	flushRetry    = 5 * time.Second // after a failed write
 )
 
-var backupFileRe = regexp.MustCompile(`^sisy-store-.*\.json$`)
+// readRetryDelays are the pauses between attempts to read a data file that is there but can't be
+// read. What holds it, usually an antivirus scan or a sync client, tends to let go within a moment.
+var readRetryDelays = []time.Duration{50 * time.Millisecond, 100 * time.Millisecond, 250 * time.Millisecond, 400 * time.Millisecond, 700 * time.Millisecond}
+
+// backupFileRe matches the names RollingBackup and Backup give, with the tag.
+var backupFileRe = regexp.MustCompile(`^sisy-store-\d{8}(?:-\d{6}(?:-\d+)?(?:-([A-Za-z0-9_-]+))?)?\.json$`)
 
 // FS abstracts filesystem operations for fault-injection testing.
 type FS interface {
@@ -37,8 +46,19 @@ type osFS struct{}
 
 func (osFS) MkdirAll(p string, perm os.FileMode) error { return os.MkdirAll(p, perm) }
 func (osFS) ReadFile(p string) ([]byte, error)         { return os.ReadFile(p) }
+
+// WriteFile returns once the disk has the content. A file that takes the place of a good one right
+// after could otherwise be empty when the power fails.
 func (osFS) WriteFile(p string, d []byte, perm os.FileMode) error {
-	return os.WriteFile(p, d, perm)
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(d)
+	if err == nil {
+		err = f.Sync()
+	}
+	return errors.Join(err, f.Close())
 }
 func (osFS) Rename(a, b string) error                 { return os.Rename(a, b) }
 func (osFS) Remove(p string) error                    { return os.Remove(p) }
@@ -52,6 +72,9 @@ func (osFS) CopyFile(src, dst string) error {
 	return os.WriteFile(dst, b, 0o644)
 }
 
+// dataFile is the name of the data file in the user's data folder.
+const dataFile = "sisy-store.json"
+
 type LoadResult struct {
 	Loaded    bool
 	Recovered string
@@ -59,7 +82,18 @@ type LoadResult struct {
 	Corrupt   bool
 	Schema    int
 	Migrated  []string
+	// Damaged names the parts of the data, in the user's words, of which something couldn't be read. It
+	// is out of sight now, and still in the file.
+	Damaged []string
+	// Err is set when the data file is there but can't be read, or its folder can't be reached, which is
+	// ErrAway. Nothing was loaded then, and the store won't write until a later Load succeeds or OpenBackup
+	// has moved the file out of the way.
+	Err error
 }
+
+// ErrAway is the error for a folder of the data that can't be reached: on a drive or a server that is not
+// connected, or closed to the user.
+var ErrAway = errors.New("数据文件夹打不开")
 
 type SetResult struct {
 	OK    bool
@@ -68,7 +102,7 @@ type SetResult struct {
 
 type ImportResult struct {
 	OK       bool
-	Applied  int
+	Skipped  int // records nothing could be made of
 	Mode     string
 	Backup   string
 	Summary  *ImportSummary
@@ -99,6 +133,8 @@ type RecoveryInfo struct {
 
 // Store is the single-writer authoritative data store backed by <dir>/sisy-store.json.
 type Store struct {
+	// writeMu is held while files are written, mu while the fields below are used. Take writeMu first.
+	writeMu           sync.Mutex
 	mu                sync.Mutex
 	dir               string
 	file              string
@@ -106,10 +142,19 @@ type Store struct {
 	fs                FS
 	log               *Logger
 	data              map[string]json.RawMessage
+	tasks             *FocusState // see tasks.go
 	dirty             bool
 	flushTimer        *time.Timer
-	lastError         string
+	loadErr           error // see LoadResult.Err
+	saveErr           error // see SaveError
+	onSave            func()
+	damaged           []string // see LoadResult.Damaged
 	appliedMigrations []string
+
+	// The focus history decoded from data, see history.go. hist is nil until it is needed. It can be
+	// read without mu, so that drawing a page never waits for a write to the disk.
+	hist      atomic.Pointer[[]HistoryEntry]
+	histParts map[string][]HistoryEntry
 }
 
 func NewStore(dir string, logger *Logger, customFS ...FS) *Store {
@@ -119,7 +164,7 @@ func NewStore(dir string, logger *Logger, customFS ...FS) *Store {
 	}
 	return &Store{
 		dir:       dir,
-		file:      filepath.Join(dir, "sisy-store.json"),
+		file:      filepath.Join(dir, dataFile),
 		backupDir: filepath.Join(dir, "backups"),
 		fs:        fsys,
 		log:       logger,
@@ -130,10 +175,20 @@ func NewStore(dir string, logger *Logger, customFS ...FS) *Store {
 func (s *Store) Dir() string       { return s.dir }
 func (s *Store) File() string      { return s.file }
 func (s *Store) BackupDir() string { return s.backupDir }
-func (s *Store) LastError() string {
+
+// SaveError is why the last write failed, nil if it didn't. What is new is only in memory then, and
+// written as soon as that works again.
+func (s *Store) SaveError() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.lastError
+	return s.saveErr
+}
+
+// OnSaveState has fn called, on some goroutine, when writes begin to fail and when they work again.
+func (s *Store) OnSaveState(fn func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onSave = fn
 }
 
 func (s *Store) MigrationLog() []string {
@@ -188,19 +243,26 @@ func candidateSemanticallyValid(raw []byte) bool {
 
 func (s *Store) sanitizeKnownKeysLocked() bool {
 	changed := false
-	for _, known := range KnownKeys {
-		val, exists := s.data[known]
-		if !exists {
+	for _, known := range slices.Sorted(maps.Keys(s.data)) {
+		if !IsKnownKey(known) {
 			continue
 		}
+		if known == KeyStateV2 {
+			changed = s.decodeTasksLocked() || changed
+			continue
+		}
+		val := s.data[known]
 		vr := ValidateValue(known, val)
 		if !vr.OK {
 			s.quarantineKeyLocked(known, val, strings.Join(vr.Errors, "; "))
 			changed = true
 			continue
 		}
-		if len(vr.Repaired) > 0 {
-			if s.log != nil {
+		if len(vr.Dropped) > 0 {
+			s.keepDamagedLocked(known, val, strings.Join(vr.Dropped, "; "))
+		}
+		if len(vr.Repaired) > 0 || len(vr.Dropped) > 0 {
+			if s.log != nil && len(vr.Repaired) > 0 {
 				s.log.Info("加载修复：", strings.Join(vr.Repaired, " | "))
 			}
 			s.data[known] = vr.Raw
@@ -210,10 +272,15 @@ func (s *Store) sanitizeKnownKeysLocked() bool {
 	return changed
 }
 
+// quarantineKeyLocked puts val, of which nothing can be made, aside.
 func (s *Store) quarantineKeyLocked(key string, val json.RawMessage, why string) {
-	if len(why) > 200 {
-		why = why[:200]
-	}
+	s.keepDamagedLocked(key, val, why)
+	delete(s.data, key)
+}
+
+// keepDamagedLocked keeps val, the damaged value of key, under a name of its own.
+func (s *Store) keepDamagedLocked(key string, val json.RawMessage, why string) {
+	why = firstRunes(why, 200)
 	stamp := strings.NewReplacer(":", "-", ".", "-").Replace(time.Now().UTC().Format(time.RFC3339Nano))
 	side := key + "__corrupt_" + stamp
 	s.data[side] = mustMarshal(map[string]any{
@@ -221,10 +288,28 @@ func (s *Store) quarantineKeyLocked(key string, val json.RawMessage, why string)
 		"recoveredAt": time.Now().UTC().Format(time.RFC3339),
 		"reason":      why,
 	})
-	delete(s.data, key)
+	if name := KeyName(key); !slices.Contains(s.damaged, name) {
+		s.damaged = append(s.damaged, name)
+	}
 	if s.log != nil {
 		s.log.Warn("键", key, "数据非法（"+why+"），已另存为", side)
 	}
+}
+
+// forgetLocked drops what was decoded from key, which has a new value.
+func (s *Store) forgetLocked(key string) {
+	if key == KeyStateV2 {
+		s.tasks = nil
+	} else if isHistoryKey(key) {
+		s.hist.Store(nil)
+	}
+}
+
+// replaceDataLocked has the store hold data and nothing else.
+func (s *Store) replaceDataLocked(data map[string]json.RawMessage) {
+	s.data = data
+	s.tasks = nil
+	s.hist.Store(nil)
 }
 
 func (s *Store) adoptParsedLocked(raw []byte) {
@@ -235,7 +320,7 @@ func (s *Store) adoptParsedLocked(raw []byte) {
 		}
 	}
 	s.appliedMigrations = append(s.appliedMigrations, env.Notes...)
-	s.data = env.Data
+	s.replaceDataLocked(env.Data)
 	sanitized := s.sanitizeKnownKeysLocked()
 	if len(env.Notes) > 0 || sanitized {
 		s.dirty = true
@@ -243,39 +328,13 @@ func (s *Store) adoptParsedLocked(raw []byte) {
 }
 
 func (s *Store) findRestorableBackupLocked() (string, []byte) {
-	entries, err := s.fs.ReadDir(s.backupDir)
-	if err != nil {
-		return "", nil
-	}
-	type item struct {
-		name  string
-		mtime time.Time
-	}
-	var list []item
-	for _, ent := range entries {
-		if ent.IsDir() || !backupFileRe.MatchString(ent.Name()) {
-			continue
-		}
-		info, err := ent.Info()
-		if err != nil {
-			continue
-		}
-		list = append(list, item{name: ent.Name(), mtime: info.ModTime()})
-	}
-	sort.Slice(list, func(i, j int) bool {
-		if !list[i].mtime.Equal(list[j].mtime) {
-			return list[i].mtime.After(list[j].mtime)
-		}
-		return list[i].name > list[j].name
-	})
-	for _, it := range list {
-		p := filepath.Join(s.backupDir, it.name)
-		raw, err := s.fs.ReadFile(p)
+	for _, b := range s.backups() {
+		raw, err := s.fs.ReadFile(b.Path)
 		if err != nil {
 			continue
 		}
 		if candidateSemanticallyValid(raw) {
-			return p, raw
+			return b.Path, raw
 		}
 	}
 	return "", nil
@@ -291,7 +350,7 @@ func (s *Store) adoptFromCandidatesLocked(mainCorrupt bool) *LoadResult {
 			if s.log != nil {
 				s.log.Info("已从 .tmp 恢复（主文件缺失/损坏）")
 			}
-			return &LoadResult{Loaded: true, Recovered: "tmp", Corrupt: mainCorrupt}
+			return &LoadResult{Loaded: true, Recovered: "tmp", Corrupt: mainCorrupt, Damaged: s.damaged}
 		}
 		side := strings.TrimSuffix(s.file, ".json") + fmt.Sprintf(".tmp-invalid-%d.json", time.Now().UnixMilli())
 		_ = s.fs.WriteFile(side, tmpRaw, 0o644)
@@ -306,25 +365,63 @@ func (s *Store) adoptFromCandidatesLocked(mainCorrupt bool) *LoadResult {
 		if s.log != nil {
 			s.log.Info("已从备份恢复：", filepath.Base(bakPath))
 		}
-		return &LoadResult{Loaded: true, Recovered: "backup", Backup: bakPath, Corrupt: mainCorrupt}
+		return &LoadResult{Loaded: true, Recovered: "backup", Backup: bakPath, Corrupt: mainCorrupt, Damaged: s.damaged}
 	}
 	return nil
 }
 
-// Load reads sisy-store.json or recovers from .tmp / rolling backups.
+// recoverLocked opens the newest usable copy of the data, or starts empty when there is none.
+func (s *Store) recoverLocked(mainCorrupt bool) LoadResult {
+	if rec := s.adoptFromCandidatesLocked(mainCorrupt); rec != nil {
+		return *rec
+	}
+	if mainCorrupt && s.log != nil {
+		s.log.Warn("没有可用备份，按空数据启动（损坏现场已保留）")
+	}
+	s.replaceDataLocked(map[string]json.RawMessage{})
+	s.dirty = true
+	s.scheduleFlushLocked(0)
+	return LoadResult{Corrupt: mainCorrupt}
+}
+
+// reachLocked makes sure of the folder of the data.
+func (s *Store) reachLocked() error {
+	if err := s.fs.MkdirAll(s.dir, 0o755); err != nil {
+		return fmt.Errorf("%w：%w", ErrAway, err)
+	}
+	return nil
+}
+
+// Load reads sisy-store.json. When the file is missing or corrupt it recovers from .tmp or a backup;
+// when the file is there but can't be read it changes nothing and reports LoadResult.Err.
 func (s *Store) Load() LoadResult {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_ = s.fs.MkdirAll(s.dir, 0o755)
-	raw, err := s.fs.ReadFile(s.file)
-	if err != nil {
-		if rec := s.adoptFromCandidatesLocked(false); rec != nil {
-			return *rec
+	defer s.lockFiles()()
+	s.damaged = nil
+	// A folder on a drive or a server that is away looks as if the file had never been there.
+	err := s.reachLocked()
+	var raw []byte
+	missing := false
+	if err == nil {
+		raw, err = s.fs.ReadFile(s.file)
+		for _, pause := range readRetryDelays {
+			if err == nil || errors.Is(err, os.ErrNotExist) {
+				break
+			}
+			time.Sleep(pause)
+			raw, err = s.fs.ReadFile(s.file)
 		}
-		s.data = map[string]json.RawMessage{}
-		s.dirty = true
-		s.scheduleFlushLocked(0)
-		return LoadResult{Loaded: false}
+		missing = errors.Is(err, os.ErrNotExist)
+	}
+	if err != nil && !missing {
+		s.loadErr = err
+		if s.log != nil {
+			s.log.Warn("数据文件读取失败，未做任何改动", err)
+		}
+		return LoadResult{Err: err}
+	}
+	s.loadErr = nil
+	if err != nil {
+		return s.recoverLocked(false)
 	}
 	if !storeShapeOk(raw) {
 		side := strings.TrimSuffix(s.file, ".json") + fmt.Sprintf(".corrupt-%d.json", time.Now().UnixMilli())
@@ -334,29 +431,42 @@ func (s *Store) Load() LoadResult {
 		if s.log != nil {
 			s.log.Warn("存储文件损坏，已另存为", filepath.Base(side), "，尝试恢复")
 		}
-		if rec := s.adoptFromCandidatesLocked(true); rec != nil {
-			return *rec
-		}
-		if s.log != nil {
-			s.log.Warn("没有可用备份，按空数据启动（损坏现场已保留）")
-		}
-		s.data = map[string]json.RawMessage{}
-		s.dirty = true
-		s.scheduleFlushLocked(0)
-		return LoadResult{Loaded: false, Corrupt: true}
+		return s.recoverLocked(true)
 	}
 	s.adoptParsedLocked(raw)
 	if len(s.appliedMigrations) > 0 {
 		s.dirty = true
 	}
 	s.scheduleFlushLocked(0)
-	return LoadResult{Loaded: true, Schema: SchemaVersion, Migrated: slices.Clone(s.appliedMigrations)}
+	return LoadResult{Loaded: true, Schema: SchemaVersion, Migrated: slices.Clone(s.appliedMigrations), Damaged: s.damaged}
 }
 
-// RollingBackup creates a daily startup backup (up to MaxBackups files kept).
+// OpenBackup is the way on when Load can't read the data file: it renames that file, so that nothing
+// writes over it, and opens the newest usable backup.
+func (s *Store) OpenBackup() LoadResult {
+	defer s.lockFiles()()
+	s.damaged = nil
+	if err := s.reachLocked(); err != nil {
+		return LoadResult{Err: err} // there is no way on without the folder
+	}
+	side := strings.TrimSuffix(s.file, ".json") + fmt.Sprintf(".unreadable-%d.json", time.Now().UnixMilli())
+	if err := s.fs.Rename(s.file, side); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if s.log != nil {
+			s.log.Warn("读不出的数据文件没能改名保留，未做任何改动", err)
+		}
+		return LoadResult{Err: err}
+	}
+	if s.log != nil {
+		s.log.Warn("读不出的数据文件已改名保留：", filepath.Base(side))
+	}
+	s.loadErr = nil
+	return s.recoverLocked(false)
+}
+
+// RollingBackup creates one backup a day (up to MaxBackups files kept).
 func (s *Store) RollingBackup() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	if _, err := s.fs.Stat(s.file); err != nil {
 		return ""
 	}
@@ -368,81 +478,92 @@ func (s *Store) RollingBackup() string {
 	if _, err := s.fs.Stat(dest); err == nil {
 		return dest
 	}
-	if err := s.fs.CopyFile(s.file, dest); err != nil {
+	tmp := dest + ".tmp" // a copy that stopped halfway must not pass for the backup of the day
+	err := s.fs.CopyFile(s.file, tmp)
+	if err == nil {
+		err = s.fs.Rename(tmp, dest)
+	}
+	if err != nil {
+		_ = s.fs.Remove(tmp)
 		if s.log != nil {
-			s.log.Warn("启动备份失败", err)
+			s.log.Warn("每日备份失败", err)
 		}
 		return ""
 	}
-	s.pruneBackupsLocked()
+	s.pruneBackups()
 	if s.log != nil {
-		s.log.Info("已生成启动备份", name)
+		s.log.Info("已生成每日备份", name)
 	}
 	return dest
 }
 
-func (s *Store) pruneBackupsLocked() {
+// Backup is a copy of the data in the backup folder.
+type Backup struct {
+	Path string
+	Time time.Time
+	Tag  string // why it was made: "" for the one of each day, "pre-import", "pre-clear", "manual"
+}
+
+// Backups returns the copies in the backup folder, newest first.
+func (s *Store) Backups() []Backup { return s.backups() }
+
+func (s *Store) backups() []Backup {
 	entries, err := s.fs.ReadDir(s.backupDir)
 	if err != nil {
-		return
+		return nil
 	}
-	type item struct {
-		name  string
-		mtime time.Time
-	}
-	var list []item
+	var list []Backup
 	for _, ent := range entries {
-		if ent.IsDir() || !backupFileRe.MatchString(ent.Name()) {
+		m := backupFileRe.FindStringSubmatch(ent.Name())
+		if ent.IsDir() || m == nil {
 			continue
 		}
 		info, err := ent.Info()
 		if err != nil {
 			continue
 		}
-		list = append(list, item{name: ent.Name(), mtime: info.ModTime()})
+		list = append(list, Backup{Path: filepath.Join(s.backupDir, ent.Name()), Time: info.ModTime(), Tag: m[1]})
 	}
-	sort.Slice(list, func(i, j int) bool {
-		if !list[i].mtime.Equal(list[j].mtime) {
-			return list[i].mtime.After(list[j].mtime)
-		}
-		return list[i].name > list[j].name
+	slices.SortFunc(list, func(a, b Backup) int {
+		return cmp.Or(b.Time.Compare(a.Time), strings.Compare(b.Path, a.Path))
 	})
-	if len(list) > MaxBackups {
-		for _, it := range list[MaxBackups:] {
-			_ = s.fs.Remove(filepath.Join(s.backupDir, it.name))
+	return list
+}
+
+// pruneBackups keeps the newest MaxBackups of the daily copies, and as many of the others: trying out
+// one backup after the other makes a copy each time, which must not cost the older days.
+func (s *Store) pruneBackups() {
+	daily, others := 0, 0
+	for _, b := range s.backups() {
+		n := &daily
+		if b.Tag != "" {
+			n = &others
+		}
+		if *n++; *n > MaxBackups {
+			_ = s.fs.Remove(b.Path)
 		}
 	}
 }
 
-func (s *Store) serializeLocked() ([]byte, error) {
-	env := Envelope{
+func serialize(data map[string]json.RawMessage) ([]byte, error) {
+	return json.Marshal(Envelope{
 		Schema:    SchemaVersion,
 		UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano),
-		Data:      s.data,
-	}
-	return json.MarshalIndent(env, "", "  ")
+		Data:      data,
+	})
 }
 
-func (s *Store) writeNowLocked() error {
-	if s.flushTimer != nil {
-		s.flushTimer.Stop()
-		s.flushTimer = nil
-	}
-	if !s.dirty {
-		return nil
-	}
+// writeFile writes data to the data file, all of it or nothing.
+func (s *Store) writeFile(data map[string]json.RawMessage) error {
 	if err := s.fs.MkdirAll(s.dir, 0o755); err != nil {
-		s.lastError = "目录不可写"
-		return err
+		return fmt.Errorf("目录不可写：%w", err)
 	}
-	payload, err := s.serializeLocked()
+	payload, err := serialize(data)
 	if err != nil {
-		s.lastError = err.Error()
 		return err
 	}
 	tmp := s.file + ".tmp"
 	if err := s.fs.WriteFile(tmp, payload, 0o644); err != nil {
-		s.lastError = err.Error()
 		if s.log != nil {
 			s.log.Warn("写入存储失败", err)
 		}
@@ -450,22 +571,63 @@ func (s *Store) writeNowLocked() error {
 		return err
 	}
 	if err := s.fs.Rename(tmp, s.file); err != nil {
-		s.lastError = err.Error()
 		if s.log != nil {
 			s.log.Warn("原子替换存储失败", err)
 		}
 		_ = s.fs.Remove(tmp)
 		return err
 	}
-	s.dirty = false
-	s.lastError = ""
 	return nil
 }
 
+// writeLocked writes what changed since the last time. Both locks are held; with yield, mu is free
+// while the disk is at work.
+func (s *Store) writeLocked(yield bool) error {
+	if s.flushTimer != nil {
+		s.flushTimer.Stop()
+		s.flushTimer = nil
+	}
+	if !s.dirty {
+		return nil
+	}
+	if s.loadErr != nil {
+		return s.loadErr
+	}
+	s.dirty = false
+	data, tasks := maps.Clone(s.data), s.tasks // values are replaced, never changed
+	if yield {
+		s.mu.Unlock()
+	}
+	encodeTasks(data, tasks)
+	err := s.writeFile(data)
+	if yield {
+		s.mu.Lock()
+	}
+	if s.onSave != nil && (err == nil) != (s.saveErr == nil) {
+		go s.onSave()
+	}
+	s.saveErr = err
+	if err != nil {
+		s.dirty = true
+	}
+	return err
+}
+
+// Flush writes what changed since the last time. That takes longer the more there is, so nobody has to
+// wait for it to read or change data: drawing a page does so many times.
 func (s *Store) Flush() error {
+	defer s.lockFiles()()
+	return s.writeLocked(true)
+}
+
+// lockFiles takes both locks and returns what lets them go.
+func (s *Store) lockFiles() (unlock func()) {
+	s.writeMu.Lock()
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.writeNowLocked()
+	return func() {
+		s.mu.Unlock()
+		s.writeMu.Unlock()
+	}
 }
 
 func (s *Store) scheduleFlushLocked(delay time.Duration) {
@@ -473,10 +635,11 @@ func (s *Store) scheduleFlushLocked(delay time.Duration) {
 		return
 	}
 	s.flushTimer = time.AfterFunc(delay, func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		s.flushTimer = nil
-		_ = s.writeNowLocked()
+		if s.Flush() != nil {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.scheduleFlushLocked(flushRetry) // the next change may be hours away
+		}
 	})
 }
 
@@ -490,7 +653,7 @@ func (s *Store) verifyOnDiskLocked() bool {
 		return false
 	}
 	a, err1 := canonicalJSON(env.Data)
-	b, err2 := canonicalJSON(s.data)
+	b, err2 := canonicalJSON(s.wholeLocked())
 	return err1 == nil && err2 == nil && bytes.Equal(a, b)
 }
 
@@ -512,7 +675,7 @@ func (s *Store) GetRaw(key string) (json.RawMessage, bool) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	v, ok := s.data[key]
+	v, ok := s.rawLocked(key)
 	if !ok {
 		return nil, false
 	}
@@ -536,9 +699,8 @@ func (s *Store) SetRaw(key string, val json.RawMessage) SetResult {
 	}
 	if IsKnownKey(key) {
 		vr := ValidateValue(key, val)
-		if !vr.OK {
-			msg := strings.Join(vr.Errors[:min(3, len(vr.Errors))], "；")
-			return SetResult{Error: "值不符合结构要求：" + msg}
+		if bad := append(vr.Errors, vr.Dropped...); len(bad) > 0 {
+			return SetResult{Error: "值不符合结构要求：" + strings.Join(bad[:min(3, len(bad))], "；")}
 		}
 		if len(vr.Repaired) > 0 {
 			val = vr.Raw
@@ -554,6 +716,7 @@ func (s *Store) SetRaw(key string, val json.RawMessage) SetResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.data[key] = bytes.Clone(val)
+	s.forgetLocked(key)
 	s.dirty = true
 	s.scheduleFlushLocked(FlushDebounce)
 	return SetResult{OK: true}
@@ -573,19 +736,27 @@ func (s *Store) Remove(key string) SetResult {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.data[key]; ok {
+	if _, ok := s.rawLocked(key); ok {
 		delete(s.data, key)
+		s.forgetLocked(key)
 		s.dirty = true
 		s.scheduleFlushLocked(FlushDebounce)
 	}
 	return SetResult{OK: true}
 }
 
+// Empty reports whether nothing is stored, as when the app starts for the first time.
+func (s *Store) Empty() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.data) == 0 && (s.tasks == nil || len(s.tasks.Days) == 0)
+}
+
 func (s *Store) Keys() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var keys []string
-	for k := range s.data {
+	for k := range s.wholeLocked() {
 		if IsValidStoreKey(k) {
 			keys = append(keys, k)
 		}
@@ -598,7 +769,7 @@ func (s *Store) ExportAll() ExportBundle {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	snap := make(map[string]json.RawMessage, len(s.data))
-	for k, v := range s.data {
+	for k, v := range s.wholeLocked() {
 		snap[k] = bytes.Clone(v)
 	}
 	return ExportBundle{
@@ -613,42 +784,42 @@ func (s *Store) ExportAll() ExportBundle {
 var tagRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
 
 func (s *Store) Backup(tag string) BackupResult {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockFiles()()
 	return s.backupLocked(tag)
 }
 
 func (s *Store) backupLocked(tag string) BackupResult {
+	if s.loadErr != nil {
+		return BackupResult{Error: s.loadErr.Error()} // there is nothing in memory worth keeping
+	}
 	if tag != "" && !tagRe.MatchString(tag) {
 		tag = "manual"
 	}
 	if err := s.fs.MkdirAll(s.backupDir, 0o755); err != nil {
 		return BackupResult{Error: "备份目录不可写"}
 	}
-	_ = s.writeNowLocked()
+	_ = s.writeLocked(false)
 	stamp := time.Now().Format("20060102-150405")
-	suffix := ""
-	if tag != "" {
-		suffix = "-" + tag
+	dest := ""
+	for n := 1; ; n++ {
+		name := stamp
+		if n > 1 {
+			name += fmt.Sprintf("-%d", n) // another one in the same second
+		}
+		dest = filepath.Join(s.backupDir, fmt.Sprintf("sisy-store-%s-%s.json", name, cmp.Or(tag, "manual")))
+		if _, err := s.fs.Stat(dest); err != nil {
+			break
+		}
 	}
-	dest := filepath.Join(s.backupDir, fmt.Sprintf("sisy-store-%s%s.json", stamp, suffix))
-	payload, err := s.serializeLocked()
+	payload, err := serialize(s.wholeLocked())
 	if err != nil {
 		return BackupResult{Error: err.Error()}
 	}
 	if err := s.fs.WriteFile(dest, payload, 0o644); err != nil {
 		return BackupResult{Error: err.Error()}
 	}
-	s.pruneBackupsLocked()
+	s.pruneBackups()
 	return BackupResult{OK: true, Path: dest}
-}
-
-func cloneDataMap(src map[string]json.RawMessage) map[string]json.RawMessage {
-	dst := make(map[string]json.RawMessage, len(src))
-	for k, v := range src {
-		dst[k] = bytes.Clone(v)
-	}
-	return dst
 }
 
 // ImportAll validates, backs up once, writes, and verifies on disk with rollback on error.
@@ -664,18 +835,13 @@ func (s *Store) ImportAll(raw []byte, mode string) ImportResult {
 	}
 	val := ValidateBundle(json.RawMessage(raw))
 	if !val.OK {
-		errMsg := strings.Join(val.Errors, "；")
-		if len([]rune(errMsg)) > 500 {
-			errMsg = string([]rune(errMsg)[:500])
-		}
 		if s.log != nil {
-			s.log.Warn("导入校验失败（未做任何改动）：", errMsg)
+			s.log.Warn("导入校验失败（未做任何改动）：", firstRunes(strings.Join(append(val.Errors, val.Details...), "；"), 500))
 		}
-		return ImportResult{Error: errMsg, Errors: val.Errors}
+		return ImportResult{Error: val.Errors[0], Errors: val.Errors}
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockFiles()()
 
 	pre := s.backupLocked("pre-import")
 	if !pre.OK {
@@ -685,34 +851,30 @@ func (s *Store) ImportAll(raw []byte, mode string) ImportResult {
 		return ImportResult{Error: "导入前备份失败，已中止：" + pre.Error}
 	}
 
-	prev := cloneDataMap(s.data)
-	applied := 0
-	for k, v := range val.PerKey {
-		s.data[k] = bytes.Clone(v)
-		applied++
-	}
-	for k, v := range val.Corrupt {
-		if IsCorruptKey(k) && IsValidStoreKey(k) {
-			s.data[k] = bytes.Clone(v)
-			applied++
-		}
-	}
-	if mode == "replace" {
-		for k := range s.data {
-			if IsValidStoreKey(k) && !IsCorruptKey(k) {
-				if _, keep := val.PerKey[k]; !keep {
-					delete(s.data, k)
-				}
+	prev := maps.Clone(s.wholeLocked())
+	changes := MigrateData(val.PerKey)
+	s.appliedMigrations = append(s.appliedMigrations, changes...)
+	next := map[string]json.RawMessage{}
+	var hist []HistoryEntry
+	if mode == "merge" {
+		next, hist = mergeData(prev, val.PerKey)
+	} else {
+		maps.Copy(next, val.PerKey)
+		for k, v := range prev {
+			if IsCorruptKey(k) {
+				next[k] = v
 			}
 		}
+		hist, _ = decodeHistory(val.PerKey)
 	}
-	changes := MigrateData(s.data)
-	s.appliedMigrations = append(s.appliedMigrations, changes...)
+	maps.Copy(next, val.Corrupt)
+	s.replaceDataLocked(next)
+	s.setHistoryLocked(hist)
 	s.dirty = true
-	if err := s.writeNowLocked(); err != nil {
-		s.data = prev
+	if err := s.writeLocked(false); err != nil {
+		s.replaceDataLocked(prev)
 		s.dirty = true
-		_ = s.writeNowLocked()
+		_ = s.writeLocked(false)
 		if s.log != nil {
 			s.log.Warn("导入落盘失败，已回滚：", err)
 		}
@@ -723,7 +885,7 @@ func (s *Store) ImportAll(raw []byte, mode string) ImportResult {
 		if backRaw, rerr := s.fs.ReadFile(s.file); rerr == nil && storeShapeOk(backRaw) {
 			s.adoptParsedLocked(backRaw)
 		} else {
-			s.data = prev
+			s.replaceDataLocked(prev)
 		}
 		if s.log != nil {
 			s.log.Warn("导入后验证失败，已从导入前备份回滚")
@@ -731,11 +893,14 @@ func (s *Store) ImportAll(raw []byte, mode string) ImportResult {
 		return ImportResult{Error: "导入后验证失败，已从备份回滚", Backup: pre.Path}
 	}
 	if s.log != nil {
-		s.log.Info(fmt.Sprintf("导入完成 applied=%d mode=%s", applied, mode))
+		s.log.Info(fmt.Sprintf("导入完成 mode=%s", mode))
+		if len(val.Dropped) > 0 {
+			s.log.Warn("导入时跳过：", firstRunes(strings.Join(val.Dropped, "；"), 2000))
+		}
 	}
 	return ImportResult{
 		OK:       true,
-		Applied:  applied,
+		Skipped:  len(val.Dropped),
 		Mode:     mode,
 		Backup:   pre.Path,
 		Summary:  val.Summary,
@@ -750,36 +915,44 @@ func (s *Store) Clear(scopes []string) ClearResult {
 	if len(req.Bad) > 0 {
 		return ClearResult{Error: "包含非法分区或键名：" + strings.Join(req.Bad, ", ")}
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.lockFiles()()
 
 	pre := s.backupLocked("pre-clear")
 	if !pre.OK {
 		return ClearResult{Error: "清空前备份失败：" + pre.Error}
 	}
+	prev := maps.Clone(s.wholeLocked())
+	next := maps.Clone(prev)
 	var target []string
 	if req.All || len(req.Keys) == 0 {
-		for k := range s.data {
+		for k := range next {
 			if IsValidStoreKey(k) {
 				target = append(target, k)
 			}
 		}
 	} else {
 		target = req.Keys
+		if slices.Contains(target, KeyTimerHistory) {
+			for k := range next {
+				if isHistoryKey(k) && k != KeyTimerHistory {
+					target = append(target, k)
+				}
+			}
+		}
 	}
-	prev := cloneDataMap(s.data)
 	removed := 0
 	for _, k := range target {
-		if _, exists := s.data[k]; exists {
-			delete(s.data, k)
+		if _, exists := next[k]; exists {
+			delete(next, k)
 			removed++
 		}
 	}
+	s.replaceDataLocked(next)
 	s.dirty = true
-	if err := s.writeNowLocked(); err != nil {
-		s.data = prev
+	if err := s.writeLocked(false); err != nil {
+		s.replaceDataLocked(prev)
 		s.dirty = true
-		_ = s.writeNowLocked()
+		_ = s.writeLocked(false)
 		return ClearResult{Error: "清空失败已回滚：" + err.Error()}
 	}
 	return ClearResult{OK: true, Removed: removed, PreBackup: pre.Path}
@@ -802,23 +975,8 @@ func (s *Store) ListRecovery() RecoveryInfo {
 		slices.Sort(out.Corrupt)
 		slices.Sort(out.Temp)
 	}
-	if entries, err := s.fs.ReadDir(s.backupDir); err == nil {
-		type item struct {
-			name  string
-			mtime time.Time
-		}
-		var list []item
-		for _, ent := range entries {
-			if !ent.IsDir() && backupFileRe.MatchString(ent.Name()) {
-				if info, ierr := ent.Info(); ierr == nil {
-					list = append(list, item{name: ent.Name(), mtime: info.ModTime()})
-				}
-			}
-		}
-		sort.Slice(list, func(i, j int) bool { return list[i].mtime.After(list[j].mtime) })
-		for i := 0; i < len(list) && i < MaxBackups; i++ {
-			out.Backups = append(out.Backups, list[i].name)
-		}
+	for _, b := range s.backups() {
+		out.Backups = append(out.Backups, filepath.Base(b.Path))
 	}
 	return out
 }

@@ -14,6 +14,8 @@ type faultyFS struct {
 	failWrite bool
 	corruptVerify bool
 	fileTarget string
+	lockedReads int // this many reads of fileTarget fail as if another program held it
+	lockedRename bool
 }
 
 func (f *faultyFS) WriteFile(p string, d []byte, perm os.FileMode) error {
@@ -24,6 +26,10 @@ func (f *faultyFS) WriteFile(p string, d []byte, perm os.FileMode) error {
 }
 
 func (f *faultyFS) ReadFile(p string) ([]byte, error) {
+	if p == f.fileTarget && f.lockedReads > 0 {
+		f.lockedReads--
+		return nil, errLocked
+	}
 	b, err := f.FS.ReadFile(p)
 	if err == nil && f.corruptVerify && p == f.fileTarget {
 		// Return stale/different stats in verification read
@@ -32,10 +38,20 @@ func (f *faultyFS) ReadFile(p string) ([]byte, error) {
 	return b, err
 }
 
+var errLocked = errors.New("the file is being used by another process")
+
+func (f *faultyFS) Rename(from, to string) error {
+	if f.lockedRename && from == f.fileTarget {
+		return errLocked
+	}
+	return f.FS.Rename(from, to)
+}
+
 func TestImportValidationAndRollback(t *testing.T) {
 	dir := t.TempDir()
 	logger := NewLogger(filepath.Join(dir, "logs"))
 	s := NewStore(dir, logger)
+	t.Cleanup(func() { _ = s.Flush() }) // no write may be pending when dir goes away
 	s.Load()
 	if r := s.SetJSON(KeyTimerStats, TimerStats{Day: "2026-09-09", Rounds: 2, Minutes: 50}); !r.OK {
 		t.Fatalf("seed stats failed: %+v", r)
@@ -96,6 +112,12 @@ func TestImportValidationAndRollback(t *testing.T) {
 	// Rollback on write failure
 	ffs := &faultyFS{FS: osFS{}, failWrite: true, fileTarget: filepath.Join(dir, "sisy-store.json")}
 	sFault := NewStore(dir, logger, ffs)
+	t.Cleanup(func() {
+		sFault.writeMu.Lock()
+		ffs.failWrite = false
+		sFault.writeMu.Unlock()
+		_ = sFault.Flush()
+	})
 	sFault.Load()
 	ffs.failWrite = true
 	failRes := sFault.ImportAll([]byte(`{"data":{"sisy-timer-stats":{"day":"2026-09-09","rounds":8,"minutes":200}}}`), "merge")
@@ -112,6 +134,7 @@ func TestCorruptRecoveryAndClearScopes(t *testing.T) {
 	dir := t.TempDir()
 	logger := NewLogger(filepath.Join(dir, "logs"))
 	s := NewStore(dir, logger)
+	t.Cleanup(func() { _ = s.Flush() })
 	s.Load()
 	s.SetJSON(KeyTimerStats, TimerStats{Day: "2026-09-09", Rounds: 3, Minutes: 75})
 	s.SetJSON(KeyDaily, DailyConfig{Tasks: []DailyTemplate{{ID: "d1", Title: "喝水"}}})
@@ -121,6 +144,7 @@ func TestCorruptRecoveryAndClearScopes(t *testing.T) {
 	// Corrupt main file
 	_ = os.WriteFile(s.File(), []byte("{broken json"), 0o644)
 	s2 := NewStore(dir, logger)
+	t.Cleanup(func() { _ = s2.Flush() })
 	rec := s2.Load()
 	if !rec.Loaded || !rec.Corrupt || rec.Recovered != "backup" {
 		t.Fatalf("expected backup recovery, got %+v", rec)

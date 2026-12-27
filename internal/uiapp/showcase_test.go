@@ -4,15 +4,24 @@ package uiapp
 //
 //	XI_SHOTS=$PWD/docs/screenshots go test -tags mygo_nowebview -run TestShowcaseShots ./internal/uiapp
 //
-// Skipped unless XI_SHOTS names an output directory (an absolute path: the test runs in its package folder).
+// and the pictures of the installer's last page:
+//
+//	XI_WIZARD=$PWD/installer go test -tags mygo_nowebview -run TestWizardPictures ./internal/uiapp
+//
+// Skipped unless the variable names an output directory (an absolute path: the tests run in their package folder).
 
 import (
+	"bytes"
+	"encoding/binary"
+	"fmt"
+	"image"
 	"image/png"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/Stars76/Xi/internal/dateutil"
 	"github.com/Stars76/Xi/internal/store"
 	"github.com/Stars76/Xi/internal/timer"
 	"github.com/egoist/mygo/ui"
@@ -42,7 +51,7 @@ func seedShotData(a *App, day time.Time) {
 		a.Todo.AddTask(s)
 	}
 	ts := a.Todo.Tasks()
-	a.Todo.SetTaskAlarm(ts[0].ID, "16:30")
+	a.Todo.SetTaskAlarm(a.Todo.TodayKey(), ts[0].ID, "16:30")
 	a.Todo.AddSubtask(ts[2].ID, "核对开源协议与自动发布")
 	a.Todo.AddSubtask(ts[2].ID, "更新 README 截图")
 	a.Todo.ToggleSubtask(ts[2].ID, a.Todo.Tasks()[2].Subtasks[0].ID)
@@ -64,7 +73,8 @@ func seedShotData(a *App, day time.Time) {
 		}
 		past := day.AddDate(0, 0, -d)
 		for k := 0; k < 1+int(h*4); k++ {
-			add(past, 9+k*2, []int{25, 45, 25, 50}[k%4], "深度工作", "")
+			title := []string{"写季度总结", "读论文", "改设计稿", "练口语", "深度工作"}[int(cellHash(d, k)*5)]
+			add(past, 9+k*2, []int{25, 45, 25, 50}[k%4], title, "")
 		}
 	}
 	add(day, 9, 50, ts[2].Title, ts[2].ID)
@@ -122,6 +132,30 @@ func TestShowcaseShots(t *testing.T) {
 		saveShot(t, tt, c, dir, "showcase", 60)
 	}
 
+	// README: the Calendar with a day ahead beside it, and the week in Stats.
+	{
+		c := &shotClock{wall: time.Date(2026, 11, 27, 14, 5, 0, 0, time.Local)}
+		a := newShotApp(t, c)
+		seedShotData(a, c.wall)
+		for _, of := range [][3]string{
+			{"2026-11-28", "爬山，带上相机", "08:00"}, {"2026-11-29", "整理照片", ""},
+			{"2026-11-30", "提交季度总结", "10:00"}, {"2026-11-30", "和设计师过一遍新图标", "15:30"}, {"2026-11-30", "取快递", ""},
+			{dateutil.Someday, "学一首吉他曲", ""}, {dateutil.Someday, "给阳台换几盆花", ""},
+		} {
+			a.Todo.AddTaskOn(of[0], of[1], of[2])
+		}
+		tt := ui.NewTester(a.MainView, 1060, 780)
+		tt.SetScale(2)
+		tt.Key(ui.Ctrl, ui.Key3)
+		a.goDay("2026-11-30")
+		saveShot(t, tt, c, dir, "calendar", 6)
+
+		tt.Key(ui.Ctrl, ui.Key4)
+		a.statsTab = 1
+		a.weeksBack = 1
+		saveShot(t, tt, c, dir, "stats-week", 6)
+	}
+
 	// README: Today, the Focus Clock with a whale by day, and the year in Stats.
 	{
 		c := &shotClock{wall: time.Date(2026, 11, 27, 14, 5, 0, 0, time.Local)}
@@ -159,4 +193,57 @@ func TestShowcaseShots(t *testing.T) {
 		c.advance(7 * time.Second)
 		saveShot(t, tt, c, dir, "focus-night-dark", 6)
 	}
+}
+
+// TestWizardPictures paints the sea below the logo, once for each usual scale of Windows: the installer
+// would stretch a picture of another size without smoothing it.
+func TestWizardPictures(t *testing.T) {
+	dir := os.Getenv("XI_WIZARD")
+	if dir == "" {
+		t.Skip("set XI_WIZARD to an output directory to paint the installer's pictures again")
+	}
+	// The size of the picture on the page at 100 %, in the font of the Chinese wizard.
+	const w, h = 164, 290
+	for _, percent := range []int{100, 125, 150, 200} {
+		sea := NewSeaState()
+		tt := ui.NewTester(func(c *ui.Context) {
+			box := ui.Column(c).Fill().Background(LightPalette.Paper).Padding(34, 0, 0, 0).AlignItems(ui.Center)
+			sea.Draw(c, box, SeaView{RemainRatio: 0.62, Motion: "full", Weather: "clear", TimeLighting: true,
+				Now: time.Date(2026, 11, 27, 6, 40, 0, 0, time.Local)})
+			box.Children(func() { ui.Image(c, logoSource()).Size(52, 52) })
+		}, w, h)
+		tt.SetScale(float32(percent) / 100)
+		for i := 0; i < 60; i++ {
+			tt.Advance(100 * time.Millisecond)
+			tt.Frame()
+		}
+		name := filepath.Join(dir, fmt.Sprintf("wizard-%d.bmp", percent))
+		if err := os.WriteFile(name, bitmap(tt.Image()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// bitmap encodes img as a BMP file of 24 bits, the kind that every Windows control takes.
+func bitmap(img image.Image) []byte {
+	size := img.Bounds().Size()
+	row := (size.X*3 + 3) &^ 3
+	var b bytes.Buffer
+	_ = binary.Write(&b, binary.LittleEndian, struct {
+		Magic                  [2]byte
+		File, Reserved, Offset uint32
+		Header, Width, Height  uint32
+		Planes, Bits           uint16
+		Compression, Pixels    uint32
+		_                      [4]uint32
+	}{[2]byte{'B', 'M'}, uint32(54 + row*size.Y), 0, 54, 40, uint32(size.X), uint32(size.Y), 1, 24, 0, uint32(row * size.Y), [4]uint32{}})
+	line := make([]byte, row)
+	for y := size.Y - 1; y >= 0; y-- { // from the bottom up
+		for x := 0; x < size.X; x++ {
+			r, g, bl, _ := img.At(img.Bounds().Min.X+x, img.Bounds().Min.Y+y).RGBA()
+			line[3*x], line[3*x+1], line[3*x+2] = byte(bl>>8), byte(g>>8), byte(r>>8)
+		}
+		b.Write(line)
+	}
+	return b.Bytes()
 }

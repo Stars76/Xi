@@ -3,6 +3,7 @@ package uiapp
 import (
 	"fmt"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 
@@ -66,6 +67,8 @@ func (tc *TrayController) Create() {
 		})
 	} else {
 		tr.SetMenu(tc.buildMenu(tc.app.Timer.Snapshot()))
+		// Windows says so before it shows the menu, whose first line has the time left.
+		tr.OnRightClick(func() { tr.SetMenu(tc.buildMenu(tc.app.Timer.Snapshot())) })
 		tr.OnClick(func() { tc.app.OpenMainWindow() })
 	}
 	tc.Refresh(tc.app.Timer.Snapshot())
@@ -97,8 +100,8 @@ func trayMenuSignature(snap timer.Snapshot) string {
 		planKey = t.Plan.Key
 		planIdx = t.Plan.Index
 	}
-	return fmt.Sprintf("%s|%d|%v|%v|%v|%s|%s|%d",
-		t.Phase, t.TotalSec, t.Running, t.Paused, t.Idle, taskTitle, planKey, planIdx)
+	return fmt.Sprintf("%s|%d|%v|%v|%v|%s|%s|%d|%v",
+		t.Phase, t.TotalSec, t.Running, t.Paused, t.Idle, taskTitle, planKey, planIdx, snap.Phases)
 }
 
 func (tc *TrayController) Refresh(snap timer.Snapshot) {
@@ -152,28 +155,65 @@ func (tc *TrayController) Refresh(snap timer.Snapshot) {
 
 func trayTitle(snap timer.Snapshot) string {
 	t := snap.Timer
-	if t.Running {
-		return "专注中 " + dateutil.FmtClock(t.LeftSec)
+	if t.Idle {
+		return t.PhaseLabel + " · 待开始"
 	}
-	if t.Paused {
-		return "已暂停 " + dateutil.FmtClock(t.LeftSec)
+	return clockState(t) + " " + dateutil.FmtClock(t.LeftSec)
+}
+
+// changeRound runs a command that replaces the current round, after asking when that loses something. The
+// question is a system dialog, since there may be no window open to ask it in.
+func (tc *TrayController) changeRound(cmd string, p timer.CmdPayload) {
+	round := tc.app.Timer.Snapshot().Timer
+	loss, mins := roundLoss(round), workedMin(round)
+	if loss == "" {
+		tc.app.Timer.Command(cmd, p)
+		return
 	}
-	return t.PhaseLabel + " · 待开始"
+	const giveUp, count = 1, 2
+	answers := []string{"继续本轮", "放弃并更换"}
+	if mins > 0 {
+		answers = append(answers, fmt.Sprintf("计入 %d 分钟并更换", mins))
+	}
+	go func() {
+		res, err := mygo.Dialog.Message(mygo.MessageOptions{
+			Type:    mygo.MessageQuestion,
+			Title:   "汐",
+			Message: "先结束这一轮？",
+			Detail:  loss,
+			Buttons: answers,
+		})
+		// The round may have ended while the question was open.
+		if err != nil || res.Button != giveUp && res.Button != count || tc.app.Timer.Snapshot().Timer.StartedAt != round.StartedAt {
+			return
+		}
+		if res.Button == count {
+			tc.app.Timer.Command("finishPlan", timer.CmdPayload{Quiet: true})
+		}
+		tc.app.Timer.Command(cmd, p)
+	}()
 }
 
 func (tc *TrayController) buildMenu(snap timer.Snapshot) *mygo.Menu {
 	t := snap.Timer
-	toggleLabel := "▶ 开始"
-	if t.Running {
-		toggleLabel = "⏸ 暂停"
+	toggleLabel := "继续"
+	switch {
+	case t.Running:
+		toggleLabel = "暂停"
+	case t.Idle:
+		toggleLabel = "开始"
 	}
-	mark := func(active bool) string {
-		if active {
-			return "● "
+	phase := func(name, id string, sec int) *mygo.MenuItem {
+		return &mygo.MenuItem{
+			Label:   fmt.Sprintf("%s %d 分钟", name, (sec+30)/60),
+			Type:    mygo.MenuItemRadio,
+			Checked: t.Phase == id,
+			Click: func(*mygo.MenuItem, *mygo.Window) {
+				tc.changeRound("setPhase", timer.CmdPayload{Phase: id})
+			},
 		}
-		return "○ "
 	}
-	return mygo.NewMenu([]*mygo.MenuItem{
+	items := []*mygo.MenuItem{
 		{
 			Label:    fmt.Sprintf("%s（今日 %d 分钟 / %d 轮）", trayTitle(snap), snap.Stats.Minutes, snap.Stats.Rounds),
 			Disabled: true,
@@ -189,51 +229,47 @@ func (tc *TrayController) buildMenu(snap timer.Snapshot) *mygo.Menu {
 				}
 			},
 		},
-		{
-			Label: "↺ 重置本轮",
-			Click: func(*mygo.MenuItem, *mygo.Window) {
-				tc.app.Timer.Command("reset")
-			},
-		},
+		mygo.Separator(),
+		phase("专注", "focus", snap.Phases.Focus),
+		phase("短休息", "short", snap.Phases.Short),
+		phase("长休息", "long", snap.Phases.Long),
 		mygo.Separator(),
 		{
-			Label: fmt.Sprintf("%s专注 %d 分钟", mark(t.Phase == "focus"), (snap.Phases.Focus+30)/60),
+			Label: "记一件事",
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				tc.app.Timer.Command("setPhase", timer.CmdPayload{Phase: "focus"})
+				tc.app.openNewTask()
 			},
 		},
 		{
-			Label: fmt.Sprintf("%s短休息 %d 分钟", mark(t.Phase == "short"), (snap.Phases.Short+30)/60),
-			Click: func(*mygo.MenuItem, *mygo.Window) {
-				tc.app.Timer.Command("setPhase", timer.CmdPayload{Phase: "short"})
-			},
-		},
-		{
-			Label: fmt.Sprintf("%s长休息 %d 分钟", mark(t.Phase == "long"), (snap.Phases.Long+30)/60),
-			Click: func(*mygo.MenuItem, *mygo.Window) {
-				tc.app.Timer.Command("setPhase", timer.CmdPayload{Phase: "long"})
-			},
-		},
-		mygo.Separator(),
-		{
-			Label: "⏱ 打开专注钟小窗",
+			Label: "打开小窗",
 			Click: func(*mygo.MenuItem, *mygo.Window) {
 				tc.app.OpenTimerWindow()
 			},
 		},
 		{
-			Label: "🧠 显示主窗口",
+			Label: "显示主窗口",
 			Click: func(*mygo.MenuItem, *mygo.Window) {
 				tc.app.OpenMainWindow()
 			},
 		},
 		mygo.Separator(),
 		{
-			Label: "退出 汐",
+			Label: "退出",
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				tc.app.quitting = true
-				mygo.App.Quit()
+				tc.app.Quit()
 			},
 		},
-	})
+	}
+	do := func(label string, fn func()) *mygo.MenuItem {
+		return &mygo.MenuItem{Label: label, Click: func(*mygo.MenuItem, *mygo.Window) { fn() }}
+	}
+	var more []*mygo.MenuItem
+	if onBreak(t) {
+		more = append(more, do("跳过休息", tc.app.skipBreak), do("延长 5 分钟", tc.app.extendBreak))
+	}
+	for _, end := range endings(t) {
+		more = append(more, do(end.text, func() { tc.app.Timer.Command(end.cmd) }))
+	}
+	const afterToggle = 3
+	return mygo.NewMenu(slices.Insert(items, afterToggle, more...))
 }
