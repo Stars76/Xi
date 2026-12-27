@@ -335,7 +335,7 @@ func TestScenePresetsCanBeUndone(t *testing.T) {
 	openSettings(a, setFocus)
 	main.Frame()
 	before, length := a.seaSceneSnapshot(), a.Timer.Snapshot().Timer.TotalSec
-	clickAll(t, main, "布置海域场景")
+	clickBelow(t, main, 780, "布置海域场景")
 	if a.activeOverlay != "focus" {
 		t.Fatalf("the scene is set on the page %q", a.activeOverlay)
 	}
