@@ -81,6 +81,86 @@ jobs:
         shell: pwsh
         run: ./installer/try.ps1 dist/Xi-setup.exe -Pictures pictures
 
+      - name: TEMPORARY - use it for a while
+        if: "!cancelled()"
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
+          Add-Type -Namespace Win32 -Name Gui -MemberDefinition '[DllImport("user32.dll")] public static extern int GetGuiResources(IntPtr h, int what);'
+          $shell = New-Object -ComObject WScript.Shell
+          $data = "$env:RUNNER_TEMP\soak"
+          $exe = (Resolve-Path dist/Xi.exe).Path
+          $p = Start-Process $exe "--user-data", $data -PassThru
+          $null = $p.Handle
+          Start-Sleep 5
+          $element = [Windows.Automation.AutomationElement]
+          function Get-Window([string]$name) {
+            $its = [Windows.Automation.PropertyCondition]::new($element::ProcessIdProperty, $p.Id)
+            $element::RootElement.FindAll("Children", $its) | Where-Object { $_.Current.Name -eq $name } | Select-Object -First 1
+          }
+          function Press([string]$window, [string]$name) {
+            $w = Get-Window $window
+            if (-not $w) { return "no window $window" }
+            $b = $w.FindFirst("Descendants", [Windows.Automation.PropertyCondition]::new($element::NameProperty, $name))
+            if (-not $b) { return "no $name in $window" }
+            $b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            Start-Sleep -Milliseconds 500
+          }
+          function Say([string]$what) {
+            $p.Refresh()
+            if ($p.HasExited) { throw "it ended with $($p.ExitCode) after $what" }
+            Write-Host ("{0,-22} working set {1,6:n1} MB, private {2,6:n1} MB, handles {3,4}, threads {4,3}, gdi {5,3}, user {6,3}, cpu {7,6:n1} s" -f $what,
+              ($p.WorkingSet64 / 1MB), ($p.PrivateMemorySize64 / 1MB), $p.HandleCount, $p.Threads.Count,
+              [Win32.Gui]::GetGuiResources($p.Handle, 0), [Win32.Gui]::GetGuiResources($p.Handle, 1), $p.TotalProcessorTime.TotalSeconds)
+          }
+          Say "started"
+          $null = $shell.AppActivate($p.Id)
+          [Windows.Forms.SendKeys]::SendWait("^n")
+          Start-Sleep 1
+          [Windows.Forms.SendKeys]::SendWait("写方案{ENTER}")
+          (Start-Process $exe "--user-data", $data, "--toggle-timer" -PassThru).WaitForExit()
+          Start-Sleep 1
+          Say "a round runs"
+          foreach ($round in 1..6) {
+            $null = $shell.AppActivate($p.Id)
+            foreach ($i in 1..16) { foreach ($page in 1..5) { [Windows.Forms.SendKeys]::SendWait("^$page"); Start-Sleep -Milliseconds 100 } }
+            Say "pages turned, $($round * 80)"
+          }
+          [Windows.Forms.SendKeys]::SendWait("^2")
+          Start-Sleep 1
+          foreach ($round in 1..4) {
+            foreach ($i in 1..6) {
+              $wrong = "$(Press '汐' '弹出小窗')$(Press '专注钟' '收成细条')$(Press '专注钟' '展开小窗')$(Press '专注钟' '返回主窗')"
+              if ($wrong) { Write-Host $wrong; break }
+              if (Get-Window '专注钟') { $null = Press '专注钟' '关闭小窗' }
+            }
+            Say "floating, $($round * 6)"
+          }
+          foreach ($round in 1..4) {
+            foreach ($i in 1..6) {
+              (Start-Process $exe "--user-data", $data, "--new-task" -PassThru).WaitForExit()
+              Start-Sleep -Milliseconds 400
+              $null = $shell.AppActivate("记一件事")
+              [Windows.Forms.SendKeys]::SendWait("{ESC}")
+              Start-Sleep -Milliseconds 300
+            }
+            Say "to write down, $($round * 6)"
+          }
+          Start-Sleep 20
+          Say "20 seconds later"
+          $p.Kill()
+
+      - name: TEMPORARY - print the pictures
+        if: "!cancelled()"
+        shell: pwsh
+        run: |
+          Get-ChildItem pictures -Recurse -Filter *.png | ForEach-Object {
+            Write-Host "<<<$($_.Name)"
+            $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName))
+            for ($i = 0; $i -lt $b.Length; $i += 6000) { Write-Host $b.Substring($i, [Math]::Min(6000, $b.Length - $i)) }
+            Write-Host ">>>"
+          }
+
       - name: Keep the build with the run
         if: "!cancelled()"
         uses: actions/upload-artifact@v4
