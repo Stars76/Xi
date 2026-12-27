@@ -115,14 +115,13 @@ func TestDialogsKeepTheKeyboard(t *testing.T) {
 	a.Timer.SetPrefs(timer.PrefsPatch{Motion: &still})
 	a.navigate("focus")
 	for name, open := range map[string]func(){
-		"the plans":    func() { a.openClockDialog(&a.timerShowSetup, false) },
-		"the settings": func() { a.openClockDialog(&a.timerShowSet, false) },
-		"the scene":    func() { a.sceneModalOpen = true },
+		"the plans": func() { a.openClockDialog(&a.timerShowSetup, false) },
+		"the scene": func() { a.sceneModalOpen = true },
 	} {
 		open()
 		main.Frame()
 		main.Frame()
-		outside := []string{"今日事", "搜索任务", "小窗", "开始专注"}
+		outside := []string{"今日事", "搜索任务", "开始专注"}
 		for range 25 {
 			main.Key(0, ui.KeyTab)
 			main.Frame()
@@ -136,12 +135,12 @@ func TestDialogsKeepTheKeyboard(t *testing.T) {
 		if a.activeOverlay != "focus" {
 			t.Errorf("with %s open, Ctrl+1 turns the page", name)
 		}
-		a.timerShowSetup, a.timerShowSet, a.sceneModalOpen = false, false, false
+		a.timerShowSetup, a.sceneModalOpen = false, false
 		main.Frame()
 		open()
 		main.Frame()
 		press(main, 0, ui.KeyTab, ui.KeyEscape)
-		if a.timerShowSetup || a.timerShowSet || a.sceneModalOpen || a.activeOverlay != "focus" {
+		if a.timerShowSetup || a.sceneModalOpen || a.activeOverlay != "focus" {
 			t.Errorf("Escape does not just close %s", name)
 		}
 	}
@@ -253,7 +252,7 @@ func TestLengthBesideTheDigits(t *testing.T) {
 	for _, tt := range []*ui.Tester{main, pip} {
 		tt.Frame()
 		clickAll(t, tt, "延长 5 分钟", "延长 5 分钟")
-		wantTexts(t, tt, "35:00", "单轮 35 分钟")
+		wantTexts(t, tt, "35:00")
 		clickAll(t, tt, "缩短 5 分钟", "缩短 5 分钟")
 		if got := a.Timer.Prefs().Phases.Focus; got != 25*60 {
 			t.Fatalf("%d seconds", got)
@@ -332,10 +331,14 @@ func TestAnotherTaskDuringARound(t *testing.T) {
 
 func TestScenePresetsCanBeUndone(t *testing.T) {
 	a, _, main, _ := clockApp(t)
-	a.navigate("focus")
+	openSettings(a, setFocus)
 	main.Frame()
 	before, length := a.seaSceneSnapshot(), a.Timer.Snapshot().Timer.TotalSec
-	clickAll(t, main, "晴空", "雷暴")
+	clickAll(t, main, "布置海域场景")
+	if a.activeOverlay != "focus" {
+		t.Fatalf("the scene is set on the page %q", a.activeOverlay)
+	}
+	clickAll(t, main, "雷暴")
 	if sc := a.seaSceneSnapshot(); sc.WeatherMode != "storm" || a.Timer.Snapshot().Timer.TotalSec != 45*60 {
 		t.Fatalf("the preset gives %s and %d s", sc.WeatherMode, a.Timer.Snapshot().Timer.TotalSec)
 	}

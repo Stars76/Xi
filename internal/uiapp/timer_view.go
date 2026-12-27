@@ -173,9 +173,9 @@ func (a *App) TimerView(c *ui.Context) {
 					})
 				}
 				a.renderCountdown(c, snap, true, &dry, p)
-				a.renderRoundName(c, t, true, &dry, p)
+				a.renderRoundName(c, t, &dry, p)
 				if a.clockJustJumped(c, snap) {
-					dry.hold(ui.Text(c, "已校对系统时间跳变").FontSize(11).TextColor(p.WarnInk), p, wholeLine)
+					dry.hold(ui.Text(c, "已校对系统时间跳变").FontSize(11).TextColor(p.WarnInk), p)
 				}
 			})
 
@@ -184,7 +184,7 @@ func (a *App) TimerView(c *ui.Context) {
 		})
 	})
 	a.renderTimerSetup(c, snap, p, true)
-	a.renderTimerSettings(c, snap, p, true)
+	a.renderTimerSettings(c, snap, p)
 	a.renderTimerDone(c, snap, p, true)
 	a.renderRoundAsk(c, true)
 }
@@ -545,9 +545,9 @@ func (a *App) renderPlanForm(c *ui.Context, d *timer.PlanPreset, p Palette) {
 	})
 }
 
-// renderTimerSettings is the dialog with the settings of the clock. The others are on the Settings page.
-func (a *App) renderTimerSettings(c *ui.Context, snap timer.Snapshot, p Palette, pip bool) {
-	if a.clockDialogPip != pip {
+// renderTimerSettings is the dialog with the settings of the clock, in the floating window. The others are on the Settings page.
+func (a *App) renderTimerSettings(c *ui.Context, snap timer.Snapshot, p Palette) {
+	if !a.clockDialogPip {
 		return
 	}
 	const fs = 13
@@ -557,7 +557,7 @@ func (a *App) renderTimerSettings(c *ui.Context, snap timer.Snapshot, p Palette,
 			control()
 		})
 	}
-	dialog(c, "专注钟设置", &a.timerShowSet, pip, p, func(ui.Element) {
+	dialog(c, "专注钟设置", &a.timerShowSet, true, p, func(ui.Element) {
 		dialogTitle(c, "专注钟设置", p, func() { a.timerShowSet = false })
 		ui.Scroll(c.Key("tset-scroll")).Shrink(1).MinHeight(0).Gap(10).Padding(0, 10, 0, 0).Children(func() {
 			a.lengthRows(c, snap.Prefs, fs, p, row)
@@ -568,9 +568,7 @@ func (a *App) renderTimerSettings(c *ui.Context, snap timer.Snapshot, p Palette,
 				a.timerShowSet = false
 				a.navigate("settings")
 				a.settingsTab = setGeneral
-				if pip {
-					a.OpenMainWindow() // where they are
-				}
+				a.OpenMainWindow() // where they are
 			}
 		})
 	})

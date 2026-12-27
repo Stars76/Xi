@@ -219,12 +219,6 @@ func TestPagesOfTheSettings(t *testing.T) {
 	if a.activeOverlay != "focus" || !a.timerShowSetup {
 		t.Errorf("the plans are on the page %q, shown: %v", a.activeOverlay, a.timerShowSetup)
 	}
-	a.openClockDialog(&a.timerShowSet, false)
-	tt.Frame()
-	clickAll(t, tt, "全部设置")
-	if a.activeOverlay != "settings" || a.settingsTab != setGeneral || a.timerShowSet {
-		t.Errorf("全部设置 leads to %q, page %d", a.activeOverlay, a.settingsTab)
-	}
 }
 
 // Without a choice of its own a new repeating task comes on the weekday of today, though the app was opened on

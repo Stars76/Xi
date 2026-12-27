@@ -96,7 +96,6 @@ type App struct {
 	undos          []undoStep
 	mistake        mistake
 	toastFloor     float32   // what the messages stay above on this frame
-	stageBindAll   bool      // Focus Clock: quick-bind strip expanded to every open task
 	bindPickOpen   bool      // Today page: "which task is this round for?" picker
 	clockClickedAt time.Time // the last click on a button of the clock
 	roundAsk       roundAsk

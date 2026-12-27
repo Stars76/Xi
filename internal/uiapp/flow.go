@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -291,50 +292,75 @@ func seaLevel(remain float64) float64 {
 	return math.Min(remain, even+(remain-even)*(full-even)/(1-even))
 }
 
-// dryPlace is the text that stands in the sea, as the countdown does: the water leaves dryGap free around
-// it, and comes back over dryReach. What swims in the sea does not stay away.
+// dryPlace is the text that stands in the sea: the water leaves dryGap free around it, and comes back over
+// dryReach. What swims in the sea does not stay away, and shows dryGap from the letters.
 type dryPlace struct {
-	boxes []func() ui.Rect // asked when the sea is painted, as it is built before what lies over it
+	boxes []func() []ui.Rect // asked when the sea is painted, as it is built before what lies over it
 }
 
-const dryGap, dryReach = 4, 10
+const dryGap, dryReach = 2, 3
 
-// hold has the water stay away from the text on el, and keeps it readable while an encounter or the weather
-// passes behind it, which shows only faintly there. ink is where in the box of el the text is.
-func (d *dryPlace) hold(el ui.Element, p Palette, ink func(ui.Rect) ui.Rect) {
-	d.boxes = append(d.boxes, func() ui.Rect { return ink(el.LayoutBounds()) })
-	veil := p.Paper.Alpha(0.72)
+// hold has the water stay away from the line of text el.
+func (d *dryPlace) hold(el ui.Element, p Palette) {
+	d.boxes = append(d.boxes, func() []ui.Rect { return []ui.Rect{el.LayoutBounds()} })
+	el.TextStroke(2*dryGap, p.Paper)
+}
+
+// holdDigits has the water follow the shape of the digits el, which say text and are large enough for that. What
+// swims or falls behind them shows only faintly within it.
+func (d *dryPlace) holdDigits(el ui.Element, text string, size countdown, p Palette) {
+	d.boxes = append(d.boxes, func() []ui.Rect { return size.shape(el.LayoutBounds(), text) })
+	el.TextStroke(2*dryGap, p.Paper)
 	el.Draw(func(pt *ui.Painter, r ui.Rect) {
-		r = ink(r)
-		const more = 6
-		r = ui.Rect{X: r.X - more, Y: r.Y - more, W: r.W + 2*more, H: r.H + 2*more}
-		pt.Fill(r, veil, 10)
-		pt.Shadow(r, 10, 0, 0, 6, 0, veil)
+		shape := size.shape(r, text)
+		if len(shape) == 0 {
+			return
+		}
+		var veil ui.Path
+		veil.MoveTo(shape[0].X, shape[0].Y)
+		for _, s := range shape {
+			veil.LineTo(s.X+s.W, s.Y)
+			veil.LineTo(s.X+s.W, s.Y+s.H)
+		}
+		for _, s := range slices.Backward(shape) {
+			veil.LineTo(s.X, s.Y+s.H)
+			veil.LineTo(s.X, s.Y)
+		}
+		veil.Close()
+		pt.FillPath(&veil, p.Paper.Alpha(0.72))
 	})
 }
 
 // water returns how much there is, from 0 to 1, of a glyph of the water in the middle of x, y that reaches
-// half to every side, in a sea at r.
-func (d *dryPlace) water(r ui.Rect, half float64) func(x, y float64) float64 {
-	var boxes []ui.Rect
+// halfW to the sides and halfH up and down, in a sea at r.
+func (d *dryPlace) water(r ui.Rect, halfW, halfH float64) func(x, y float64) float64 {
+	type place struct{ x0, y0, x1, y1 float64 }
+	var boxes []place
+	all := place{math.Inf(1), math.Inf(1), math.Inf(-1), math.Inf(-1)} // the rest of the sea need not ask each
 	if d != nil {
-		for _, box := range d.boxes {
-			if b := box(); b.W > 0 {
-				boxes = append(boxes, b)
+		for _, some := range d.boxes {
+			for _, b := range some() {
+				if b.W <= 0 {
+					continue
+				}
+				x, y := float64(b.X-r.X), float64(b.Y-r.Y)
+				q := place{x - halfW, y - halfH, x + float64(b.W) + halfW, y + float64(b.H) + halfH}
+				boxes = append(boxes, q)
+				all = place{min(all.x0, q.x0), min(all.y0, q.y0), max(all.x1, q.x1), max(all.y1, q.y1)}
 			}
 		}
 	}
+	const far = dryGap + dryReach
 	return func(x, y float64) float64 {
-		left := 1.0
-		for _, b := range boxes {
-			x0, y0 := float64(b.X-r.X), float64(b.Y-r.Y)
-			dx := math.Max(0, math.Max(x0-x, x-x0-float64(b.W))-half)
-			dy := math.Max(0, math.Max(y0-y, y-y0-float64(b.H))-half)
-			if dx < dryGap+dryReach && dy < dryGap+dryReach {
-				left = math.Min(left, smoothstep01((math.Hypot(dx, dy)-dryGap)/dryReach))
-			}
+		if x < all.x0-far || x > all.x1+far || y < all.y0-far || y > all.y1+far {
+			return 1
 		}
-		return left
+		near := float64(far * far)
+		for _, b := range boxes {
+			dx, dy := max(0, b.x0-x, x-b.x1), max(0, b.y0-y, y-b.y1)
+			near = min(near, dx*dx+dy*dy)
+		}
+		return smoothstep01((math.Sqrt(near) - dryGap) / dryReach)
 	}
 }
 
@@ -474,7 +500,7 @@ func (s *SeaState) Draw(c *ui.Context, box ui.Element, v SeaView) {
 		if light.strength > 0 {
 			s.lit.of(colors, light.col)
 		}
-		water := v.Dry.water(r, cellF*0.3)
+		water := v.Dry.water(r, cellF*0.3, cellF*0.2)
 		flash := stormFlash(v, tt)
 		flashStep := -2 // on paper, light is less ink
 		if v.Dark {
@@ -522,7 +548,7 @@ func (s *SeaState) Draw(c *ui.Context, box ui.Element, v SeaView) {
 					H = 1
 				}
 				yOff := waveSin * cellF * 0.16
-				left := water(x, y+yOff)
+				left := water(x, y+yOff+cellF*0.13) // the glyphs show a little below the middle of their cells
 				if v.Sky > 0 {
 					left *= smoothstep01((y - float64(v.Sky)) / 48)
 				}

@@ -125,7 +125,8 @@ func inkOf(n ui.Rect) ui.Rect {
 	return countdown(size).ink(n)
 }
 
-func TestSeaKeepsClearOfText(t *testing.T) {
+// The water follows the shape of the digits: it touches none, and yet comes close to them.
+func TestSeaFollowsTheDigits(t *testing.T) {
 	for _, theme := range []string{"light", "dark"} {
 		a, p := lookApp(t, theme, "focus")
 		for name, tt := range map[string]*ui.Tester{
@@ -134,25 +135,31 @@ func TestSeaKeepsClearOfText(t *testing.T) {
 		} {
 			tt.Frame()
 			img := tt.Image()
-			n, ok := tt.Find("25:00")
+			line, ok := tt.Find("25:00")
 			if !ok {
 				t.Fatalf("%s: %s shows no time", theme, name)
 			}
-			n = inkOf(n)
-			const free = 4
-			// The digits of some fonts reach a pixel or two beyond.
-			for _, r := range []ui.Rect{{X: n.X - free, Y: n.Y, W: free, H: n.H}, {X: n.X + n.W, Y: n.Y, W: free, H: n.H},
-				{X: n.X, Y: n.Y - free, W: n.W, H: free / 2}, {X: n.X, Y: n.Y + n.H, W: n.W, H: free / 2}} {
-				if at, got, ok := plain(img, r, p.Paper); !ok {
-					t.Errorf("%s: %s has %v at %v, next to the time in %v", theme, name, got, at, n)
+			shape := countdown(math.Round(float64(inkOf(line).H/0.76/4))*4).shape(line, "25:00")
+			if len(shape) < 15 {
+				t.Fatalf("%s: %s has digits of %d stripes", theme, name, len(shape))
+			}
+			// Beyond the pixel at the edge, which the digits share.
+			nearest := float32(math.Inf(1))
+			for _, r := range shape {
+				right := r.X + r.W
+				for _, side := range []ui.Rect{{X: r.X - 3, Y: r.Y + 1, W: 2, H: r.H - 2}, {X: right + 2, Y: r.Y + 1, W: 1, H: r.H - 2}} {
+					if at, got, ok := plain(img, side, p.Paper); !ok {
+						t.Errorf("%s: %s has %v at %v, next to the time", theme, name, got, at)
+					}
+				}
+				for d := float32(3); d < nearest; d++ {
+					if _, _, ok := plain(img, ui.Rect{X: r.X - d, Y: r.Y, W: 1, H: r.H}, p.Paper); !ok {
+						nearest = d
+					}
 				}
 			}
-			if s, ok := tt.Find("从哪件事开始？"); ok {
-				if at, got, ok := plain(img, ui.Rect{X: s.X - 11, Y: s.Y - 6, W: 9, H: s.H + 12}, p.Paper); !ok {
-					t.Errorf("%s: %v shows through the tasks to choose from at %v", theme, got, at)
-				}
-			} else if name == "the Focus Clock" {
-				t.Errorf("%s: no tasks to choose from", theme)
+			if nearest > 10 {
+				t.Errorf("%s: %s has the water %v away from the time", theme, name, nearest)
 			}
 		}
 	}
@@ -167,11 +174,9 @@ func TestCountdownGrowsWithTheWindow(t *testing.T) {
 		tt.Frame()
 		n, _ := tt.Find("25:00")
 		n = inkOf(n)
-		title, _ := tt.Find("待机中")
 		start, _ := tt.Find("开始专注")
-		tasks, ok := tt.Find("从哪件事开始？")
-		if !ok || n.H <= last || n.Y < title.Y+title.H || start.Y < n.Y+n.H || tasks.Y < start.Y+start.H {
-			t.Errorf("in a window of %v the countdown is %v, below %v and above %v and %v", size, n, title, start, tasks)
+		if n.H <= last || n.Y < titleBarHeight || start.Y < n.Y+n.H || start.Y+start.H > float32(size[1]) {
+			t.Errorf("in a window of %v the countdown is %v, and the button at %v", size, n, start)
 		}
 		last = n.H
 	}
@@ -241,10 +246,16 @@ func TestWhaleNextToTheTime(t *testing.T) {
 			}
 		}
 
-		digits, whale, p, see := look(8)
+		begun := 8
+		digits, whale, p, see := look(begun)
 		row := whale.H / float32(len(artWhale))
-		bottom := whale.Y + 7*row // the rest is under water
-		if gap := digits.Y - bottom; gap < 0 || gap > 50 {
+		bottom := whale.Y + 7*row  // the rest is under water
+		for digits.Y-bottom > 50 { // the water falls
+			begun++
+			digits, whale, p, see = look(begun)
+			bottom = whale.Y + 7*row
+		}
+		if gap := digits.Y - bottom; gap < 0 {
 			t.Fatalf("%s: the whale is %v above the digits", theme, gap)
 		}
 		var most, last float64
@@ -255,8 +266,8 @@ func TestWhaleNextToTheTime(t *testing.T) {
 		}
 
 		var over ui.Rect
-		for minutes := 11; whale.X > over.X || whale.Y > over.Y+12 || over.H < 20; minutes++ { // when, that depends on the font
-			if minutes > 15 {
+		for minutes := begun + 1; whale.X > over.X || whale.Y > over.Y+12 || over.H < 20; minutes++ { // when, that depends on the font
+			if minutes > 20 {
 				t.Fatalf("%s: the whale at %v is not behind the digits at %v", theme, whale, digits)
 			}
 			digits, whale, p, see = look(minutes)
@@ -272,7 +283,8 @@ func TestWhaleNextToTheTime(t *testing.T) {
 				strong++
 			}
 		})
-		if shows < 100 || strong > shows/50 {
+		// It shows whole beside the digits, as in the corner below a 1.
+		if shows < 100 || strong > shows/20 {
 			t.Errorf("%s: of the whale behind the digits %d pixels show, %d of them too much", theme, shows, strong)
 		}
 	}

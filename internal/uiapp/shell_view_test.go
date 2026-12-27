@@ -1,6 +1,7 @@
 package uiapp
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -81,7 +82,7 @@ func TestKeyboardStaysPut(t *testing.T) {
 func TestEscapeOnToday(t *testing.T) {
 	a, tt := listApp(t, 1060, 780, "写周报")
 	a.navigate("focus")
-	a.openClockDialog(&a.timerShowSet, false)
+	a.openClockDialog(&a.timerShowSetup, false)
 	tt.Frame()
 	a.navigate("") // the dialog waits there, and has no part in what follows
 	tt.Frame()
@@ -139,11 +140,6 @@ func TestMessagesKeepClear(t *testing.T) {
 	below(tt, "第三件", "+ 补录时段")
 	clickAll(t, tt, "+ 补录时段")
 	below(tt, "第三件", "时段名称")
-
-	a.Todo.AddTask("写周报")
-	a.navigate("focus")
-	tt.Frame()
-	below(tt, "第三件", "这一轮做 写周报")
 }
 
 func TestPlanThatWaitsSaysSo(t *testing.T) {
@@ -207,37 +203,69 @@ func TestTheTimeIsOnEveryPage(t *testing.T) {
 	}
 }
 
-// Whatever else is there, the buttons of the Focus Clock are not covered by the card of the task.
-func TestCardMakesRoomForTheClock(t *testing.T) {
+// The Focus Clock has the time, what it is for and the buttons of the round, all in sight in any window, and nothing
+// to choose from. What can be chosen is on the Settings page.
+func TestNothingButTheRoundOnTheFocusClock(t *testing.T) {
 	for _, v := range []struct {
-		w, h   int
-		scale  float32
-		banner bool
-	}{{720, 560, 1, false}, {720, 560, 1, true}, {1060, 780, 1.5, true}, {1060, 780, 1, false}} {
+		w, h  int
+		scale float32
+	}{{720, 560, 1}, {1060, 780, 1.5}, {1060, 780, 1}} {
 		c := &shotClock{wall: time.Date(2026, 9, 9, 16, 29, 50, 0, time.Local)}
 		a := newClockApp(t, t.TempDir(), c)
-		day := a.Todo.TodayKey()
+		day, title := a.Todo.TodayKey(), "写方案"+strings.Repeat("，把上个季度的数据都核对一遍", 6)
 		a.Todo.AddTaskOn(day, "寄快递", "16:30")
-		id := a.Todo.AddTask("写方案").ID
-		a.Todo.AddSteps(day, id, []string{"列提纲", "核对数据", "补充图表", "发给大家看", "收集意见"})
-		a.Todo.SetTaskNote(id, "会议号 482 113 907\n带上三季度的数据")
+		id := a.Todo.AddTask(title).ID
+		a.Todo.AddSteps(day, id, []string{"列提纲", "核对数据"})
+		a.Todo.SetTaskNote(id, "会议号 482 113 907")
 		tt := ui.NewTesterWith(a.MainView, v.w, v.h, ui.TesterOptions{Preferences: ui.Preferences{TextScale: v.scale}})
-		if v.banner {
-			a.notices = []notice{{text: "数据文件上次没有读出来，已经从备份恢复", label: "打开数据文件夹", do: func() {}}}
-		}
-		a.Timer.StartTask(id, day, false)
+		a.Timer.Command("applyPlan", timer.CmdPayload{Plan: "classic"})
 		a.navigate("focus")
-		tt.Frame()
+		look := func() {
+			t.Helper()
+			tt.Frame()
+			tt.Frame()
+			for _, s := range tt.Texts() {
+				for _, gone := range []string{"小窗", "晴空", "专注钟设置", "选择计划", "列提纲", "会议号", "从哪件事", "换一个", "其余"} {
+					if strings.Contains(s, gone) {
+						t.Errorf("%dx%d: the Focus Clock has %q", v.w, v.h, s)
+					}
+				}
+			}
+		}
+		look()
+		a.Timer.StartTask(id, day, false)
 		a.Alarm.Tick()
-		letPass(a, c, tt, 10*time.Second)
+		letPass(a, c, tt, 10*time.Second) // the alarm shows on top
+		look()
 		wantRung(t, tt, "16:30 的提醒：寄快递")
-		pause, _ := tt.Access("暂停")
-		tick, _ := tt.Access("舞台完成 写方案")
-		if bottom := pause.Bounds.Y + pause.Bounds.H; bottom+24 > tick.Bounds.Y {
-			t.Errorf("%dx%d, text x%g, banner %v: 暂停 ends at %.0f, and the card has its tick at %.0f", v.w, v.h, v.scale, v.banner, bottom, tick.Bounds.Y)
+		last, caption := place(t, tt, "寄快递"), "标准番茄 · 第 1 / 8 段 · "+title
+		for _, s := range []string{"24:50", caption, "暂停"} {
+			b := place(t, tt, s)
+			if b.Y < last.Y+last.H || b.Y+b.H > float32(v.h) || b.X < railWidth || b.X+b.W > float32(v.w) {
+				t.Errorf("%dx%d, text x%g: %q is at %+v, after %+v", v.w, v.h, v.scale, s, b, last)
+			}
+			if last = b; s == "24:50" {
+				last = inkOf(b)
+			}
 		}
-		if bottom := tick.Bounds.Y + tick.Bounds.H; tick.Offscreen || bottom > float32(v.h) {
-			t.Errorf("%dx%d, text x%g, banner %v: the card is out of sight", v.w, v.h, v.scale, v.banner)
-		}
+	}
+}
+
+// A task stays with the clock from round to round, until it is taken off there.
+func TestNextRoundWithoutTheTask(t *testing.T) {
+	a, tt := listApp(t, 1060, 780, "写周报")
+	a.navigate("focus")
+	a.Timer.StartTask(a.Todo.Tasks()[0].ID, a.Todo.TodayKey(), false)
+	tt.Frame()
+	if _, ok := tt.Access("不记在这项任务上"); ok {
+		t.Error("the task can be taken off during the round")
+	}
+	a.Timer.Command("reset")
+	tt.Frame()
+	wantTexts(t, tt, "写周报")
+	clickAll(t, tt, "不记在这项任务上")
+	tt.Frame()
+	if hasText(tt, "写周报") || a.Timer.Snapshot().Timer.Task != nil {
+		t.Error("the next round is still about the task")
 	}
 }

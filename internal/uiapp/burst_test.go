@@ -64,7 +64,8 @@ func TestEnterRightAfterTyping(t *testing.T) {
 		{"minutes", func(t *testing.T, a *App, tt *ui.Tester) {
 			a.navigate("focus")
 			tt.Frame()
-			clickAll(t, tt, "选择计划 单轮 25 分钟")
+			a.openClockDialog(&a.timerShowSetup, false)
+			tt.Frame()
 			fill(t, tt, "自定义分钟", "")
 		}, "3", "5", func(a *App) string { return strconv.Itoa(a.Timer.Snapshot().Timer.TotalSec / 60) }, "35"},
 		{"time spent", func(t *testing.T, a *App, tt *ui.Tester) {

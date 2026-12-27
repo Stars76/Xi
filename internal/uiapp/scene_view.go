@@ -104,17 +104,6 @@ func liveWeather(sc store.SeaSceneConfig, now time.Time) string {
 	return text
 }
 
-// sceneBadge is the weather on the button that opens the dialog of the scene.
-func sceneBadge(sc store.SeaSceneConfig, now time.Time) string {
-	if sc.WeatherMode != "live" {
-		return weather.WeatherLabel(sc.WeatherMode)
-	}
-	if text := liveWeather(sc, now); text != "" {
-		return text
-	}
-	return "实况"
-}
-
 // renderSeaSceneModal is the dialog of the scene: presets, the weather, the sound, the light, and the album
 // of what has come by.
 func (a *App) renderSeaSceneModal(c *ui.Context, p Palette) {

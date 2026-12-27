@@ -62,7 +62,7 @@ func (a *App) renderCountdown(c *ui.Context, snap timer.Snapshot, pip bool, dry 
 			digits := rollDigits(c, ui.Text(c, text).Font(FontNum).FontSize(float32(size)).FontWeight(weight).
 				FontFeatures("tnum").TextColor(p.Navy).SingleLine().Shrink(0).Top(size.drop()), snap.Prefs.Motion)
 			if !strong {
-				dry.hold(digits, p, size.ink)
+				dry.holdDigits(digits, text, size, p)
 			}
 		})
 		if can {
@@ -79,8 +79,8 @@ func nudged(mins, by int) int {
 	return max(-by, (mins-1)/by*by)
 }
 
-// renderRoundName shows roundName below the digits. At rest it opens the choice of another length or plan.
-func (a *App) renderRoundName(c *ui.Context, t timer.TimerView, pip bool, dry *dryPlace, p Palette) {
+// renderRoundName shows roundName below the digits in the floating window. At rest it opens the choice of another length or plan.
+func (a *App) renderRoundName(c *ui.Context, t timer.TimerView, dry *dryPlace, p Palette) {
 	const height = 28 // for both, so that nothing moves as the round begins
 	name := roundName(t)
 	text := func() ui.Element {
@@ -92,7 +92,7 @@ func (a *App) renderRoundName(c *ui.Context, t timer.TimerView, pip bool, dry *d
 			line.Padding(0, 12).Radius(999).Background(p.TimerHCBack).Border(1, p.Line)
 			line.Children(func() { text() })
 		} else {
-			line.Children(func() { dry.hold(text(), p, wholeLine) })
+			line.Children(func() { dry.hold(text(), p) })
 		}
 		return
 	}
@@ -108,7 +108,7 @@ func (a *App) renderRoundName(c *ui.Context, t timer.TimerView, pip bool, dry *d
 		})
 	})
 	if b.Clicked() {
-		a.openClockDialog(&a.timerShowSetup, pip)
+		a.openClockDialog(&a.timerShowSetup, true)
 	}
 }
 

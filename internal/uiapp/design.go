@@ -1,6 +1,10 @@
 package uiapp
 
-import "github.com/egoist/mygo/ui"
+import (
+	"sync"
+
+	"github.com/egoist/mygo/ui"
+)
 
 // 汐 (Xi) design rules. Today is the reference page; every other page follows what it does.
 //
@@ -8,12 +12,12 @@ import "github.com/egoist/mygo/ui"
 //     red a destructive action.
 //   - The sea is made of glyphs alone (~ ≈ ≋), filled continuously on one flat background,
 //     and it stays where it belongs: the Focus Clock, and the tide ribbon on Today.
-//   - Today and the Focus Clock, the two pages the app is about, carry the two-tone title;
-//     the other pages use a plain one.
+//   - Today carries the two-tone title; the other pages use a plain one, and the Focus Clock none.
 //   - There is one primary button, and a page has it once: for the thing most people come to do.
 //     The other actions get an outline (outlineBtn).
-//   - Text has a contrast of 4.5:1 or more to what it stands on, in both themes. Nothing moves
-//     behind it: the sea keeps clear of the countdown (dryPlace).
+//   - Text has a contrast of 4.5:1 or more to what it stands on, in both themes. The sea
+//     keeps clear of text, closely: it follows the shapes of the countdown (dryPlace).
+//   - The Focus Clock shows the time, the sea and the buttons of the round, and nothing to choose from.
 //   - The Calendar and Stats pages keep their own established layout and chart style.
 //
 // Type scale. Text is set at one of these sizes and nothing in between:
@@ -29,7 +33,7 @@ const (
 	PageTitleFs = 26 // page title size, as on Today
 )
 
-// pageTitle is the two-tone heading reserved for Today and the Focus Clock: heavy navy, with the
+// pageTitle is the two-tone heading reserved for Today: heavy navy, with the
 // last character in ocean blue.
 func pageTitle(c *ui.Context, head, tail string, p Palette) ui.Element {
 	return ui.RichText(c,
@@ -38,7 +42,7 @@ func pageTitle(c *ui.Context, head, tail string, p Palette) ui.Element {
 	).LetterSpacing(-0.5)
 }
 
-// plainTitle is the plain single-colour heading used by pages other than Today and the Focus Clock.
+// plainTitle is the plain single-colour heading used by the other pages.
 func plainTitle(c *ui.Context, text string, p Palette) ui.Element {
 	return ui.Text(c, text).FontSize(24).FontWeight(700).TextColor(p.Navy).SingleLine()
 }
@@ -135,9 +139,80 @@ func countdownFor(w, h, least, most float32) countdown {
 // ink is where the digits show in the line of text they are, which is a good deal higher.
 func (size countdown) ink(line ui.Rect) ui.Rect {
 	const above, below = 0.74, 0.02 // the baseline, of the round ones, which reach the furthest
+	return ui.Rect{X: line.X, Y: size.baseline(line) - above*float32(size), W: line.W, H: (above + below) * float32(size)}
+}
+
+func (size countdown) baseline(line ui.Rect) float32 {
 	m := ui.Font{Family: FontNum, Size: float32(size)}.Metrics()
-	base := line.Y + (line.H-m.Ascent-m.Descent)/2 + m.Ascent
-	return ui.Rect{X: line.X, Y: base - above*float32(size), W: line.W, H: (above + below) * float32(size)}
+	return line.Y + (line.H-m.Ascent-m.Descent)/2 + m.Ascent
+}
+
+// digitFont is the font of the countdown.
+func digitFont(size float32) ui.Font {
+	return ui.Font{Family: FontNum, Size: size, Weight: 600, Features: "tnum"}
+}
+
+// The shapes of the digits, in stripes across them. The cell each is looked at in has room for one that begins left
+// of its start.
+const (
+	stripes                       = 35
+	stripeH                       = 0.04 // for a size of 1, as everything here
+	cellTop, cellLeft, cellSide   = 1.1, 0.4, 1.4
+	digitsKnown                   = "0123456789:"
+	sheetSize, sheetCell, sheetDY = 100, 140, 4 // in pixels, what is drawn to see them
+)
+
+// digitEdges is where each digit begins and ends in each of the stripes, from its start on the baseline. The fonts
+// differ, so they are drawn once to see. An empty stripe has no width.
+var digitEdges = sync.OnceValue(func() map[rune][stripes][2]float32 {
+	img := ui.Render(func(c *ui.Context) {
+		ui.Box(c).Fill().Background(ui.RGB(255, 255, 255)).Draw(func(p *ui.Painter, r ui.Rect) {
+			for i, ch := range digitsKnown {
+				p.Glyphs(ui.Shape(string(ch), digitFont(sheetSize)), (float32(i)*cellSide+cellLeft)*sheetSize, cellTop*sheetSize, ui.RGB(0, 0, 0))
+			}
+		})
+	}, sheetCell*len(digitsKnown), sheetCell, 1)
+	edges := map[rune][stripes][2]float32{}
+	for i, ch := range digitsKnown {
+		var e [stripes][2]float32
+		for y := range sheetCell {
+			for x := range sheetCell {
+				if img.RGBAAt(i*sheetCell+x, y).G >= 128 {
+					continue
+				}
+				from, to := float32(x)/sheetSize-cellLeft, float32(x+1)/sheetSize-cellLeft
+				if at := &e[y/sheetDY]; at[0] == at[1] {
+					*at = [2]float32{from, to}
+				} else {
+					at[0], at[1] = min(at[0], from), max(at[1], to)
+				}
+			}
+		}
+		edges[ch] = e
+	}
+	return edges
+})
+
+// shape is where the digits of text show in their line, stripe by stripe. Between them it has no gaps: water there
+// would come and go with every second.
+func (size countdown) shape(line ui.Rect, text string) (shape []ui.Rect) {
+	base, s := size.baseline(line), float32(size)
+	glyphs, runes := ui.Shape(text, digitFont(s)), []rune(text)
+	for i := range stripes {
+		var left, right float32
+		for _, g := range glyphs {
+			if e := digitEdges()[runes[g.Cluster]][i]; e[0] < e[1] {
+				if left == right {
+					left = g.X + e[0]*s
+				}
+				right = g.X + e[1]*s
+			}
+		}
+		if left < right {
+			shape = append(shape, ui.Rect{X: line.X + left, Y: base + (float32(i)*stripeH-cellTop)*s, W: right - left, H: stripeH * s})
+		}
+	}
+	return shape
 }
 
 // drop is how far down to move the line for the digits to be in the middle of its place. How far off they are
@@ -146,6 +221,3 @@ func (size countdown) drop() float32 {
 	r := size.ink(ui.Rect{})
 	return -(r.Y + r.H/2)
 }
-
-// wholeLine is the ink of small text, as dryPlace.hold wants it.
-func wholeLine(line ui.Rect) ui.Rect { return line }

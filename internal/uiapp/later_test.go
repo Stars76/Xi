@@ -246,7 +246,7 @@ func TestTaskNote(t *testing.T) {
 		t.Fatalf("the note is %q", got)
 	}
 
-	// It folds away, the search finds it, and the Focus Clock shows it.
+	// It folds away, the search finds it. The Focus Clock has just the title.
 	clickAll(t, tt, "收起备注 买菜")
 	tt.Advance(300 * time.Millisecond)
 	if hasText(tt, "鸡蛋、牛奶") {
@@ -256,7 +256,10 @@ func TestTaskNote(t *testing.T) {
 		t.Errorf("found %+v", hits)
 	}
 	clickAll(t, tt, "开始专注 买菜")
-	wantTexts(t, tt, "这一轮在做", "鸡蛋、牛奶")
+	wantTexts(t, tt, "买菜")
+	if hasText(tt, "鸡蛋、牛奶") {
+		t.Error("the note is on the Focus Clock")
+	}
 }
 
 func TestQuickAdd(t *testing.T) {
@@ -292,7 +295,7 @@ func TestQuickAdd(t *testing.T) {
 	}
 }
 
-// The last step finishes a task without a day, which counts for today: here, and on the Focus Clock.
+// The last step finishes a task without a day, which counts for today.
 func TestDoneForSomeday(t *testing.T) {
 	a, tt := listApp(t, 1060, 780)
 	id := a.Todo.AddTaskOn(dateutil.Someday, "学吉他", "").ID
@@ -310,17 +313,4 @@ func TestDoneForSomeday(t *testing.T) {
 	if task := a.Todo.TasksForDay(dateutil.Someday)[0]; task.Done || !task.Subtasks[0].Done || task.Subtasks[1].Done {
 		t.Errorf("taken back it is %+v", task)
 	}
-
-	clickAll(t, tt, "今天做 学吉他", "回今天")
-	a.Timer.StartTask(id, "2026-09-09", false)
-	tt.Frame()
-	chooseMenu(t, tt, "学吉他", "放到以后再说") // where the round goes with it
-	a.navigate("focus")
-	tt.Frame()
-	clickAll(t, tt, "舞台完成 学吉他")
-	tt.Frame()
-	if ref := a.Timer.Snapshot().Timer.Task; ref == nil || ref.Day != "2026-09-09" {
-		t.Errorf("the round is about %+v", ref)
-	}
-	wantTexts(t, tt, "这一轮在做", "学吉他")
 }

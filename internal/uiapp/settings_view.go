@@ -130,7 +130,7 @@ func (a *App) renderFocusSettings(c *ui.Context, prefs timer.Prefs, p Palette) {
 	row := func(title, hint string, control func()) { settingRow(c, title, hint, p, control) }
 	settingCard(c, "时长与目标", p, func() {
 		a.lengthRows(c, prefs, 14, p, row)
-		row("多轮计划", "专注和休息自动接上，比如 25 分钟 4 轮。", func() {
+		row("多轮计划", "专注和休息自动接上，比如 25 分钟 4 轮。换回单轮也在这里。", func() {
 			if outlineBtn(c, "选择与修改…", 13, p).Label("选择与修改多轮计划").Clicked() {
 				a.navigate("focus")
 				a.openClockDialog(&a.timerShowSetup, false)
@@ -138,9 +138,22 @@ func (a *App) renderFocusSettings(c *ui.Context, prefs timer.Prefs, p Palette) {
 		})
 	})
 	settingCard(c, "提醒与显示", p, func() { a.signalRows(c, prefs, row) })
+	settingCard(c, "海面与小窗", p, func() {
+		row("海域场景", "天气、天色、环境音，还有海洋图鉴。", func() {
+			if outlineBtn(c, "布置…", 13, p).Label("布置海域场景").Clicked() {
+				a.navigate("focus")
+				a.sceneModalOpen = true
+			}
+		})
+		row("小窗", "置顶在其他窗口上方，还能收成一根细条。", func() {
+			if outlineBtn(c, "打开", 13, p).Label("打开小窗").Clicked() {
+				a.OpenTimerWindow()
+			}
+		})
+	})
 }
 
-// lengthRows and signalRows are the rows for the settings of the clock, which the dialog on the Focus Clock has
+// lengthRows and signalRows are the rows for the settings of the clock, which the dialog in the floating window has
 // too. The row is drawn by whoever calls them.
 func (a *App) lengthRows(c *ui.Context, prefs timer.Prefs, fs float32, p Palette, row func(title, hint string, control func())) {
 	for _, r := range []struct {
